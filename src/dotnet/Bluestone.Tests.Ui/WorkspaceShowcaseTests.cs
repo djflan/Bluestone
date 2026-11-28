@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
@@ -82,11 +83,25 @@ public sealed class WorkspaceShowcaseTests
         var inspectorHeaderOrigin = app.InWindow(inspectorHeader, new Point(0, 0));
         var browserHeaderOrigin = app.InWindow(browserHeader, new Point(0, 0));
 
-        Assert.Equal(30, trackHeader.Bounds.Height);
+        Assert.Equal((double)Avalonia.Application.Current!.FindResource("Height.Header")!, trackHeader.Bounds.Height);
         Assert.Equal(trackHeader.Bounds.Height, inspectorHeader.Bounds.Height);
         Assert.Equal(trackHeader.Bounds.Height, browserHeader.Bounds.Height);
         Assert.Equal(trackHeaderOrigin.Y, inspectorHeaderOrigin.Y);
         Assert.Equal(trackHeaderOrigin.Y, browserHeaderOrigin.Y);
+
+        // Inspector, Tracks, and Browser each end in a 1 px rule, at the same y, so the three read as one continuous line.
+        var headers = new[] { inspectorHeader, trackHeader, browserHeader };
+        var ruleBottoms = headers.Select(h => app.InWindow(h, new Point(0, h.Bounds.Height)).Y).ToArray();
+        Assert.All(headers, h => Assert.Equal(1, h.BorderThickness.Bottom));
+        Assert.All(headers, h => Assert.Same(Avalonia.Application.Current!.FindResource("Line.Divider"), h.BorderBrush));
+        Assert.All(ruleBottoms, y => Assert.InRange(Math.Abs(y - ruleBottoms[0]), 0, 0.5));
+
+        // And it is drawn: the rule's row is one colour across the three, and not the colour of the headers above it.
+        var ruleY = ruleBottoms[0] - 0.5;
+        var rule = headers.Select(h => PixelAt(app.Window, new Point(app.InWindow(h, new Point(h.Bounds.Width / 2, 0)).X, ruleY))).ToArray();
+        var above = PixelAt(app.Window, new Point(app.InWindow(inspectorHeader, new Point(inspectorHeader.Bounds.Width / 2, 0)).X, ruleY - 2));
+        Assert.All(rule, pixel => Assert.Equal(rule[0], pixel));
+        Assert.NotEqual(above, rule[0]);
         Assert.True(File.Exists(app.SaveFrame($"showcase-headers-{(int)width}")));
     });
 
@@ -412,4 +427,23 @@ public sealed class WorkspaceShowcaseTests
 
         Assert.True(File.Exists(app.SaveFrame("showcase-normal-multiple")));
     });
+
+    private static uint PixelAt(Window window, Point point)
+    {
+        window.UpdateLayout();
+        using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("Nothing was rendered.");
+        var scale = frame.Size.Width / window.Bounds.Width;
+        var pixels = new byte[4];
+        var handle = System.Runtime.InteropServices.GCHandle.Alloc(pixels, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            frame.CopyPixels(new PixelRect((int)(point.X * scale), (int)(point.Y * scale), 1, 1), handle.AddrOfPinnedObject(), pixels.Length, 4);
+        }
+        finally
+        {
+            handle.Free();
+        }
+
+        return BitConverter.ToUInt32(pixels);
+    }
 }

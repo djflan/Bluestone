@@ -283,15 +283,15 @@
           <Border x:Name="TrailLink" Classes="chainLink trail">
             <controls:ChainJunction Signal="{Binding LastJunction}" IsCompact="True" InsertCommand="{Binding InsertAtJunctionCommand}" RouteCommand="{Binding RouteFromJunctionCommand}" />
           </Border>
-          <!-- Output boundary: the Out card, what leaves the chain for the track's destination. -->
+          <!-- Output boundary: the Out card, titled with the track's destination ("Master"), what leaves the chain for it. -->
           <Border Classes="chainNode output" ToolTip.Tip="{Binding OutputDetail, StringFormat='Chain output: everything the chain passes on, to {0}'}" AutomationProperties.Name="Chain output">
             <controls:DeviceCardPanel>
               <Grid RowDefinitions="Auto,*,Auto">
                 <Border Classes="outHeader">
-                  <TextBlock Text="Out" Classes="outTitle" />
+                  <TextBlock x:Name="OutputText" Text="{Binding OutputText}" Classes="outTitle" Classes.unrouted="{Binding !IsRouted}" />
                 </Border>
                 <controls:ChainOutMeter Grid.Row="1" Classes="outMeter" Signal="{Binding OutputJunction}" LevelStyle="{Binding Display.LevelStyle}" AutomationProperties.Name="Chain output level" />
-                <TextBlock Grid.Row="2" x:Name="OutputText" Text="{Binding OutputText}" Classes="nodeDetail" Classes.unrouted="{Binding !IsRouted}" />
+                <Border Grid.Row="2" Classes="outFoot" />
               </Grid>
             </controls:DeviceCardPanel>
           </Border>

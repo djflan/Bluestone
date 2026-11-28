@@ -17,19 +17,11 @@
     </DataTemplate>
   </Window.DataTemplates>
   <Window.Resources>
-    <!-- A collapsed or detached view on a border rail: an icon and its name running up the rail. Click to open it docked. -->
+    <!-- A collapsed or detached view on a border rail: its icon, named by its tooltip and accessible name. Click to open it docked. -->
     <DataTemplate x:Key="RailItem" x:DataType="vm:WorkspaceView">
       <Button Classes="railItem" Classes.open="{Binding IsDocked}" Classes.detached="{Binding IsDetached}" Classes.awaiting="{Binding IsAwaitingDisplay}"
               Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding Title}" AutomationProperties.Name="{Binding RailLabel}">
-        <StackPanel Spacing="8">
-          <PathIcon Classes="stroke" Data="{Binding Kind, Converter={x:Static theme:WorkspaceIconConverter.Instance}}" />
-          <LayoutTransformControl>
-            <LayoutTransformControl.LayoutTransform>
-              <RotateTransform Angle="-90" />
-            </LayoutTransformControl.LayoutTransform>
-            <TextBlock Text="{Binding RailLabel}" />
-          </LayoutTransformControl>
-        </StackPanel>
+        <PathIcon Classes="stroke" Data="{Binding Kind, Converter={x:Static theme:WorkspaceIconConverter.Instance}}" />
         <Button.ContextMenu>
           <ContextMenu>
             <MenuItem Header="Dock" Command="{Binding DockCommand}" />
@@ -43,7 +35,7 @@
   <Panel>
   <DockPanel>
   <!-- The window's menu, shown here where the platform has no menu bar of its own (Windows, most Linux desktops). -->
-  <NativeMenuBar x:Name="MenuBar" DockPanel.Dock="Top" Background="{StaticResource Surface.Chrome}" />
+  <NativeMenuBar x:Name="MenuBar" DockPanel.Dock="Top" Background="{StaticResource Surface.Base}" />
   <Grid RowDefinitions="Auto,*,Auto,Auto">
 
     <!-- Top bar (Machined): the project's name, then glyph tools in recessed gutters; settings and panic at the right. -->
@@ -134,7 +126,7 @@
         <Grid RowDefinitions="Auto,*">
         <Border Classes="dockHeader">
           <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Classes="dockTitle" Text="INSPECTOR" />
+            <TextBlock Classes="dockTitle" Text="Inspector" />
             <Button Grid.Column="1" Classes="tool small" Command="{Binding Workspace.Inspector.CollapseCommand}" ToolTip.Tip="Collapse to the rail (I)" AutomationProperties.Name="Collapse inspector">
               <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" />
             </Button>
@@ -155,7 +147,7 @@
           <Border x:Name="TrackViewHeader" Grid.ColumnSpan="2" Classes="header">
             <Grid ColumnDefinitions="252,*,Auto">
               <StackPanel Orientation="Horizontal" Spacing="2" Margin="8,0" VerticalAlignment="Center">
-                <TextBlock Text="Tracks" Classes="title trackListTitle" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Text="Tracks" Classes="trackListTitle" VerticalAlignment="Center" />
                 <Button Classes="tool" Command="{Binding AddTrackCommand}" ToolTip.Tip="New track (Ctrl/Cmd+T)" AutomationProperties.Name="New track">
                   <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" Width="13" Height="13" />
                 </Button>
@@ -238,7 +230,7 @@
                       </ContextMenu>
                     </Grid.ContextMenu>
                     <Border Height="{x:Static vm:TrackViewModel.TrackRowHeight}" BorderBrush="{StaticResource Line.Edge}" BorderThickness="0,0,0,1">
-                    <Grid ColumnDefinitions="3,24,Auto,*,Auto" AutomationProperties.Name="{Binding Name}"
+                    <Grid ColumnDefinitions="3,24,Auto,*,Auto" Background="Transparent" AutomationProperties.Name="{Binding Name}"
                           Margin="{Binding Indent, Converter={x:Static theme:IndentConverter.Instance}}">
                       <Border Background="{Binding ColorIndex, Converter={x:Static theme:TrackBrushConverter.Instance}}" />
                       <TextBlock Grid.Column="1" Text="{Binding Number}" Classes="trackNumber" />
@@ -253,7 +245,7 @@
                       </Border>
                       <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="2" Margin="0,0,4,0" Classes.mutedByGroup="{Binding IsMutedByGroup}">
                         <TextBox Classes="inline trackName" Text="{Binding Name, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Track name" />
-                        <StackPanel Orientation="Horizontal" Spacing="4" ToolTip.Tip="{Binding RouteText}" AutomationProperties.Name="{Binding HealthText}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" Classes="trackStatus" Classes.ready="{Binding IsReady}" ToolTip.Tip="{Binding RouteText}" AutomationProperties.Name="{Binding HealthText}">
                           <PathIcon Data="{StaticResource Icon.Check}" Width="8" Height="8" Foreground="{StaticResource State.Success}" IsVisible="{Binding IsReady}" />
                           <PathIcon Data="{StaticResource Icon.Warning}" Width="8" Height="8" Foreground="{StaticResource State.Warning}" IsVisible="{Binding NeedsAttention}" />
                           <PathIcon Data="{StaticResource Icon.Offline}" Width="8" Height="8" Foreground="{StaticResource Track.Offline}" IsVisible="{Binding IsOffline}" />
@@ -356,7 +348,7 @@
             <Grid Margin="{StaticResource Inset.Header}">
               <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
-                <RowDefinition Height="*" MinHeight="{StaticResource Height.Compact}" MaxHeight="{StaticResource Height.Header}" />
+                <RowDefinition Height="*" MinHeight="{StaticResource Height.Compact}" MaxHeight="{StaticResource Size.EmptyStateIcon}" />
                 <RowDefinition Height="*" MinHeight="{StaticResource Space.XXS}" MaxHeight="{StaticResource Space.L}" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" MinHeight="{StaticResource Space.XXS}" MaxHeight="{StaticResource Space.L}" />
@@ -365,7 +357,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
               </Grid.RowDefinitions>
-              <Viewbox Grid.Row="1" Width="{StaticResource Height.Header}" HorizontalAlignment="Center">
+              <Viewbox Grid.Row="1" Width="{StaticResource Size.EmptyStateIcon}" HorizontalAlignment="Center">
                 <PathIcon Classes="stroke" Data="{StaticResource Icon.PianoRoll}" Width="{StaticResource Icon.SizeLarge}" Height="{StaticResource Icon.SizeLarge}"
                           Foreground="{StaticResource Line.BorderStrong}" />
               </Viewbox>
@@ -391,9 +383,9 @@
                                IsVisible="{Binding IsEditorVisible}" AutomationProperties.Name="Resize the detail region" />
 
         <!-- Lower pane header: tabs and the active editor's tools -->
-        <Border x:Name="EditorHeader" Grid.Row="2" Classes="header" BorderThickness="0,1,0,1">
+        <Border x:Name="EditorHeader" Grid.Row="2" Classes="header editorHeader" BorderThickness="0,1,0,1">
           <Grid ColumnDefinitions="Auto,*,Auto" Classes="editorTabRow">
-            <controls:GutterPanel Classes="tabGutter" Margin="14,0,0,0">
+            <controls:GutterPanel Classes="tabGutter" Margin="8,0,0,0">
             <StackPanel Orientation="Horizontal">
               <!-- Docked Device Views, each its own tab; "+" opens another that follows the selection. -->
               <ItemsControl x:Name="DeviceTabs" ItemsSource="{Binding Workspace.DetailTabs}">
@@ -623,7 +615,7 @@
           <Grid RowDefinitions="Auto,*">
             <Border Classes="dockHeader">
               <Grid ColumnDefinitions="*,Auto,Auto">
-                <TextBlock Classes="dockTitle" Text="BROWSER" />
+                <TextBlock Classes="dockTitle" Text="Browser" />
                 <Button Grid.Column="1" Classes="tool small" Command="{Binding Workspace.Browser.DetachCommand}" ToolTip.Tip="Detach to its own window" AutomationProperties.Name="Detach Browser">
                   <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
                 </Button>
@@ -657,7 +649,7 @@
       <Grid ColumnDefinitions="Auto,*,Auto,*" Margin="16,0">
         <controls:RecessedWell Classes="field loop" IsVisible="{Binding #LoopFields.IsVisible}">
           <StackPanel x:Name="LoopFields" Classes.loopOff="{Binding !Loop.IsEnabled}">
-            <TextBlock Text="LOOP" Classes="fieldLabel" />
+            <TextBlock Text="Loop" Classes="fieldLabel" />
             <StackPanel Orientation="Horizontal" Spacing="4">
               <TextBox x:Name="LoopStartBox" Classes="lcd field" Text="{Binding Loop.StartText, Mode=OneWay}" Width="58" PlaceholderText="–"
                        ToolTip.Tip="Loop start as bar.beat.tick. Type a position; the length stays." AutomationProperties.Name="Loop start" />
@@ -674,7 +666,7 @@
             <Grid ColumnDefinitions="Auto,Auto" VerticalAlignment="Center">
               <TextBlock Text="{Binding PositionText}" Classes="lcd position" AutomationProperties.Name="Position in bars, beats, and ticks" />
               <StackPanel Grid.Column="1" Margin="20,0,0,0" VerticalAlignment="Center">
-                <TextBlock Text="BARS" Classes="fieldLabel" HorizontalAlignment="Right" />
+                <TextBlock Text="Bars" Classes="fieldLabel" HorizontalAlignment="Right" />
                 <TextBlock Text="{Binding TimeText}" Classes="lcd elapsed" HorizontalAlignment="Right" AutomationProperties.Name="Elapsed time" />
               </StackPanel>
             </Grid>
@@ -718,16 +710,15 @@
             </StackPanel>
           </controls:GutterPanel>
 
+          <!-- Tempo and signature: their values say what they are; the names are their tooltips and accessible names. -->
           <controls:RecessedWell Classes="field">
-            <StackPanel>
-              <TextBlock Text="TEMPO" Classes="fieldLabel" />
+            <StackPanel VerticalAlignment="Center">
               <TextBox x:Name="TempoBox" Classes="lcd field" Text="{Binding TempoText, Mode=OneWay}" Width="56"
                        ToolTip.Tip="Tempo in BPM. Click to type a new tempo." AutomationProperties.Name="Tempo" />
             </StackPanel>
           </controls:RecessedWell>
           <controls:RecessedWell Classes="field">
-            <StackPanel>
-              <TextBlock Text="SIG" Classes="fieldLabel" />
+            <StackPanel VerticalAlignment="Center">
               <TextBox x:Name="MeterBox" Classes="lcd field" Text="{Binding MeterText, Mode=OneWay}" Width="38"
                        ToolTip.Tip="Time signature. Click to type, e.g. 3/4." AutomationProperties.Name="Time signature" />
             </StackPanel>
@@ -750,14 +741,13 @@
             </StackPanel>
           </controls:GutterPanel>
 
-          <!-- MIDI input activity: the IN glyph lights while notes arrive. -->
-          <StackPanel VerticalAlignment="Center" Spacing="3" ToolTip.Tip="MIDI input activity">
+          <!-- MIDI input activity: the lamp lights while notes arrive. -->
+          <StackPanel VerticalAlignment="Center" ToolTip.Tip="MIDI input activity">
             <controls:LedFade x:Name="InputActivityLamp" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding HasInputActivity}" HorizontalAlignment="Center"
                               AutomationProperties.Name="MIDI input activity">
               <Ellipse Width="7" Height="7" Fill="{StaticResource Transport.InputIdle}" />
               <Ellipse Width="7" Height="7" Fill="{StaticResource Transport.InputActive}" />
             </controls:LedFade>
-            <TextBlock Text="IN" Classes="fieldLabel" HorizontalAlignment="Center" />
           </StackPanel>
 
           <!-- Computer keyboard: play and record notes from the keyboard. -->
@@ -807,6 +797,12 @@
 
     <!-- Status bar -->
     <Border x:Name="StatusBar" Grid.Row="3" Classes="statusBar">
+      <ToolTip.Tip>
+        <StackPanel>
+          <TextBlock Text="{Binding OutputsText, StringFormat='MIDI outputs: {0}'}" />
+          <TextBlock Text="{Binding SelectedInput.Name, StringFormat='MIDI input: {0}', FallbackValue='No MIDI input'}" />
+        </StackPanel>
+      </ToolTip.Tip>
       <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="10,0">
         <TextBlock x:Name="OutputsStatus" Text="{Binding OutputsText}" Classes="muted statusOutputs" VerticalAlignment="Center"
                    AutomationProperties.Name="{Binding OutputsText, StringFormat='MIDI outputs: {0}'}" />

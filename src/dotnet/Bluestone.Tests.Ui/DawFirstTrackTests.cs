@@ -1,3 +1,4 @@
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
@@ -159,7 +160,9 @@ public sealed class DawFirstTrackTests
         var profile = Assert.Single(browser.Items);
         browser.SelectedItem = profile;
         app.Settle();
-        Assert.Equal("Use on Track", app.Find<Button>("ActionButton").Content);
+        var action = app.Find<Button>("ActionButton");
+        Assert.Equal("Use on Track", AutomationProperties.GetName(action));
+        Assert.Contains(action.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Use on Track");
         Assert.Equal("Sets Track 1's MIDI profile", browser.TargetText);
 
         app.Click(app.Find<Button>("ActionButton"));

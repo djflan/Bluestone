@@ -128,7 +128,7 @@ public sealed class SettingsTests : IDisposable
             var header = app.Find<Border>("SettingsHeader");
             var nav = app.Find<Border>("NavHeader");
             Assert.Equal(nav.Bounds.Height, header.Bounds.Height);
-            Assert.Equal(30, header.Bounds.Height);
+            Assert.Equal((double)Avalonia.Application.Current!.FindResource("Height.Header")!, header.Bounds.Height);
             Assert.Equal(nav.TranslatePoint(new Point(0, nav.Bounds.Height), app.Window)!.Value.Y, header.TranslatePoint(new Point(0, header.Bounds.Height), app.Window)!.Value.Y);
             Assert.DoesNotContain(header.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == app.Window.Settings.SelectedCategory?.Description);
             Assert.Contains(header.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Done");

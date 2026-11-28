@@ -166,7 +166,7 @@ public sealed class ViewWindow : Window
             return body;
         }
 
-        var header = new Border { Classes = { "dockHeader" }, Child = new Grid { Children = { new TextBlock { Classes = { "dockTitle" }, Text = view.Title.ToUpperInvariant() }, dock } } };
+        var header = new Border { Classes = { "dockHeader" }, Child = new Grid { Children = { new TextBlock { Classes = { "dockTitle" }, Text = view.Title }, dock } } };
         var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
         grid.Children.Add(header);
         Grid.SetRow(body, 1);

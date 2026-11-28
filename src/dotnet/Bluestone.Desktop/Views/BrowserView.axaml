@@ -41,13 +41,11 @@
       <ListBox x:Name="ItemList" Classes="browser" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}" AutomationProperties.Name="Browser items">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:BrowserItem">
+            <!-- One line: the role dot carries the type; the detail is the row's tooltip and help text. -->
             <Grid ColumnDefinitions="Auto,*,Auto" Classes="browserRow" Margin="{StaticResource Inset.BrowserLeading}"
-                  ToolTip.Tip="{Binding Detail}" AutomationProperties.Name="{Binding Name}">
+                  ToolTip.Tip="{Binding Detail}" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding Detail}">
               <Ellipse Classes="roleDot" Fill="{Binding Role, Converter={x:Static theme:DeviceRoleColorConverter.Instance}}" />
-              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
-                <TextBlock Classes="itemName" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                <TextBlock Classes="itemDetail" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
-              </StackPanel>
+              <TextBlock Grid.Column="1" Classes="itemName" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               <Border Grid.Column="2" Classes="suggested" Classes.recommended="{Binding IsRecommended}" ToolTip.Tip="Suggested for this chain"
                       AutomationProperties.Name="Suggested for this chain">
                 <TextBlock Text="Suggested" />
@@ -65,13 +63,18 @@
     </Panel>
 
     <Border Grid.Row="3" Classes="browserFooter">
-      <Grid ColumnDefinitions="Auto,*,Auto" Margin="{StaticResource Inset.BrowserLeading}">
-        <Ellipse x:Name="TargetDot" Classes="targetDot" Classes.on="{Binding HasTarget}" AutomationProperties.Name="{Binding TargetText, StringFormat='Insert target: {0}'}" />
-        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding TargetText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+      <Grid ColumnDefinitions="*,Auto" Margin="{StaticResource Inset.BrowserLeading}">
+        <TextBlock Classes="caption" Text="{Binding TargetText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                    ToolTip.Tip="Where Return or a double-click puts the selected item. Drag a device onto any Device View to choose the exact place." />
-        <Button x:Name="ActionButton" Grid.Column="2" Classes="raised compact" Content="{Binding ActionText}" Command="{Binding InsertCommand}"
+        <!-- Insert carries the target's lamp: lit while Return has somewhere to go. -->
+        <Button x:Name="ActionButton" Grid.Column="1" Classes="raised compact" Command="{Binding InsertCommand}"
                 ToolTip.Tip="Insert a device into the active Device View after its selected device, open a rack, or use a profile on the selected tracks (Return)"
-                AutomationProperties.Name="{Binding ActionText}" />
+                AutomationProperties.Name="{Binding ActionText}" AutomationProperties.HelpText="{Binding TargetText, StringFormat='Insert target: {0}'}">
+          <StackPanel Orientation="Horizontal">
+            <Ellipse x:Name="TargetDot" Classes="targetDot" Classes.on="{Binding HasTarget}" AutomationProperties.Name="{Binding TargetText, StringFormat='Insert target: {0}'}" />
+            <TextBlock Text="{Binding ActionText}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
       </Grid>
     </Border>
   </Grid>
