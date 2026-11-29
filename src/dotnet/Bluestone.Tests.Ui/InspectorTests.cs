@@ -54,6 +54,17 @@ public sealed class InspectorTests
     });
 
     [Fact]
+    public Task TheInspector_StaysOpen_WhenAWideWindowOpens() => HeadlessApp.RunAsync(async () =>
+    {
+        // The window's first layout pass sees no width yet; that must not count as a window too narrow for its side panes.
+        await using var app = await AppUnderTest.OpenAsync(OneTrack());
+
+        Assert.Equal(1440, app.Window.Bounds.Width);
+        Assert.True(app.ViewModel.IsInspectorVisible, "The inspector should be open when a 1440-wide window opens.");
+        Assert.True(app.Find<Control>("InspectorDock").IsEffectivelyVisible);
+    });
+
+    [Fact]
     public Task TheInspectorsExplanatoryLines_Show_AndFitTheSidePane() => HeadlessApp.RunAsync(async () =>
     {
         var notes = new[] { new NoteEvent(Tick.Zero, new TickSpan(240), MidiChannel.FromNumber(1), new NoteNumber(60), new Velocity(100)) };
