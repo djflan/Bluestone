@@ -69,6 +69,59 @@ public sealed class TrackDeviceDropTests
         Assert.Single(app.ViewModel.Tracks);
     });
 
+    [Fact]
+    public Task EmptyArrangement_BelowTheMinimumWindowSize_TheSidePanesGiveWay_AndTheActionsStayClickable() => HeadlessApp.RunAsync(async () =>
+    {
+        var dialogs = new ImportDialog();
+        await using var app = await AppUnderTest.OpenAsync(dialogs: dialogs, nativeMenuBar: true);
+
+        // A small, highly scaled display (1280x800 at 160% is 800x500) holds the window below its minimum size.
+        app.Window.MinWidth = 0;
+        app.Window.MinHeight = 0;
+        app.Window.SetRenderScaling(1.1);
+        app.Window.Width = 800;
+        app.Window.Height = 500;
+        app.Find<NativeMenuBar>("MenuBar").IsVisible = false;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Mixer.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.DetailExtent = 1000;
+        app.Settle();
+        await app.SettleTransitionsAsync();
+
+        // The transport keeps its row: the side panes give way rather than squeeze it.
+        var inspector = app.Find<Panel>("InspectorDock");
+        var browser = app.Find<Panel>("BrowserDock");
+        Assert.False(app.ViewModel.IsInspectorVisible, "Below the minimum width the inspector should give way to the transport.");
+        Assert.False(inspector.IsEffectivelyVisible);
+        Assert.False(app.ViewModel.Workspace.Browser.IsDocked, "Below the minimum width the Browser should give way to the transport.");
+        Assert.False(browser.IsEffectivelyVisible);
+
+        Assert.Empty(app.ViewModel.Tracks);
+        var import = app.Window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && Equals(b.Content, "Import MIDI…"));
+        var newTrack = app.Window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && Equals(b.Content, "New Track"));
+        var area = app.Find<Control>("TrackDropArea");
+        var scroll = import.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
+        Assert.NotNull(scroll);
+        if (scroll.Extent.Height > scroll.Viewport.Height + 0.5)
+        {
+            // What does not fit is reached with the mouse wheel.
+            app.Window.MouseWheel(app.InWindow(scroll, new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2)), new Vector(0, -20));
+            app.Settle();
+            Assert.True(scroll.Offset.Y > 0, "The empty state should scroll with the mouse wheel.");
+        }
+
+        AssertWithinArranger(app, area, import);
+        // Do not call AppUnderTest.Click: its BringIntoView could mask a clipped action.
+        app.ClickAt(import, new Point(import.Bounds.Width / 2, import.Bounds.Height / 2));
+        await AppUnderTest.WaitUntilAsync(() => dialogs.OpenCount == 1, "the MIDI import dialog to open");
+        Assert.Equal("Import MIDI File", dialogs.LastTitle);
+        Assert.Empty(app.ViewModel.Tracks); // The fake dialog cancels without changing the project.
+        AssertWithinArranger(app, area, newTrack);
+        app.ClickAt(newTrack, new Point(newTrack.Bounds.Width / 2, newTrack.Bounds.Height / 2));
+        Assert.Single(app.ViewModel.Tracks);
+    });
+
     private static void AssertWithinArranger(AppUnderTest app, Control area, Button button)
     {
         var bounds = new Rect(app.InWindow(button, default), button.Bounds.Size);
