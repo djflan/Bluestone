@@ -47,17 +47,10 @@ public sealed class TimelineNavigationUiTests
     public Task EmptyArrangement_HorizontalScrollbarRespondsToPointer(bool wideDocks) => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await AppUnderTest.OpenAsync(nativeMenuBar: wideDocks);
-        if (wideDocks)
-        {
-            // A small, highly scaled display (1280x800 at 160% is 800x500) holds the window below its minimum size; with
-            // the fixed side panes open and the detail region raised as far as it goes, the arranger is too small for its empty
-            // state.
-            app.Window.MinWidth = 0;
-            app.Window.MinHeight = 0;
-        }
-
-        app.Window.Width = wideDocks ? 800 : 1440;
-        app.Window.Height = wideDocks ? 500 : 900;
+        // At the window's minimum size, with the fixed side panes open and the detail region raised as far as it goes, the
+        // arranger is as small as it gets. (Below the minimum width the side panes give way to the transport.)
+        app.Window.Width = wideDocks ? app.Window.MinWidth : 1440;
+        app.Window.Height = wideDocks ? app.Window.MinHeight : 900;
         if (wideDocks)
         {
             app.Window.SetRenderScaling(1.1);
@@ -72,12 +65,7 @@ public sealed class TimelineNavigationUiTests
         Assert.Empty(app.ViewModel.Tracks);
         if (wideDocks)
         {
-            var import = app.Window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && Equals(b.Content, "Import MIDI…"));
-            var emptyScroller = import.GetVisualAncestors().OfType<ScrollViewer>().First();
-            Assert.True(emptyScroller.Extent.Height > emptyScroller.Viewport.Height, $"The empty state should need vertical scrolling: extent {emptyScroller.Extent}, viewport {emptyScroller.Viewport}.");
-            var vertical = emptyScroller.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
-                .Single(bar => bar.Orientation == Orientation.Vertical && bar.IsEffectivelyVisible);
-            Assert.True(vertical.Bounds.Width > 0 && vertical.Bounds.Height > 0, "The empty-state vertical scrollbar should be present.");
+            Assert.True(app.Find<Control>("InspectorDock").IsEffectivelyVisible && app.Find<Control>("BrowserDock").IsEffectivelyVisible, "Both side panes stay open at the minimum size.");
         }
 
         var scroller = app.Find<ScrollViewer>("TimelineScroller");

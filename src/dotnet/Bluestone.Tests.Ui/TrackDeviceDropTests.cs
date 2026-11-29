@@ -18,20 +18,16 @@ public sealed class TrackDeviceDropTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task EmptyArrangement_ActionsAreVisibleAndClickable_WithScrollingWhenCompressed(bool compressed) => HeadlessApp.RunAsync(async () =>
+    public Task EmptyArrangement_ActionsAreVisibleAndClickable_EvenWhenCompressed(bool compressed) => HeadlessApp.RunAsync(async () =>
     {
         var dialogs = new ImportDialog();
         await using var app = await AppUnderTest.OpenAsync(dialogs: dialogs, nativeMenuBar: true);
         app.Window.SetRenderScaling(1.1);
-        if (compressed)
-        {
-            // A small, highly scaled display (1280x800 at 160% is 800x500) holds the window below its minimum size.
-            app.Window.MinWidth = 0;
-            app.Window.MinHeight = 0;
-        }
 
-        app.Window.Width = compressed ? 800 : 1040;
-        app.Window.Height = compressed ? 500 : 671;
+        // The compressed case is the window at its minimum size; below the minimum width the side panes give way to the
+        // transport, so they cannot squeeze the arranger further.
+        app.Window.Width = app.Window.MinWidth;
+        app.Window.Height = compressed ? app.Window.MinHeight : 671;
         app.Find<NativeMenuBar>("MenuBar").IsVisible = false;
         app.ViewModel.Workspace.Inspector.CollapseCommand.Execute(null);
         app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
@@ -39,8 +35,7 @@ public sealed class TrackDeviceDropTests
         app.ViewModel.Workspace.DetailExtent = 346;
         if (compressed)
         {
-            // Both side panes open and the detail region raised as far as it goes leave a short, narrow arranger whose empty
-            // state must scroll.
+            // Both fixed side panes open and the detail region raised as far as it goes leave the shortest, narrowest arranger.
             app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
             app.ViewModel.Workspace.DetailExtent = 1000;
         }
@@ -55,12 +50,12 @@ public sealed class TrackDeviceDropTests
 
         if (compressed)
         {
+            Assert.True(app.Find<Panel>("InspectorDock").IsEffectivelyVisible, "Both side panes stay open at the minimum size.");
+
+            // The compact empty state fits the shortest arranger: no action is left behind a scroll.
             var scroll = import.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
             Assert.NotNull(scroll);
-            Assert.True(scroll.Extent.Height > scroll.Viewport.Height, $"The compressed empty state should need scrolling: extent {scroll.Extent}, viewport {scroll.Viewport}.");
-            app.Window.MouseWheel(app.InWindow(scroll, new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2)), new Vector(0, -20));
-            app.Settle();
-            Assert.True(scroll.Offset.Y > 0, "The empty state should scroll with the mouse wheel.");
+            Assert.True(scroll.Extent.Height <= scroll.Viewport.Height + 0.5, $"The compressed empty state should fit without scrolling: extent {scroll.Extent}, viewport {scroll.Viewport}.");
         }
 
         AssertWithinArranger(app, area, import);
