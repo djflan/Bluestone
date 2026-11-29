@@ -237,8 +237,10 @@ internal sealed partial class MarbleSlab : Control
             // Broad lit swathes across the strata, blue toward the left, make the lips glow in bands: two that every seed
             // has (across the top and below the gem, as in the composition) and others where the noise puts them.
             float2 jitter = (float2(hash(seed + 1.3), hash(seed + 2.7)) - 0.5) * 0.06;
-            float band = 0.8 * exp(-pow((f.y + 0.6 * f.x - 0.32 + jitter.x) / 0.07, 2.0))
-                       + 0.5 * exp(-pow((f.y + 0.6 * f.x - 0.95 + jitter.y) / 0.06, 2.0));
+            // Squared by multiplying: pow() of a negative base is undefined in SkSL and differs between GPU and CPU.
+            float b1 = (f.y + 0.6 * f.x - 0.32 + jitter.x) / 0.07;
+            float b2 = (f.y + 0.6 * f.x - 0.95 + jitter.y) / 0.06;
+            float band = 1.2 * exp(-b1 * b1) + 0.7 * exp(-b2 * b2);
             float warmLight = clamp(here * warmth * 2.5, 0.0, 1.0);
             float swathe = (0.2 + 1.2 * smoothstep(0.4, 0.78, fbm(float2(q.x * 0.8, q.y * 2.6) + 21.0)) + band * (1.0 - warmLight)) * (1.0 - 0.6 * quiet);
 
@@ -277,6 +279,7 @@ internal sealed partial class MarbleSlab : Control
         uniform float3 amberSheath;
         uniform float3 amberCore;
         uniform float4 gains;
+        uniform float3 rimColor;
 
         float hash(float2 p) {
             p = fract(p * float2(123.34, 456.21));
@@ -303,8 +306,8 @@ internal sealed partial class MarbleSlab : Control
             // Light travels slowly up the fractures; the stone breathes with it.
             float2 uv = xy / size.y;
             float along = uv.x * 1.3 - uv.y * 1.9 + 0.3 * sin(uv.y * 4.0 + seed.x);
-            float p1 = pow(0.5 + 0.5 * sin(along * 3.0 - time * 0.7), 6.0);
-            float p2 = pow(0.5 + 0.5 * sin(along * 1.9 + 2.3 - time * 0.45), 8.0);
+            float p1 = pow(max(0.5 + 0.5 * sin(along * 3.0 - time * 0.7), 0.0), 6.0);
+            float p2 = pow(max(0.5 + 0.5 * sin(along * 1.9 + 2.3 - time * 0.45), 0.0), 8.0);
             float pulse = max(p1, p2 * 0.85);
             float breathe = 0.9 + 0.1 * sin(time * 0.4 + warm * 2.4);
             float flow = (0.7 + 0.3 * pulse) * breathe;
@@ -327,7 +330,7 @@ internal sealed partial class MarbleSlab : Control
             float sd = roundedBox(xy - size * 0.5, size * 0.5 - 0.5, radius);
             float alpha = 1.0 - smoothstep(-0.75, 0.75, sd);
             float rim = 1.0 - smoothstep(0.0, 1.2, abs(sd + 0.9));
-            col += float3(0.56, 0.71, 0.78) * rim * (0.22 + 0.28 * smoothstep(0.5, 0.0, f.y));
+            col += rimColor * rim * (0.22 + 0.28 * (1.0 - smoothstep(0.0, 0.5, f.y)));
             return half4(half3(col) * half(alpha), half(alpha));
         }
         """;
@@ -419,8 +422,12 @@ internal sealed partial class MarbleSlab : Control
         private TimeSpan _lastFrame;
         private double? _frozen;
         private bool _running;
+        private bool _stopped;
 
         private Baked? _baked;
+
+        // A bake Skia could not make (no surface) is not retried every frame, only when the size or scale changes.
+        private (Vector Size, float Scale)? _failed;
 
         public override void OnMessage(object message)
         {
@@ -443,6 +450,7 @@ internal sealed partial class MarbleSlab : Control
                     break;
                 case Stop:
                     _running = false;
+                    _stopped = true;
                     Dispose();
                     break;
             }
@@ -467,7 +475,7 @@ internal sealed partial class MarbleSlab : Control
         public override void OnRender(ImmediateDrawingContext drawingContext)
         {
             var size = EffectiveSize;
-            if (size.X < 1 || size.Y < 1 || drawingContext.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature)
+            if (_stopped || size.X < 1 || size.Y < 1 || drawingContext.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature)
             {
                 return;
             }
@@ -477,17 +485,23 @@ internal sealed partial class MarbleSlab : Control
             var canvas = lease.SkCanvas;
             var matrix = canvas.TotalMatrix;
             var scale = Math.Max(1f, MathF.Sqrt((matrix.ScaleX * matrix.ScaleX) + (matrix.SkewY * matrix.SkewY)));
-            if (_baked is null || !_baked.Fits(size, scale, lease.GrContext))
+            if (_baked is null || !_baked.Fits(size, scale))
             {
+                if (_failed == (size, scale))
+                {
+                    return;
+                }
+
                 _baked?.Dispose();
                 _baked = Baked.Create(bake, lease.GrContext, size, scale, _seed, _about);
                 if (_baked is null)
                 {
+                    _failed = (size, scale);
                     return;
                 }
             }
 
-            var uniforms = new SKRuntimeEffectUniforms(light)
+            using var uniforms = new SKRuntimeEffectUniforms(light)
             {
                 ["size"] = new[] { (float)size.X, (float)size.Y },
                 ["time"] = (float)(_frozen ?? (CompositionNow - _start.Value).TotalSeconds),
@@ -500,8 +514,9 @@ internal sealed partial class MarbleSlab : Control
                 ["amberSheath"] = AmberSheath,
                 ["amberCore"] = AmberCore,
                 ["gains"] = Gains,
+                ["rimColor"] = RimColor,
             };
-            var children = new SKRuntimeEffectChildren(light) { ["stone"] = _baked.Stone, ["cracks"] = _baked.Cracks };
+            using var children = new SKRuntimeEffectChildren(light) { ["stone"] = _baked.Stone, ["cracks"] = _baked.Cracks };
             using var shader = light.ToShader(uniforms, children);
             _paint.Shader = shader;
             canvas.DrawRect(SKRect.Create((float)size.X, (float)size.Y), _paint);
@@ -512,6 +527,7 @@ internal sealed partial class MarbleSlab : Control
         {
             _baked?.Dispose();
             _baked = null;
+            _paint.Dispose();
         }
 
         private static readonly float[] CyanHalo = Rgb(F7Art.Marble.CyanHalo);
@@ -520,6 +536,7 @@ internal sealed partial class MarbleSlab : Control
         private static readonly float[] AmberHalo = Rgb(F7Art.Marble.AmberHalo);
         private static readonly float[] AmberSheath = Rgb(F7Art.Marble.AmberSheath);
         private static readonly float[] AmberCore = Rgb(F7Art.Marble.AmberCore);
+        private static readonly float[] RimColor = Rgb(F7Art.Marble.Rim);
         private static readonly float[] Gains = [F7Art.Marble.HaloGain, F7Art.Marble.SheathGain, F7Art.Marble.CoreGain, F7Art.Marble.AmberCoreGain];
 
         private static float[] Rgb(SKColor color) => [color.Red / 255f, color.Green / 255f, color.Blue / 255f];
@@ -531,15 +548,13 @@ internal sealed partial class MarbleSlab : Control
             private readonly SKImage _cracks;
             private readonly Vector _size;
             private readonly float _scale;
-            private readonly GRContext? _context;
 
-            private Baked(SKImage stone, SKImage cracks, Vector size, float scale, GRContext? context)
+            private Baked(SKImage stone, SKImage cracks, Vector size, float scale)
             {
                 _stone = stone;
                 _cracks = cracks;
                 _size = size;
                 _scale = scale;
-                _context = context;
                 var local = SKMatrix.CreateScale(1 / scale, 1 / scale);
                 var sampling = new SKSamplingOptions(SKFilterMode.Linear);
                 Stone = stone.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, local);
@@ -550,8 +565,7 @@ internal sealed partial class MarbleSlab : Control
 
             public SKShader Cracks { get; }
 
-            public bool Fits(Vector size, float scale, GRContext? context) =>
-                size == _size && Math.Abs(scale - _scale) < 0.01f && ReferenceEquals(context, _context);
+            public bool Fits(Vector size, float scale) => size == _size && Math.Abs(scale - _scale) < 0.01f;
 
             /// <summary>Renders both passes at device resolution, on the GPU where there is one. Null if Skia cannot.</summary>
             public static Baked? Create(SKRuntimeEffect bake, GRContext? context, Vector size, float scale, Vector seed, bool about)
@@ -592,7 +606,7 @@ internal sealed partial class MarbleSlab : Control
                 using var cracksShader = cracks.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, local);
                 using var glowShader = glow.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, local);
                 var m = F7Art.Marble.KeyLight;
-                var uniforms = new SKRuntimeEffectUniforms(bake)
+                using var uniforms = new SKRuntimeEffectUniforms(bake)
                 {
                     ["size"] = new[] { (float)size.X, (float)size.Y },
                     ["seed"] = new[] { (float)seed.X, (float)seed.Y },
@@ -610,7 +624,7 @@ internal sealed partial class MarbleSlab : Control
                     ["calmFooter"] = Rect(about ? F7Art.Marble.CalmAboutFooter : F7Art.Marble.CalmFooter),
                     ["calmLevels"] = new[] { F7Art.Marble.CalmBrightness, F7Art.Marble.CalmContrast, 0f },
                 };
-                var children = new SKRuntimeEffectChildren(bake) { ["cracks"] = cracksShader, ["glow"] = glowShader };
+                using var children = new SKRuntimeEffectChildren(bake) { ["cracks"] = cracksShader, ["glow"] = glowShader };
                 using (var shader = bake.ToShader(uniforms, children))
                 using (var paint = new SKPaint { Shader = shader })
                 {
@@ -622,8 +636,30 @@ internal sealed partial class MarbleSlab : Control
                     canvas.Restore();
                 }
 
-                var stone = surface.Snapshot();
-                return new Baked(stone, cracks, size, scale, context);
+                // Kept as raster images: Skia uploads them once and reuses the texture, and releasing them never needs the
+                // GPU context, whichever thread and moment that happens on.
+                var stoneRaster = Raster(surface.Snapshot());
+                var cracksRaster = Raster(cracks);
+                if (stoneRaster is null || cracksRaster is null)
+                {
+                    stoneRaster?.Dispose();
+                    cracksRaster?.Dispose();
+                    return null;
+                }
+
+                return new Baked(stoneRaster, cracksRaster, size, scale);
+
+                // An image already in memory comes back as the same managed object, which must then not be disposed.
+                static SKImage? Raster(SKImage image)
+                {
+                    var raster = image.ToRasterImage(true);
+                    if (!ReferenceEquals(raster, image))
+                    {
+                        image.Dispose();
+                    }
+
+                    return raster;
+                }
 
                 static float[] Rect(SKRect r) => [r.Left, r.Top, r.Right, r.Bottom];
             }

@@ -308,6 +308,9 @@ internal static class F7Art
         public static readonly SKColor AmberSheath = SKColor.Parse("#FF8A0A");
         public static readonly SKColor AmberCore = SKColor.Parse("#FFE680");
 
+        /// <summary>The slab's thin glass rim, catching more light along the top.</summary>
+        public static readonly SKColor Rim = SKColor.Parse("#8FB5C7");
+
         /// <summary>The strata rise to the right at this angle, in degrees above horizontal.</summary>
         public const float StrataDegrees = 33;
 

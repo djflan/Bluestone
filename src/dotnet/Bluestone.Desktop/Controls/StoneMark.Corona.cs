@@ -30,7 +30,7 @@ internal sealed partial class StoneMark
             }
 
             var e = light.Edges;
-            var uniforms = new SKRuntimeEffectUniforms(effect)
+            using var uniforms = new SKRuntimeEffectUniforms(effect)
             {
                 ["time"] = (float)seconds,
                 ["strength"] = light.Wake * F7Art.Corona.Strength,
@@ -39,7 +39,7 @@ internal sealed partial class StoneMark
                 ["gainsA"] = new[] { e[0], e[1], e[2] },
                 ["gainsB"] = new[] { e[3], e[4], e[5] },
             };
-            var children = new SKRuntimeEffectChildren(effect) { ["glow"] = F7Mark.Emission };
+            using var children = new SKRuntimeEffectChildren(effect) { ["glow"] = F7Mark.Emission };
             using var shader = effect.ToShader(uniforms, children);
 
             // Added to what is behind it, as light is: it brightens the marble rather than covering it.

@@ -24,7 +24,8 @@ internal readonly record struct F7Style(F7Perimeter Perimeter = F7Perimeter.Bord
 
 /// <summary>
 /// The light on the mark at one moment: each edge's strength, how awake the light is, and where the travelling light is.
-/// Reused frame to frame, so animating allocates nothing.
+/// Reused frame to frame (as are the paints in <see cref="F7Paints"/>), so the mark's own drawing allocates nothing per
+/// frame beyond the corona shader's parameters.
 /// </summary>
 internal sealed class F7Light
 {
@@ -203,28 +204,30 @@ internal static class F7Mark
             return;
         }
 
-        // Each facet is grown a little across its spokes and drawn anti-aliased over its neighbour, inside one
-        // anti-aliased silhouette: neighbouring faces meet smoothly with no dark seam, and the outline stays exact.
-        // At icon sizes the flat facets are drawn exactly, without anti-aliasing, so each seam lands on the pixel grid
-        // as one crisp step.
-        var grown = paints.Facets(DeviceScale(canvas));
+        // At icon sizes (up to 32 device pixels a radius, a 64-pixel icon) the facets are drawn exactly, without
+        // anti-aliasing, so each seam lands on the pixel grid as one crisp step; larger, each is grown a little across its
+        // spokes and drawn anti-aliased over its neighbour. Either way they sit inside one anti-aliased silhouette.
+        var scale = DeviceScale(canvas);
+        var exact = style.Small || scale <= 32;
+        var facets = exact ? FacetPaths : paints.Facets(scale);
         canvas.Save();
         canvas.ClipPath(Silhouette, antialias: true);
         for (var k = 0; k < 6; k++)
         {
             var facet = F7Art.Facets[k];
+            paint.IsAntialias = !exact;
             if (style.Small)
             {
-                paint.IsAntialias = false;
                 paint.Color = facet.Flat;
-                canvas.DrawPath(FacetPaths[k], paint);
+                canvas.DrawPath(facets[k], paint);
                 paint.IsAntialias = true;
                 continue;
             }
 
             paint.Color = SKColors.White;
             paint.Shader = FacetShaders[k];
-            canvas.DrawPath(grown[k], paint);
+            canvas.DrawPath(facets[k], paint);
+            paint.IsAntialias = true;
 
             canvas.Save();
             canvas.ClipPath(FacetPaths[k], antialias: true);
@@ -563,6 +566,9 @@ internal static class F7Mark
         }
 
         path.Close();
+
+        // Shared paths are drawn from the UI and render threads; computing their bounds now keeps them read-only after.
+        _ = path.Bounds;
         return path;
     }
 

@@ -206,6 +206,9 @@ internal sealed class SplashWindow : Window
     private static readonly Color VersionText = Of(Brand.F7Art.Splash.Version);
     private static readonly Color PreRelease = Of(Brand.F7Art.Splash.PreRelease);
 
+    /// <summary>The progress fill's glow, for tests.</summary>
+    internal Border FillGlow => _fillGlow;
+
     /// <summary>Whether this is About Bluestone rather than the start-up splash.</summary>
     public bool IsAbout { get; }
 

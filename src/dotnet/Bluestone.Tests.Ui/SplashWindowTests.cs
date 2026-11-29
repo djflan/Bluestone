@@ -48,6 +48,60 @@ public sealed class SplashWindowTests
         splash.Close();
     });
 
+    /// <summary>The progress fill glows along its own length only, and not while progress is unknown or start-up failed.</summary>
+    [Fact]
+    public Task ProgressGlow_FollowsTheFill() => HeadlessApp.RunAsync(async () =>
+    {
+        var splash = new SplashWindow();
+        splash.Show();
+        splash.Report("Scanning plugins…", "Surge XT.vst3", 0.5);
+        await splash.RenderedAsync();
+        splash.UpdateLayout();
+        var progress = splash.GetLogicalDescendants().OfType<ProgressBar>().Single();
+        Assert.True(splash.FillGlow.IsVisible);
+        Assert.Equal(progress.Bounds.Width * 0.5, splash.FillGlow.Width, 1);
+
+        splash.Report("Loading device profiles…");
+        Assert.False(splash.FillGlow.IsVisible);
+
+        splash.Report("Scanning plugins…", null, 0.8);
+        Assert.True(splash.FillGlow.IsVisible);
+        splash.ShowFailure("The profiles folder could not be read.");
+        Assert.False(splash.FillGlow.IsVisible);
+        splash.Close();
+    });
+
+    /// <summary>Taken out of the window and put back, the mark and the marble start their render-thread visuals afresh.</summary>
+    [Fact]
+    public Task MarkAndMarble_AnimateAgain_WhenReattached() => HeadlessApp.RunAsync(async () =>
+    {
+        var splash = new SplashWindow();
+        splash.Show();
+        await splash.RenderedAsync();
+        var mark = splash.GetLogicalDescendants().OfType<StoneMark>().Single();
+        var marble = splash.GetLogicalDescendants().OfType<MarbleSlab>().Single();
+        var markParent = (Panel)mark.Parent!;
+        var marbleParent = (Panel)marble.Parent!;
+        var marbleIndex = marbleParent.Children.IndexOf(marble);
+
+        markParent.Children.Remove(mark);
+        marbleParent.Children.Remove(marble);
+        Assert.False(mark.IsAnimated);
+        splash.UpdateLayout();
+        using (splash.CaptureRenderedFrame())
+        {
+        }
+
+        markParent.Children.Add(mark);
+        marbleParent.Children.Insert(marbleIndex, marble);
+        splash.UpdateLayout();
+        Assert.True(mark.IsAnimated, "Expected the mark to animate again once it is back on screen.");
+        using var frame = splash.CaptureRenderedFrame() ?? throw new InvalidOperationException("Nothing was rendered.");
+        var (dark, _, _, total) = Sample(frame);
+        Assert.True(dark > total / 2, "Expected the marble to draw again once it is back on screen.");
+        splash.Close();
+    });
+
     [Fact]
     public Task ShowFailure_ExplainsAndQuitRaisesQuitRequested() => HeadlessApp.RunAsync(() =>
     {

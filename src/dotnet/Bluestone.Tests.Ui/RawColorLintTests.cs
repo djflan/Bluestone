@@ -32,9 +32,11 @@ public sealed partial class RawColorLintTests
     private static readonly string[] CodeFolders = ["Brand", "Controls", "Views", "Theme"];
 
     /// <summary>
-    /// The brand palette: every color of the F7 mark, its light, and the splash marble lives in this one file, because the
-    /// brand is fixed artwork, not interface color, and never follows a theme. Its colors are tuned against rendered
-    /// output, so they are not counted; everything that draws the brand reads them from here.
+    /// The brand palette: the colors of the F7 mark, its light, the splash marble, and the splash's text live in this one
+    /// file (the shaders take them as uniforms; only pure white and black stay literal), because the brand is fixed
+    /// artwork, not interface color, and never follows a theme. Its colors are tuned against rendered output, so they are
+    /// not counted. This lint sees only "#hex" strings and Color.From* calls, so the rule for SkSL and SKColor literals is
+    /// kept by review.
     /// </summary>
     private const string BrandArt = "Brand/F7Art.cs";
 

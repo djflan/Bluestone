@@ -53,6 +53,7 @@ internal sealed partial class StoneMark
         private TimeSpan _lastFrame;
         private double? _frozen;
         private bool _running;
+        private bool _stopped;
 
         public override void OnMessage(object message)
         {
@@ -71,6 +72,7 @@ internal sealed partial class StoneMark
                     break;
                 case Stop:
                     _running = false;
+                    _stopped = true;
                     Dispose();
                     break;
             }
@@ -103,7 +105,7 @@ internal sealed partial class StoneMark
         public override void OnRender(ImmediateDrawingContext drawingContext)
         {
             var size = EffectiveSize;
-            if (size.X < 1 || size.Y < 1 || drawingContext.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature)
+            if (_stopped || size.X < 1 || size.Y < 1 || drawingContext.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature)
             {
                 return;
             }
