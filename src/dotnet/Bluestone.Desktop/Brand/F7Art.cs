@@ -266,6 +266,10 @@ internal static class F7Art
         public const float GemY = 0.428f;
         public const float GemRadius = 0.237f;
 
+        /// <summary>About keeps the composition a little smaller and higher, clear of its small print.</summary>
+        public const float AboutGemY = 92f / 268;
+        public const float AboutGemScale = 0.82f;
+
         /// <summary>The splash's text, measured from the reference: the status, its detail, the version, and PRE-RELEASE.</summary>
         public static readonly SKColor Status = SKColor.Parse("#FAFAFA");
         public static readonly SKColor Detail = SKColor.Parse("#C3CAD2");

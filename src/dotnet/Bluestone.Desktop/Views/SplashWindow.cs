@@ -87,10 +87,10 @@ internal sealed class SplashWindow : Window
         // The stone and the wordmark sit where the approved F7 composition puts them: the gem's centre a little left of a
         // third of the way across and on the wordmark's baseline.
         // About keeps the same composition a little smaller and higher, clear of its small print.
-        var gemRadius = SlabHeight * Brand.F7Art.Splash.GemRadius * (about ? 0.82 : 1);
+        var gemRadius = SlabHeight * Brand.F7Art.Splash.GemRadius * (about ? Brand.F7Art.Splash.AboutGemScale : 1);
         var markBox = Math.Round(2 * gemRadius / (Brand.F7Art.Radius * 2 / Brand.F7Mark.DesignBox));
         var gemX = SlabWidth * Brand.F7Art.Splash.GemX;
-        var gemY = about ? 92 : SlabHeight * Brand.F7Art.Splash.GemY;
+        var gemY = SlabHeight * (about ? Brand.F7Art.Splash.AboutGemY : Brand.F7Art.Splash.GemY);
         var title = new Panel
         {
             Children =

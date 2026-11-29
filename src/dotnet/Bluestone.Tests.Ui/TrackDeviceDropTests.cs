@@ -70,6 +70,25 @@ public sealed class TrackDeviceDropTests
     });
 
     [Fact]
+    public Task AWindowSoNarrowTheSidePanesFillIt_GivesWayToTheTransport() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+
+        // The two 240-DIP side panes take the whole width, leaving the transport's column nothing.
+        app.Window.MinWidth = 0;
+        app.Window.Width = 470;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        app.Settle();
+        await app.SettleTransitionsAsync();
+
+        Assert.False(app.ViewModel.IsInspectorVisible, "The inspector should give way when the side panes leave the transport no room.");
+        Assert.False(app.ViewModel.Workspace.Browser.IsDocked, "The Browser should give way too.");
+    });
+
+    [Fact]
     public Task EmptyArrangement_BelowTheMinimumWindowSize_TheSidePanesGiveWay_AndTheActionsStayClickable() => HeadlessApp.RunAsync(async () =>
     {
         var dialogs = new ImportDialog();

@@ -69,7 +69,7 @@ internal sealed partial class MarbleSlab
                     var cool = t.Warm < 0.5f;
                     var reach = cool ? 0.04 + (0.07 * Hash(salt, j * 2.9)) : 0.06 + (0.12 * Hash(salt, j * 2.9));
                     var to = from + Scale(Turn(direction, angle), (float)reach);
-                    Trace(points, from, to, (salt * 3.1) + (j * 17), scale: 0.4, meander: cool);
+                    Trace(points, from, to, (salt * 3.1) + (j * 17), scale: 0.4, meander: cool, anchored: true);
                     Stroke(points, 0.6f, emissive: t.Strength * 0.55f, t.Warm, fadeOut: true, salt + j);
                     Secondary(points, Normalize(to - from), (salt * 5.7) + (j * 13), count: 2, t);
                 }
@@ -95,7 +95,7 @@ internal sealed partial class MarbleSlab
                     var start = line[(int)Math.Round((0.15 + (0.7 * Hash(h, 1.1))) * (line.Count - 1))];
                     var turn = (Hash(h, 2.2) < 0.5 ? -1 : 1) * (0.5 + (0.8 * Hash(h, 3.3)));
                     var end = start + Scale(Turn(along, turn), (float)(0.025 + (0.05 * Hash(h, 4.4))));
-                    Trace(hairs, start, end, h, scale: 0.25, meander: t.Warm < 0.5f);
+                    Trace(hairs, start, end, h, scale: 0.25, meander: t.Warm < 0.5f, anchored: true);
                     Stroke(hairs, 0.35f, emissive: t.Strength * 0.14f, t.Warm, fadeOut: true, h);
                 }
             }
@@ -175,7 +175,7 @@ internal sealed partial class MarbleSlab
         /// the slab long, finer ones, and a slight wiggle of a pixel or two, each a straight run between random offsets, as
         /// rock cracks. <paramref name="scale"/> shrinks the whole figure for branches and hairlines.
         /// </summary>
-        private static void Trace(List<SKPoint> points, SKPoint a, SKPoint b, double salt, double scale, bool meander = false)
+        private static void Trace(List<SKPoint> points, SKPoint a, SKPoint b, double salt, double scale, bool meander = false, bool anchored = false)
         {
             points.Clear();
             var direction = b - a;
@@ -197,6 +197,13 @@ internal sealed partial class MarbleSlab
                     offset += k * size * (meander && octave == 3 ? 0.55 : 1);
                     period *= octave == 0 ? 0.2045 : 0.38;
                     size *= octave == 0 ? 0.355 : octave == 1 ? 0.37 : 0.25;
+                }
+
+                // A branch or secondary crack starts on its parent: its wander eases in from nothing over its first stretch.
+                if (anchored)
+                {
+                    var ease = Math.Clamp(along / (0.08 * scale), 0, 1);
+                    offset *= ease * ease * (3 - (2 * ease));
                 }
 
                 points.Add(a + Scale(t, (float)along) + Scale(normal, (float)offset));

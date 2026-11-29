@@ -29,15 +29,17 @@ internal sealed partial class StoneMark
                 return;
             }
 
+            // Each edge's light as it breathes, times how strongly the art says that edge gives off light at all.
             var e = light.Edges;
+            var w = F7Art.EdgeStrength;
             using var uniforms = new SKRuntimeEffectUniforms(effect)
             {
                 ["time"] = (float)seconds,
                 ["strength"] = light.Wake * F7Art.Corona.Strength,
                 ["apothem"] = F7Mark.Apothem,
                 ["reach"] = F7Art.Corona.Reach,
-                ["gainsA"] = new[] { e[0], e[1], e[2] },
-                ["gainsB"] = new[] { e[3], e[4], e[5] },
+                ["gainsA"] = new[] { e[0] * w[0], e[1] * w[1], e[2] * w[2] },
+                ["gainsB"] = new[] { e[3] * w[3], e[4] * w[4], e[5] * w[5] },
             };
             using var children = new SKRuntimeEffectChildren(effect) { ["glow"] = F7Mark.Emission };
             using var shader = effect.ToShader(uniforms, children);

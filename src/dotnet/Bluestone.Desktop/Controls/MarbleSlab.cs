@@ -563,9 +563,9 @@ internal sealed partial class MarbleSlab : Control
 
                 _baked?.Dispose();
                 _baked = Baked.Create(bake, lease.GrContext, size, scale, _seed, _about, _view);
+                _failed = _baked is null ? (size, scale) : null;
                 if (_baked is null)
                 {
-                    _failed = (size, scale);
                     return;
                 }
             }
@@ -688,7 +688,9 @@ internal sealed partial class MarbleSlab : Control
                     ["lip"] = Rgb(F7Art.Marble.Lip),
                     ["cyanLip"] = Rgb(F7Art.Marble.CyanLip),
                     ["amberLip"] = Rgb(F7Art.Marble.AmberLip),
-                    ["gem"] = new[] { F7Art.Splash.GemX, F7Art.Splash.GemY, F7Art.Splash.GemRadius },
+                    ["gem"] = about
+                        ? new[] { F7Art.Splash.GemX, F7Art.Splash.AboutGemY, F7Art.Splash.GemRadius * F7Art.Splash.AboutGemScale }
+                        : new[] { F7Art.Splash.GemX, F7Art.Splash.GemY, F7Art.Splash.GemRadius },
                     ["calmTitle"] = Rect(about ? F7Art.Marble.CalmAboutTitle : F7Art.Marble.CalmTitle),
                     ["calmFooter"] = Rect(about ? F7Art.Marble.CalmAboutFooter : F7Art.Marble.CalmFooter),
                     ["calmLevels"] = new[] { F7Art.Marble.CalmBrightness, F7Art.Marble.CalmContrast, 0f },

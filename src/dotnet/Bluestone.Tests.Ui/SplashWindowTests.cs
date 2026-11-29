@@ -76,10 +76,11 @@ public sealed class SplashWindowTests
     public Task MarkAndMarble_AnimateAgain_WhenReattached() => HeadlessApp.RunAsync(async () =>
     {
         var splash = new SplashWindow();
-        splash.Show();
-        await splash.RenderedAsync();
         var mark = splash.GetLogicalDescendants().OfType<StoneMark>().Single();
         var marble = splash.GetLogicalDescendants().OfType<MarbleSlab>().Single();
+        marble.Seed = new Vector(7.3, 21.9);
+        splash.Show();
+        await splash.RenderedAsync();
         var markParent = (Panel)mark.Parent!;
         var marbleParent = (Panel)marble.Parent!;
         var marbleIndex = marbleParent.Children.IndexOf(marble);
@@ -96,9 +97,14 @@ public sealed class SplashWindowTests
         marbleParent.Children.Insert(marbleIndex, marble);
         splash.UpdateLayout();
         Assert.True(mark.IsAnimated, "Expected the mark to animate again once it is back on screen.");
+
+        // With the mark hidden, glowing fracture colors can only come from the marble's render-thread visual; the plain
+        // card under it has none.
+        mark.IsVisible = false;
+        splash.UpdateLayout();
         using var frame = splash.CaptureRenderedFrame() ?? throw new InvalidOperationException("Nothing was rendered.");
-        var (dark, _, _, total) = Sample(frame);
-        Assert.True(dark > total / 2, "Expected the marble to draw again once it is back on screen.");
+        var (_, blue, _, total) = Sample(frame);
+        Assert.True(blue > total / 400, $"Expected the marble's fractures to draw again once it is back on screen; {blue} of {total} samples were blue.");
         splash.Close();
     });
 
