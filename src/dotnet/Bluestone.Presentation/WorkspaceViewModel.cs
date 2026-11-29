@@ -383,7 +383,11 @@ public sealed partial class WorkspaceViewModel : ObservableObject
 
     internal void Show(WorkspaceView view)
     {
-        Dock(view);
+        if (!view.IsDocked)
+        {
+            Dock(view);
+        }
+
         if (view.DeviceView is { } deviceView)
         {
             DetailDeviceView = view;

@@ -287,6 +287,60 @@ public sealed class WorkspaceShowcaseTests
     });
 
     [Fact]
+    public Task TheTransport_RemainsReachable_WhenTheWindowIsConstrainedTo800Dip() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        var configuredMinWidth = app.Window.MinWidth;
+        app.Window.MinWidth = 0;
+        app.Window.MinHeight = 0;
+        app.Window.Width = 800;
+        app.Window.Height = 640;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
+        app.Find<StackPanel>("KeysGroup").SetValue(StyledElement.DataContextProperty, keyboard, Avalonia.Data.BindingPriority.Animation);
+        app.Settle();
+        await app.SettleTransitionsAsync();
+
+        var bar = app.Find<Border>("TransportBar");
+        var footer = app.Find<Grid>("TransportFooter");
+        var inspector = app.Find<Panel>("InspectorDock");
+        var browser = app.Find<Panel>("BrowserDock");
+        var controls = app.Find<StackPanel>("TransportControls");
+        Assert.False(inspector.IsEffectivelyVisible && browser.IsEffectivelyVisible,
+            $"At 800 DIP, collapse side panes rather than obscuring transport controls. Window={app.Window.Bounds.Width}; min={configuredMinWidth}; footer={footer.Bounds.Width}; panes={inspector.IsEffectivelyVisible}/{browser.IsEffectivelyVisible}.");
+
+        Rect InWindow(Control control) => new(app.InWindow(control, default), control.Bounds.Size);
+        var footerBounds = InWindow(footer);
+        var shown = bar.GetVisualDescendants().OfType<Control>()
+            .Where(control => control is Button or Avalonia.Controls.Primitives.ToggleButton or TextBox && control.IsEffectivelyVisible)
+            .Select(control => (Name: AutomationProperties.GetName(control), Bounds: InWindow(control), Field: control is TextBox))
+            .ToList();
+        var more = app.Find<StackPanel>("TransportOverflow").GetLogicalDescendants().OfType<Control>()
+            .Select(AutomationProperties.GetName).ToList();
+        foreach (var name in TransportKeys)
+        {
+            Assert.True(shown.Any(control => control.Name == name) ^ more.Contains(name),
+                $"{name} should remain reachable in the row or More. Row: {string.Join(", ", shown.Select(control => control.Name))}; More: {string.Join(", ", more)}.");
+        }
+
+        foreach (var name in TransportEssentials)
+        {
+            Assert.Contains(shown, control => control.Name == name);
+        }
+
+        Assert.Contains(controls.GetVisualDescendants().OfType<TextBlock>(), text => text.Classes.Contains("position") && text.IsEffectivelyVisible);
+        foreach (var (name, bounds, field) in shown)
+        {
+            Assert.True(bounds.Left >= footerBounds.Left - 0.5 && bounds.Right <= footerBounds.Right + 0.5,
+                $"{name} at {bounds} must remain within the 800-DIP transport footer {footerBounds}.");
+            Assert.True(field || (bounds.Width >= 24 && bounds.Height >= 24), $"{name} is {bounds.Size}.");
+        }
+
+        Assert.True(controls.Bounds.Height > 0);
+    });
+
+    [Fact]
     public Task ResizingTheTransport_KeepsAFocusedTempoBox_FocusedAndItsText() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await OpenSongAsync();

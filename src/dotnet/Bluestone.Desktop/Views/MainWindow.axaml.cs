@@ -135,6 +135,8 @@ public partial class MainWindow : Window
     private bool _transportMoreFromKeyboard;
     private Control[] _transportItems = [];
     private Control[] _transportOverflowOrder = [];
+    private double _minimumSupportedWindowWidth;
+    private bool _transportPaneCollapsePending;
 
     /// <summary>
     /// Keeps the transport one row: what doesn't fit moves, least needed first, into the More flyout and comes back, in its
@@ -143,8 +145,10 @@ public partial class MainWindow : Window
     private void AttachTransportOverflow(MainViewModel viewModel)
     {
         TransportOverflow.DataContext = viewModel;
+        _minimumSupportedWindowWidth = MinWidth;
         _transportItems = [.. TransportControls.Children];
         _transportOverflowOrder = [KeysGroup, LoopWell, InputActivity, ModeGutter, MeterWell];
+        SizeChanged += (_, _) => FitTransport();
         TransportFooter.SizeChanged += (_, _) => FitTransport();
         TransportControls.SizeChanged += (_, _) => FitTransport();
     }
@@ -185,6 +189,32 @@ public partial class MainWindow : Window
             if (candidate.IsVisible)
             {
                 overflow.Add(candidate);
+            }
+        }
+
+        if (!Fits() && Bounds.Width < _minimumSupportedWindowWidth && !_transportPaneCollapsePending && _viewModel is { } viewModel)
+        {
+            var collapsedPane = false;
+            if (viewModel.IsInspectorVisible)
+            {
+                viewModel.Workspace.Inspector.CollapseCommand.Execute(null);
+                collapsedPane = true;
+            }
+            else if (viewModel.Workspace.Browser.IsDocked)
+            {
+                viewModel.Workspace.Browser.CollapseCommand.Execute(null);
+                collapsedPane = true;
+            }
+
+            if (collapsedPane)
+            {
+                _transportPaneCollapsePending = true;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _transportPaneCollapsePending = false;
+                    FitTransport();
+                }, DispatcherPriority.Background);
+                return;
             }
         }
 

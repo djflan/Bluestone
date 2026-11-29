@@ -496,6 +496,35 @@ public sealed class WorkspaceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ShowingARecoveredDeviceView_KeepsItAwaitingItsMissingDisplay()
+    {
+        var dual = DisplayConfiguration.Signature([Laptop, SideMonitor]);
+        var view = _vm.Workspace.NewDeviceView();
+        view.RememberBounds(dual, new WindowBounds(1600, 100, 900, 320));
+        view.DetachCommand.Execute(null);
+        await Settle();
+        var state = _vm.CaptureLayout();
+
+        await using var laptopOnly = NewViewModel();
+        await laptopOnly.InitializeAsync();
+        laptopOnly.Screens = () => [Laptop];
+        laptopOnly.ApplyLayout(state);
+
+        var recovered = laptopOnly.Workspace.Views.Single(v => v.Id == view.Id);
+        recovered.ShowCommand.Execute(null);
+
+        Assert.True(recovered.IsDocked);
+        Assert.True(recovered.IsAwaitingDisplay);
+        Assert.Equal(ViewPlacement.Detached, laptopOnly.CaptureLayout().Views.Single(v => v.Id == view.Id).Placement);
+
+        laptopOnly.Workspace.ReattachAwaitingViews([Laptop, SideMonitor]);
+
+        Assert.True(recovered.IsDetached);
+        Assert.False(recovered.IsAwaitingDisplay);
+        Assert.Equal(new WindowBounds(1600, 100, 900, 320), LayoutRecovery.Restore(recovered.DetachedBounds, [Laptop, SideMonitor]));
+    }
+
+    [Fact]
     public async Task ACollapsedDeviceViewFromAnOlderLayout_IsRestoredAsATab_NextToTheDockedOne()
     {
         var state = new WorkspaceState
