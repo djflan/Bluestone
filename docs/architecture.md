@@ -677,9 +677,13 @@ Deliberate for now, each with a known cost:
 - **`EventPhase.BankSelect`** (ADR 0003) applies only to bank selects that are not part of a
   `ProgramEvent`. A `ProgramEvent` sends its bank select messages in the program change phase,
   directly before its program change.
-- **Render-ahead latency.** The default render-ahead queue (1024 frames, 21.3 ms at 48 kHz) adds that
-  much output latency, because .NET garbage collection pauses were measured to need it (ADR 0032); while
-  live input plays a plugin instrument the live queue (512 frames, 10.7 ms) is used. Both are settings.
+- **Render-ahead latency depends on where audio renders.** In the engine process (ADR 0044; the default on
+  macOS, `BLUESTONE_ENGINE=1` elsewhere) the render-ahead and live queues default to 0: audio renders in the
+  device callback and the queue adds no latency, because the engine's small heap keeps collections out of the
+  callback (ADR 0043). In Bluestone's own process (the default on Windows and Linux, `BLUESTONE_ENGINE=0` on
+  macOS) the render-ahead queue defaults to 1024 frames (21.3 ms at 48 kHz) and adds that much output latency,
+  because .NET garbage collection pauses there were measured to need it (ADR 0032); while live input plays a
+  plugin instrument the live queue (512 frames, 10.7 ms) is used. All four are settings.
 - **Opening a device restarts plugins.** Plugins cannot change rate while running, so each time a device
   opens every plugin instance is created again at its rate from its live state; an open editor closes.
 - **Plugin MIDI effects are rendered into the plan, and played live separately.** When the plan is
