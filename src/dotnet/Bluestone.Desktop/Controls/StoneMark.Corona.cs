@@ -4,7 +4,7 @@ using SkiaSharp;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// The corona: streamers of light flowing off the stone's perimeter like a solar wind, in the light each edge gives off
+/// The corona: soft lobes of light breathing off the stone's perimeter, in the light each edge gives off
 /// (cyan on the left, amber on the right, barely any off the dark edges), strongest where an edge is lit hardest. A GPU
 /// shader draws it on the render thread with the rest of the animated mark; where the shader cannot run there is simply
 /// no corona.
@@ -76,10 +76,10 @@ internal sealed partial class StoneMark
     }
 
     /// <summary>
-    /// The SkSL source, in gem units (centre 0,0; corners at radius 1). Streamers are noise laid out by direction from the
-    /// centre and distance past the perimeter, flowing outward with time: broad, slowly turning rays set how far the light
-    /// reaches, knots of light stream out along them, and the streamers bend a little as they go. The colour is the
-    /// stone's emission in that direction, whitening right at the perimeter; each edge's light (gainsA, gainsB) scales it.
+    /// The SkSL source, in gem units (centre 0,0; corners at radius 1). The light is noise laid out by direction from the
+    /// centre and distance past the perimeter, drifting outward with time: broad, soft lobes that turn and breathe slowly
+    /// set how far it reaches. The colour is the stone's emission in that direction, whitening right at the perimeter;
+    /// each edge's light (gainsA, gainsB) scales it.
     /// </summary>
     internal const string CoronaSource = """
         uniform float time;
@@ -151,17 +151,17 @@ internal sealed partial class StoneMark
             float angle = atan(xy.y, xy.x);
             float2 u = xy / max(length(xy), 0.001);
 
-            // The wind bends the streamers a little as they leave the stone, a little more the further out they reach.
-            float bend = past * 0.7 * (noise(float3(u * 1.5, time * 0.2)) - 0.5);
+            // The wind bends the light a little as it leaves the stone.
+            float bend = past * 0.15 * (noise(float3(u * 1.5, time * 0.2)) - 0.5);
             u = float2(u.x * cos(bend) - u.y * sin(bend), u.x * sin(bend) + u.y * cos(bend));
 
-            // Broad rays that turn slowly set how far the light reaches; knots of light stream outward along them.
-            float rays = fbm(float3(u * 3.4, time * 0.1 - past * 0.5));
-            float ray = smoothstep(0.40, 0.80, rays);
-            float knots = fbm(float3(u * 11.0, past * 4.2 - time * 1.0));
-            float extent = 0.035 + 0.42 * ray * ray + 0.05 * knots;
+            // Broad, soft lobes that turn and breathe slowly set how far the light reaches, never more than a quarter
+            // either way: light leaving the perimeter, not rays or streamers.
+            float rays = fbm(float3(u * 1.4, time * 0.12 - past * 0.4));
+            float ray = smoothstep(0.3, 0.75, rays);
+            float extent = 0.11 * (0.78 + 0.5 * ray);
 
-            float light = exp(-past / extent) * (0.18 + 0.82 * pow(knots, 1.5) * (0.35 + 0.65 * ray));
+            float light = exp(-past / extent) * (0.55 + 0.45 * ray);
             light *= smoothstep(-0.04, 0.02, d);
             light *= 1.0 - smoothstep(reach * 0.65, reach, d);
             light *= 0.9 + 0.1 * sin(time * 0.8);

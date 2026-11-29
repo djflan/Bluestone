@@ -56,7 +56,8 @@ internal static class F7Art
 
     /// <summary>
     /// One facet: a linear gradient from <c>From</c> to <c>To</c> (gem units, measured from the reference), the light along
-    /// its outer edge, soft spots of light, and the single color used at icon sizes.
+    /// its outer edge, soft spots of light, and the single color used at icon sizes (the dark facets lifted a little there,
+    /// so the silhouette holds on a dark Dock or taskbar).
     /// </summary>
     public sealed record Facet(string Name, SKPoint From, SKPoint To, Stop[] Stops, Band? Band, Spot[] Spots, SKColor Flat);
 
@@ -72,7 +73,7 @@ internal static class F7Art
             [new(SKColor.Parse("#013A5A"), 0), new(SKColor.Parse("#013656"), 0.33f), new(SKColor.Parse("#013C63"), 0.66f), new(SKColor.Parse("#014E80"), 1)],
             new(SKColor.Parse("#016DB7"), 0.085f, 1, 0),
             [new(new(0.76f, -0.47f), 0.18f, SKColor.Parse("#4D443F"), 0.6f)],
-            SKColor.Parse("#013758")),
+            SKColor.Parse("#0B4F7A")),
 
         // Right: a vertical ramp from orange to hot yellow, fully saturated.
         new("right", new(0, -0.5f), new(0, 0.5f),
@@ -93,14 +94,14 @@ internal static class F7Art
             [new(SKColor.Parse("#010508"), 0), new(SKColor.Parse("#02090E"), 0.33f), new(SKColor.Parse("#011727"), 0.66f), new(SKColor.Parse("#163447"), 1)],
             new(SKColor.Parse("#075582"), 0.07f, 0.9f, 0.9f),
             [new(new(-0.05f, 0.92f), 0.15f, SKColor.Parse("#4D4A4D"), 0.6f)],
-            SKColor.Parse("#00111C")),
+            SKColor.Parse("#04253A")),
 
         // Left: navy rising to azure at its outer edge, strongest toward the upper-left corner.
         new("left", Along(-0.92f, -0.38f, 0.17f), Along(-0.92f, -0.38f, 0.85f),
             [new(SKColor.Parse("#001C2E"), 0), new(SKColor.Parse("#012A44"), 0.33f), new(SKColor.Parse("#014573"), 0.66f), new(SKColor.Parse("#0080CE"), 1)],
             new(SKColor.Parse("#0A9FEA"), 0.15f, 0.45f, 1),
             [new(new(-0.82f, -0.42f), 0.12f, SKColor.Parse("#00B3FE"), 0.8f)],
-            SKColor.Parse("#003050")),
+            SKColor.Parse("#0A4470")),
 
         // Upper left, the hero face: sapphire at the centre saturating to electric cyan, with the stone's specular.
         new("upper-left", Along(-0.88f, -0.48f, 0.16f), Along(-0.88f, -0.48f, 0.84f),
@@ -126,22 +127,70 @@ internal static class F7Art
     ];
 
     /// <summary>
+    /// The rim of a still mark with no bloom round it (icons, exports): each edge in its facet's own hue and no white-hot
+    /// crossovers, faint on the dark facets' edges, so without a glow to explain it the rim never reads as a frame.
+    /// </summary>
+    public static readonly Stop[][] StillRim =
+    [
+        [new(Rgba("#1A8FD8", 0.35f), 0), new(Rgba("#0A6FB0", 0.3f), 1)],
+        [new(Rgba("#FFA020", 0.8f), 0), new(Rgba("#FFE040", 0.85f), 1)],
+        [new(Rgba("#FFE040", 0.85f), 0), new(Rgba("#FFB020", 0.7f), 1)],
+        [new(Rgba("#0A5A8A", 0.3f), 0), new(Rgba("#1A8FD8", 0.35f), 1)],
+        [new(Rgba("#14B8F0", 0.6f), 0), new(Rgba("#4AEFFF", 0.8f), 1)],
+        [new(Rgba("#4AEFFF", 0.8f), 0), new(Rgba("#30D8FF", 0.7f), 1)],
+    ];
+
+    /// <summary>
     /// The light the stone gives off, by direction from its centre in screen degrees (0 right, 90 down): cyan round the
     /// left, amber round the right, falling to a dim, greyed light at the two crossovers. Alpha is how strongly.
     /// </summary>
-    public static readonly (float Degrees, SKColor Color)[] Emission =
+    public static readonly (float Degrees, SKColor Color)[] EmissionNear =
     [
         (0, Rgba("#FEBE10", 1)),
-        (60, Rgba("#FEE21F", 1)),
+        (60, Rgba("#FE8C13", 1)),
         (90, Rgba("#C68652", 0.42f)),
         (120, Rgba("#29E0FE", 1)),
         (180, Rgba("#00E0FE", 1)),
         (240, Rgba("#18FCFE", 1)),
-        (270, Rgba("#02AFFB", 0.9f)),
+        (270, Rgba("#02AFFB", 1)),
         (300, Rgba("#5CC5FB", 0.6f)),
         (314, Rgba("#8C6A55", 0.35f)),
         (330, Rgba("#D96F35", 0.45f)),
         (360, Rgba("#FEBE10", 1)),
+    ];
+
+    /// <summary>
+    /// The same light further out: as it falls off it deepens, amber toward orange and burnt orange, cyan toward azure and
+    /// sapphire (measured: cyan G/B 1.0 → 0.6, amber G/R 0.75 → 0.4), so the bloom never turns olive or teal.
+    /// </summary>
+    public static readonly (float Degrees, SKColor Color)[] EmissionWide =
+    [
+        (0, Rgba("#FE7C07", 1)),
+        (60, Rgba("#FE9917", 1)),
+        (90, Rgba("#9A6A4A", 0.42f)),
+        (120, Rgba("#0096F0", 1)),
+        (180, Rgba("#0096F0", 1)),
+        (240, Rgba("#00A6F8", 1)),
+        (270, Rgba("#0090E8", 1)),
+        (300, Rgba("#3A8FD0", 0.6f)),
+        (314, Rgba("#8C6A55", 0.35f)),
+        (330, Rgba("#C0602A", 0.45f)),
+        (360, Rgba("#FE7C07", 1)),
+    ];
+
+    public static readonly (float Degrees, SKColor Color)[] EmissionFar =
+    [
+        (0, Rgba("#B84A04", 1)),
+        (60, Rgba("#A84400", 1)),
+        (90, Rgba("#5A4A40", 0.4f)),
+        (120, Rgba("#0062B0", 1)),
+        (180, Rgba("#0062B0", 1)),
+        (240, Rgba("#005A9E", 1)),
+        (270, Rgba("#0070C0", 1)),
+        (300, Rgba("#2A5A88", 0.6f)),
+        (314, Rgba("#5A4A40", 0.35f)),
+        (330, Rgba("#8A3A10", 0.45f)),
+        (360, Rgba("#B84A04", 1)),
     ];
 
     /// <summary>How each edge's light is weighted in the corona, clockwise from the top-right edge: the crossovers are dim.</summary>
@@ -153,16 +202,20 @@ internal static class F7Art
     /// </summary>
     public static class Bloom
     {
-        public const float FarBlur = 0.36f;
-        public const float FarStrength = 0.45f;
+        public const float FarBlur = 0.5f;
+        public const float FarStrength = 0.9f;
         public const float WideBlur = 0.15f;
-        public const float WideStrength = 0.85f;
+        public const float WideStrength = 1f;
+
+        /// <summary>How far the wide bloom's source reaches past the perimeter, as a scale of the stone, to carry its light outward.</summary>
+        public const float WideSpread = 1.05f;
         public const float NearBlur = 0.045f;
         public const float NearWidth = 0.07f;
         public const float NearStrength = 1f;
 
         /// <summary>The rim: its width at the boundary and the slight blur that keeps it light rather than a stroke.</summary>
         public const float RimWidth = 0.026f;
+        public const float StillRimWidth = 0.018f;
         public const float RimBlur = 0.008f;
     }
 
@@ -173,7 +226,7 @@ internal static class F7Art
         public const double WakeSeconds = 1.1;
 
         /// <summary>How bright the edges are on the first frame, before waking (a fraction of full).</summary>
-        public const float AsleepEdge = 0.35f;
+        public const float AsleepEdge = 0.6f;
 
         /// <summary>How far each edge's light breathes either way, as a fraction, and over what periods.</summary>
         public const float Breath = 0.16f;
@@ -221,7 +274,8 @@ internal static class F7Art
         /// <summary>The progress bar: its translucent track, its fill brightening to the leading edge, and the fill's glow.</summary>
         public static readonly SKColor Track = SKColor.Parse("#A62A587A");
         public static readonly Stop[] Fill = [new(SKColor.Parse("#00DDFE"), 0), new(SKColor.Parse("#03FAFF"), 0.4f), new(SKColor.Parse("#4DFDFD"), 0.96f), new(SKColor.Parse("#B1F9FD"), 1)];
-        public static readonly SKColor FillGlow = SKColor.Parse("#00B8F0");
+        public static readonly SKColor FillGlow = SKColor.Parse("#CC0090E0");
+        public static readonly SKColor FillSheen = SKColor.Parse("#B5FEFE");
 
         /// <summary>About's scrim under the small print, so the stone's fractures do not run through it.</summary>
         public static readonly Stop[] Scrim = [new(SKColor.Parse("#00040508"), 0), new(SKColor.Parse("#D0040508"), 0.45f), new(SKColor.Parse("#E8040508"), 1)];
@@ -233,9 +287,13 @@ internal static class F7Art
     /// </summary>
     public static class Marble
     {
-        /// <summary>The stone: its darkest shadow, its body, and the lips of its terraces where they catch the light.</summary>
+        /// <summary>
+        /// The stone: its darkest shadow, its body, the blue its lit edges take (midnight), and the steel of the brightest
+        /// lips where they catch the light full on.
+        /// </summary>
         public static readonly SKColor Deep = SKColor.Parse("#000204");
-        public static readonly SKColor Body = SKColor.Parse("#010A12");
+        public static readonly SKColor Body = SKColor.Parse("#02101A");
+        public static readonly SKColor Edge = SKColor.Parse("#0B2D44");
         public static readonly SKColor Lip = SKColor.Parse("#233B48");
 
         /// <summary>Lips lit by the fractures and the stone beside them.</summary>
@@ -246,9 +304,9 @@ internal static class F7Art
         public static readonly SKColor CyanHalo = SKColor.Parse("#0177CE");
         public static readonly SKColor CyanSheath = SKColor.Parse("#0BFDFC");
         public static readonly SKColor CyanCore = SKColor.Parse("#E9FFFE");
-        public static readonly SKColor AmberHalo = SKColor.Parse("#C85603");
-        public static readonly SKColor AmberSheath = SKColor.Parse("#FFC413");
-        public static readonly SKColor AmberCore = SKColor.Parse("#FEFB9B");
+        public static readonly SKColor AmberHalo = SKColor.Parse("#C04A02");
+        public static readonly SKColor AmberSheath = SKColor.Parse("#FF8A0A");
+        public static readonly SKColor AmberCore = SKColor.Parse("#FFE680");
 
         /// <summary>The strata rise to the right at this angle, in degrees above horizontal.</summary>
         public const float StrataDegrees = 33;
@@ -266,23 +324,37 @@ internal static class F7Art
         /// </summary>
         public static readonly Trunk[] Trunks =
         [
-            new(new(-0.02f, 0.36f), new(0.25f, -0.03f), Warm: 0, Strength: 1, Branches: 5),
-            new(new(-0.02f, 0.13f), new(0.11f, -0.02f), Warm: 0, Strength: 0.55f, Branches: 2),
-            new(new(0.78f, 0.34f), new(1.02f, 0.05f), Warm: 1, Strength: 0.85f, Branches: 3),
-            new(new(0.76f, 1.03f), new(0.98f, 0.66f), Warm: 1, Strength: 1, Branches: 5),
-            new(new(0.87f, 0.63f), new(1.02f, 0.43f), Warm: 1, Strength: 0.8f, Branches: 3),
-            new(new(0.69f, 0.81f), new(0.88f, 0.72f), Warm: 1, Strength: 0.6f, Branches: 2),
+            new(new(-0.02f, 0.36f), new(0.25f, -0.03f), Warm: 0, Strength: 1, Branches: 7),
+            new(new(-0.02f, 0.13f), new(0.11f, -0.02f), Warm: 0, Strength: 0.55f, Branches: 3),
+            new(new(0.80f, 0.30f), new(1.02f, 0.05f), Warm: 1, Strength: 0.85f, Branches: 6),
+            new(new(0.76f, 1.03f), new(0.98f, 0.66f), Warm: 1, Strength: 1, Branches: 7),
+            new(new(0.85f, 0.68f), new(1.02f, 0.57f), Warm: 1, Strength: 1, Branches: 6),
+            new(new(0.69f, 0.81f), new(0.88f, 0.72f), Warm: 1, Strength: 0.6f, Branches: 5),
         ];
 
-        /// <summary>The calm areas behind the wordmark and the start-up text (left, top, right, bottom), feathered.</summary>
-        public static readonly SKRect CalmTitle = new(0.40f, 0.28f, 0.86f, 0.58f);
+        /// <summary>
+        /// The calm areas behind the wordmark and the start-up text (left, top, right, bottom), feathered over 0.12 of the
+        /// slab. No fracture crosses the title's, nor About's small print.
+        /// </summary>
+        public static readonly SKRect CalmTitle = new(0.40f, 0.28f, 0.97f, 0.58f);
         public static readonly SKRect CalmFooter = new(0.04f, 0.70f, 0.64f, 0.97f);
-        public const float CalmFeather = 0.12f;
 
-        /// <summary>How brightly the fractures' halo, sheath, and core show, and how much the stone's light is lifted.</summary>
-        public const float HaloGain = 0.95f;
-        public const float SheathGain = 0.9f;
+        /// <summary>About's title sits higher, and its small print runs the slab's width, so its calm areas follow.</summary>
+        public static readonly SKRect CalmAboutTitle = new(0.38f, 0.12f, 0.97f, 0.42f);
+        public static readonly SKRect CalmAboutFooter = new(0.04f, 0.62f, 0.98f, 0.97f);
+
+        /// <summary>No fracture comes near the wordmark and version line: their bounds plus about 12 logical pixels.</summary>
+        public static readonly SKRect KeepOutTitle = new(0.42f, 0.29f, 0.97f, 0.58f);
+
+        /// <summary>How the calm areas quiet the stone: its brightness and its contrast, as fractions.</summary>
+        public const float CalmBrightness = 0.65f;
+        public const float CalmContrast = 0.45f;
+
+        /// <summary>How brightly the fractures' halo, sheath, and core show (amber cores are a little softer).</summary>
+        public const float HaloGain = 1.15f;
+        public const float SheathGain = 1f;
         public const float CoreGain = 1f;
+        public const float AmberCoreGain = 0.9f;
 
         /// <summary>A fracture's trunk (see <see cref="Trunks"/>).</summary>
         public readonly record struct Trunk(SKPoint From, SKPoint To, float Warm, float Strength, int Branches);

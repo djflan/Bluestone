@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Bluestone.Desktop.Theme;
 
@@ -29,6 +28,27 @@ internal sealed class SplashWindow : Window
     private readonly TextBlock _status;
     private readonly TextBlock _detail;
     private readonly ProgressBar _progress;
+
+    // The progress fill's glow and its top highlight, sized to the fill; the bar's template clips anything drawn in it.
+    private readonly Border _fillGlow = new()
+    {
+        Height = 6,
+        CornerRadius = new CornerRadius(3),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Background = new SolidColorBrush(Of(Brand.F7Art.Splash.FillGlow)),
+        BoxShadow = new BoxShadows(new BoxShadow { Blur = 7, Spread = 0.5, Color = Of(Brand.F7Art.Splash.FillGlow) }),
+        IsVisible = false,
+    };
+
+    private readonly Border _fillSheen = new()
+    {
+        Height = 1,
+        Margin = new Thickness(3, 0, 0, 0),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top,
+        Background = new SolidColorBrush(Of(Brand.F7Art.Splash.FillSheen)) { Opacity = 0.7 },
+        IsVisible = false,
+    };
     private readonly Button _quit;
 
     private bool _closing;
@@ -66,10 +86,11 @@ internal sealed class SplashWindow : Window
 
         // The stone and the wordmark sit where the approved F7 composition puts them: the gem's centre a little left of a
         // third of the way across and on the wordmark's baseline.
-        var gemRadius = SlabHeight * Brand.F7Art.Splash.GemRadius;
+        // About keeps the same composition a little smaller and higher, clear of its small print.
+        var gemRadius = SlabHeight * Brand.F7Art.Splash.GemRadius * (about ? 0.82 : 1);
         var markBox = Math.Round(2 * gemRadius / (Brand.F7Art.Radius * 2 / Brand.F7Mark.DesignBox));
         var gemX = SlabWidth * Brand.F7Art.Splash.GemX;
-        var gemY = SlabHeight * Brand.F7Art.Splash.GemY;
+        var gemY = about ? 92 : SlabHeight * Brand.F7Art.Splash.GemY;
         var title = new Panel
         {
             Children =
@@ -101,7 +122,7 @@ internal sealed class SplashWindow : Window
                                 new TextBlock { Text = AppVersion.Release, FontSize = 12, LetterSpacing = 3, Foreground = new SolidColorBrush(VersionText) },
                                 new TextBlock { Text = AppVersion.Commit, FontSize = 12, LetterSpacing = 2, Foreground = new SolidColorBrush(MutedText) { Opacity = 0.7 }, IsVisible = AppVersion.Commit.Length > 0 },
                                 new Border { Width = 1, Height = 12, Margin = new Thickness(10, 0), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(VersionText) { Opacity = 0.6 } },
-                                new TextBlock { Text = "PRE-RELEASE", FontSize = 12, FontWeight = FontWeight.SemiBold, LetterSpacing = 3.5, Foreground = new SolidColorBrush(PreRelease) },
+                                new TextBlock { Text = "PRE-RELEASE", FontSize = 12, FontWeight = FontWeight.Medium, LetterSpacing = 3.5, Foreground = new SolidColorBrush(PreRelease) },
                             },
                         },
                     },
@@ -121,10 +142,11 @@ internal sealed class SplashWindow : Window
         Grid.SetColumn(_quit, 1);
         Grid.SetRow(_quit, 1);
         footer.Children.Add(_quit);
-        Grid.SetRow(_progress, 2);
-        Grid.SetColumnSpan(_progress, 2);
-        _progress.Margin = new Thickness(0, 9, 0, 0);
-        footer.Children.Add(_progress);
+        var bar = new Panel { Margin = new Thickness(0, 9, 0, 0), Children = { _fillGlow, _progress, _fillSheen } };
+        Grid.SetRow(bar, 2);
+        Grid.SetColumnSpan(bar, 2);
+        footer.Children.Add(bar);
+        _progress.SizeChanged += (_, _) => FitFillLight();
 
         // A margin round the marble leaves room for its shadow in the see-through window.
         var shadow = new Border
@@ -144,7 +166,7 @@ internal sealed class SplashWindow : Window
             },
         };
 
-        var layers = new Panel { Children = { shadow, new Controls.MarbleSlab { Margin = new Thickness(Inset) } } };
+        var layers = new Panel { Children = { shadow, new Controls.MarbleSlab { Margin = new Thickness(Inset), ForAbout = about } } };
         if (about)
         {
             // The small print sits on a darker fade so the veins do not run through it.
@@ -250,6 +272,15 @@ internal sealed class SplashWindow : Window
         _detail.Text = detail ?? string.Empty;
         _progress.IsIndeterminate = fraction is null;
         _progress.Value = fraction ?? 0;
+        FitFillLight();
+    }
+
+    private void FitFillLight()
+    {
+        var fill = _progress.IsIndeterminate || !_progress.IsVisible ? 0 : _progress.Bounds.Width * Math.Clamp(_progress.Value, 0, 1);
+        _fillGlow.IsVisible = _fillSheen.IsVisible = fill >= 6;
+        _fillGlow.Width = fill;
+        _fillSheen.Width = Math.Max(0, fill - 6);
     }
 
     /// <summary>Start-up failed: says why and offers to quit.</summary>
@@ -260,6 +291,7 @@ internal sealed class SplashWindow : Window
         _detail.Text = message;
         _detail.TextWrapping = TextWrapping.Wrap;
         _progress.IsVisible = false;
+        FitFillLight();
         _quit.IsVisible = true;
     }
 
@@ -313,11 +345,6 @@ internal sealed class SplashWindow : Window
             },
         };
 
-        // The glow belongs to the fill alone, not the track.
-        bar.Styles.Add(new Style(x => x.OfType<ProgressBar>().Template().OfType<Border>().Name("PART_Indicator"))
-        {
-            Setters = { new Setter(EffectProperty, new DropShadowEffect { OffsetX = 0, OffsetY = 0, BlurRadius = 7, Color = Of(Brand.F7Art.Splash.FillGlow), Opacity = 0.6 }) },
-        });
         return bar;
     }
 

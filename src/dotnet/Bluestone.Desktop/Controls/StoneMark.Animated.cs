@@ -93,11 +93,11 @@ internal sealed partial class StoneMark
             RegisterForNextAnimationFrameUpdate();
         }
 
-        // The bloom and corona spill well past the mark's box.
+        // The far bloom and corona spill well past the mark's box.
         public override Rect GetRenderBounds()
         {
             var size = EffectiveSize;
-            return new Rect(0, 0, size.X, size.Y).Inflate(Math.Min(size.X, size.Y) * 0.4);
+            return new Rect(0, 0, size.X, size.Y).Inflate(Math.Min(size.X, size.Y) * 0.9);
         }
 
         public override void OnRender(ImmediateDrawingContext drawingContext)

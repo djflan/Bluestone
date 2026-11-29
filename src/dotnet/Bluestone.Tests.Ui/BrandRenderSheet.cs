@@ -63,16 +63,16 @@ public sealed class BrandRenderSheet
         }
 
         File.WriteAllBytes(Path.Combine(Folder, "dock-512.png"), StoneMark.CreateDockImage(512));
-        using (var svg = File.Create(Path.Combine(Folder, "mark-borderless.svg")))
-        {
-            F7Mark.WriteSvg(svg, 512, new F7Style());
-        }
+        File.WriteAllText(Path.Combine(Folder, "mark-borderless.svg"), F7Svg.Write(512, new F7Style()));
+        File.WriteAllText(Path.Combine(Folder, "mark-mono-white.svg"), F7Svg.Write(512, new F7Style(Monochrome: true)));
 
         foreach (var seconds in Moments)
         {
             using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(512, 512, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul));
             surface.Canvas.Clear(SkiaSharp.SKColor.Parse("#03070B"));
-            StoneMark.DrawAnimated(surface.Canvas, 512, 512, seconds);
+            // A 300-unit box in the middle leaves room for the bloom and corona, as the app's unclipped visual does.
+            surface.Canvas.Translate(106, 106);
+            StoneMark.DrawAnimated(surface.Canvas, 300, 300, seconds);
             using var image = surface.Snapshot();
             using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
             File.WriteAllBytes(Path.Combine(Folder, Name("mark-animated", seconds) + ".png"), png.ToArray());

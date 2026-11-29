@@ -73,15 +73,46 @@ internal sealed class F7Light
 /// <summary>The paints one drawing thread reuses for the mark, so drawing frame after frame allocates none.</summary>
 internal sealed class F7Paints : IDisposable
 {
+    private SKPath[]? _facets;
+    private float _facetScale;
+
     public SKPaint Paint { get; } = new() { IsAntialias = true };
 
     /// <summary>The paint a bloom pass's layer is composited with.</summary>
     public SKPaint Layer { get; } = new();
 
+    /// <summary>
+    /// The facets for drawing at <paramref name="scale"/> device pixels per gem unit: each grown about 0.75 of a device
+    /// pixel across its two spokes, so its anti-aliased edge falls over its neighbour's fill rather than the ground. Kept
+    /// until the scale changes.
+    /// </summary>
+    public SKPath[] Facets(float scale)
+    {
+        if (_facets is null || Math.Abs(scale - _facetScale) > 0.01f)
+        {
+            Release();
+            _facets = F7Mark.GrownFacets(0.75f / Math.Max(scale, 1));
+            _facetScale = scale;
+        }
+
+        return _facets;
+    }
+
     public void Dispose()
     {
         Paint.Dispose();
         Layer.Dispose();
+        Release();
+    }
+
+    private void Release()
+    {
+        foreach (var path in _facets ?? [])
+        {
+            path.Dispose();
+        }
+
+        _facets = null;
     }
 }
 
@@ -112,14 +143,19 @@ internal static class F7Mark
     private static readonly SKShader CoolGlint = Glint(F7Art.Palette.Cyan);
     private static readonly SKShader WarmGlint = Glint(F7Art.Palette.WarmGlint);
 
-    /// <summary>The light the stone gives off, by direction from its centre (<see cref="F7Art.Emission"/>).</summary>
-    public static readonly SKShader Emission = EmissionShader();
+    private static readonly SKShader EmissionNear = EmissionShader(F7Art.EmissionNear);
+    private static readonly SKShader EmissionFar = EmissionShader(F7Art.EmissionFar);
+    private static readonly SKShader[] StillRimShaders = [.. Enumerable.Range(0, 6).Select(k => EdgeGradient(k, F7Art.StillRim[k]))];
+
+    /// <summary>The light the stone gives off a little way out, by direction from its centre (<see cref="F7Art.EmissionWide"/>).</summary>
+    public static readonly SKShader Emission = EmissionShader(F7Art.EmissionWide);
 
     private static readonly SKImageFilter FarFilter = SKImageFilter.CreateBlur(F7Art.Bloom.FarBlur, F7Art.Bloom.FarBlur);
     private static readonly SKImageFilter WideFilter = SKImageFilter.CreateBlur(F7Art.Bloom.WideBlur, F7Art.Bloom.WideBlur);
     private static readonly SKImageFilter NearFilter = SKImageFilter.CreateBlur(F7Art.Bloom.NearBlur, F7Art.Bloom.NearBlur);
     private static readonly SKImageFilter RimFilter = SKImageFilter.CreateBlur(F7Art.Bloom.RimBlur, F7Art.Bloom.RimBlur);
-    private static readonly (SKImageFilter Filter, float Strength)[] BloomPasses = [(FarFilter, F7Art.Bloom.FarStrength), (WideFilter, F7Art.Bloom.WideStrength)];
+    private static readonly (SKImageFilter Filter, SKShader Light, float Strength, float Spread)[] BloomPasses =
+        [(FarFilter, EmissionFar, F7Art.Bloom.FarStrength, 1), (WideFilter, Emission, F7Art.Bloom.WideStrength, F7Art.Bloom.WideSpread)];
     private static readonly SKRect BloomBounds = SKRect.Create(-2.6f, -2.6f, 5.2f, 5.2f);
 
     /// <summary>Corner <paramref name="k"/> in gem units, clockwise from the top.</summary>
@@ -163,27 +199,32 @@ internal static class F7Mark
         Reset(paint);
         if (style.Monochrome)
         {
-            DrawMonochrome(canvas, paint, style);
+            DrawMonochrome(canvas, paint, style, paints.Facets(DeviceScale(canvas)));
             return;
         }
 
-        // A dark base under the facets, so their anti-aliased seams meet without letting the ground show through.
-        paint.Color = F7Art.Palette.Shadow;
-        canvas.DrawPath(Silhouette, paint);
-
+        // Each facet is grown a little across its spokes and drawn anti-aliased over its neighbour, inside one
+        // anti-aliased silhouette: neighbouring faces meet smoothly with no dark seam, and the outline stays exact.
+        // At icon sizes the flat facets are drawn exactly, without anti-aliasing, so each seam lands on the pixel grid
+        // as one crisp step.
+        var grown = paints.Facets(DeviceScale(canvas));
+        canvas.Save();
+        canvas.ClipPath(Silhouette, antialias: true);
         for (var k = 0; k < 6; k++)
         {
             var facet = F7Art.Facets[k];
             if (style.Small)
             {
+                paint.IsAntialias = false;
                 paint.Color = facet.Flat;
                 canvas.DrawPath(FacetPaths[k], paint);
+                paint.IsAntialias = true;
                 continue;
             }
 
             paint.Color = SKColors.White;
             paint.Shader = FacetShaders[k];
-            canvas.DrawPath(FacetPaths[k], paint);
+            canvas.DrawPath(grown[k], paint);
 
             canvas.Save();
             canvas.ClipPath(FacetPaths[k], antialias: true);
@@ -202,6 +243,7 @@ internal static class F7Mark
             canvas.Restore();
         }
 
+        canvas.Restore();
         if (!style.Small && light.GlintAt >= 0 && light.GlintStrength > 0.01f)
         {
             DrawGlint(canvas, paint, light);
@@ -216,11 +258,10 @@ internal static class F7Mark
             paint.Color = SKColors.White.WithAlpha(235);
             canvas.DrawPath(Silhouette, paint);
         }
-        else if (style.Small || style.Perimeter == F7Perimeter.Borderless)
+        else if (!style.Small && style.Perimeter == F7Perimeter.Borderless)
         {
-            // The rim's light, crisp: at icon sizes it keeps the silhouette from dissolving into the background; on the
-            // borderless mark it is the light caught at the boundary (never a separate line: it takes the facets' hues).
-            DrawRim(canvas, paint, light, style.Small ? 0.06f : F7Art.Bloom.RimWidth * 0.7f, style.Small ? 0.85f : 0.6f);
+            // With no bloom round it, the rim is only the facets' own light caught at the boundary, in their hues.
+            DrawRim(canvas, paint, StillRimShaders, light, F7Art.Bloom.StillRimWidth, 1);
         }
 
         Reset(paint);
@@ -233,12 +274,13 @@ internal static class F7Mark
         Reset(paint);
         var breath = Average(light.Edges);
         paints.Layer.BlendMode = SKBlendMode.SrcOver;
-        foreach (var (filter, strength) in BloomPasses)
+        foreach (var (filter, shader, strength, spread) in BloomPasses)
         {
             paints.Layer.ImageFilter = filter;
-            paints.Layer.Color = SKColors.White.WithAlpha(Alpha(strength * Math.Min(breath, 1.2f)));
+            paints.Layer.Color = SKColors.White.WithAlpha(Alpha(strength * Math.Min(breath, 1.1f)));
             canvas.SaveLayer(BloomBounds, paints.Layer);
-            paint.Shader = Emission;
+            canvas.Scale(spread);
+            paint.Shader = shader;
             canvas.DrawPath(Silhouette, paint);
             canvas.Restore();
         }
@@ -247,7 +289,7 @@ internal static class F7Mark
         paints.Layer.ImageFilter = NearFilter;
         paints.Layer.Color = SKColors.White.WithAlpha(Alpha(F7Art.Bloom.NearStrength * Math.Min(breath, 1.1f)));
         canvas.SaveLayer(BloomBounds, paints.Layer);
-        paint.Shader = Emission;
+        paint.Shader = EmissionNear;
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = F7Art.Bloom.NearWidth;
         paint.StrokeJoin = SKStrokeJoin.Round;
@@ -267,7 +309,7 @@ internal static class F7Mark
         paints.Layer.BlendMode = SKBlendMode.SrcOver;
         paints.Layer.Color = SKColors.White;
         canvas.SaveLayer(BloomBounds, paints.Layer);
-        DrawRim(canvas, paint, light, F7Art.Bloom.RimWidth, 1);
+        DrawRim(canvas, paint, RimShaders, light, F7Art.Bloom.RimWidth, 0.25f + (0.75f * light.Wake));
         canvas.Restore();
 
         Reset(paint);
@@ -312,37 +354,71 @@ internal static class F7Mark
         return png.ToArray();
     }
 
-    /// <summary>The still mark as an SVG document, for the website and other print or vector use.</summary>
-    public static void WriteSvg(Stream stream, float size, F7Style style)
-    {
-        using (var canvas = SKSvgCanvas.Create(SKRect.Create(size, size), stream))
-        {
-            Draw(canvas, size, size, style);
-        }
-    }
-
-    private static void DrawMonochrome(SKCanvas canvas, SKPaint paint, F7Style style)
+    private static void DrawMonochrome(SKCanvas canvas, SKPaint paint, F7Style style, SKPath[] grown)
     {
         // One ink: each facet keeps its place in the light (bright cyan and orange, dark lower left) as a tone of the ink.
+        canvas.Save();
+        canvas.ClipPath(Silhouette, antialias: true);
         for (var k = 0; k < 6; k++)
         {
             var flat = F7Art.Facets[k].Flat;
             var luma = ((0.2126f * flat.Red) + (0.7152f * flat.Green) + (0.0722f * flat.Blue)) / 255;
             var tone = 0.22f + (0.78f * MathF.Pow(Math.Clamp(luma / 0.75f, 0, 1), 0.6f));
             paint.Color = style.Ink.WithAlpha((byte)(style.Ink.Alpha * tone));
-            canvas.DrawPath(FacetPaths[k], paint);
+            canvas.DrawPath(grown[k], paint);
+        }
+
+        canvas.Restore();
+    }
+
+    /// <summary>
+    /// The six facets, each grown by <paramref name="by"/> gem units across its two spokes (its outer corners pushed past
+    /// the silhouette, which clips them), for drawing each anti-aliased over its neighbour.
+    /// </summary>
+    internal static SKPath[] GrownFacets(float by)
+    {
+        var facets = new SKPath[6];
+        for (var k = 0; k < 6; k++)
+        {
+            var a = Corners[k];
+            var b = Corners[(k + 1) % 6];
+            var awayFromB = Away(a, b);
+            var awayFromA = Away(b, a);
+            var centre = new SKPoint(2 * by * (awayFromB.X + awayFromA.X), 2 * by * (awayFromB.Y + awayFromA.Y));
+            facets[k] = Polygon(
+            [
+                centre,
+                new((1.1f * a.X) + (by * awayFromB.X), (1.1f * a.Y) + (by * awayFromB.Y)),
+                new((1.1f * b.X) + (by * awayFromA.X), (1.1f * b.Y) + (by * awayFromA.Y)),
+            ]);
+        }
+
+        return facets;
+
+        // The unit normal to the spoke through corner c, on the side away from the other corner.
+        static SKPoint Away(SKPoint c, SKPoint other)
+        {
+            var normal = new SKPoint(-c.Y, c.X);
+            return (normal.X * other.X) + (normal.Y * other.Y) > 0 ? new SKPoint(-normal.X, -normal.Y) : normal;
         }
     }
 
-    private static void DrawRim(SKCanvas canvas, SKPaint paint, F7Light light, float width, float strength)
+    /// <summary>Device pixels per gem unit under the canvas's current transform.</summary>
+    private static float DeviceScale(SKCanvas canvas)
+    {
+        var m = canvas.TotalMatrix;
+        return MathF.Sqrt((m.ScaleX * m.ScaleX) + (m.SkewY * m.SkewY));
+    }
+
+    private static void DrawRim(SKCanvas canvas, SKPaint paint, SKShader[] rims, F7Light light, float width, float strength)
     {
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = width;
         paint.StrokeCap = SKStrokeCap.Round;
         for (var k = 0; k < 6; k++)
         {
-            paint.Shader = RimShaders[k];
-            paint.Color = SKColors.White.WithAlpha(Alpha(strength * Math.Clamp(0.7f + (0.3f * light.Edges[k]), 0, 1)));
+            paint.Shader = rims[k];
+            paint.Color = SKColors.White.WithAlpha(Alpha(strength * Math.Clamp(0.8f + (0.2f * light.Edges[k]), 0, 1)));
             canvas.DrawLine(Corners[k], Corners[(k + 1) % 6], paint);
         }
 
@@ -454,11 +530,14 @@ internal static class F7Mark
         return SKShader.CreateRadialGradient(new SKPoint(0, 0), spot.Radius, colors, [0, 0.15f, 0.45f, 1], SKShaderTileMode.Clamp, matrix);
     }
 
-    private static SKShader RimShader(int k) => SKShader.CreateLinearGradient(
+    private static SKShader RimShader(int k) => EdgeGradient(k, F7Art.Rim[k]);
+
+    /// <summary>A gradient along outer edge <paramref name="k"/>, from its first corner to its second.</summary>
+    private static SKShader EdgeGradient(int k, F7Art.Stop[] stops) => SKShader.CreateLinearGradient(
         Corners[k],
         Corners[(k + 1) % 6],
-        [.. F7Art.Rim[k].Select(stop => stop.Color)],
-        [.. F7Art.Rim[k].Select(stop => stop.At)],
+        [.. stops.Select(stop => stop.Color)],
+        [.. stops.Select(stop => stop.At)],
         SKShaderTileMode.Clamp);
 
     private static SKShader Glint(SKColor color) => SKShader.CreateRadialGradient(
@@ -468,11 +547,11 @@ internal static class F7Mark
         [0, 0.2f, 0.55f, 1],
         SKShaderTileMode.Clamp);
 
-    /// <summary>A sweep round the centre through <see cref="F7Art.Emission"/>. Skia's sweep starts pointing right and turns clockwise.</summary>
-    private static SKShader EmissionShader() => SKShader.CreateSweepGradient(
+    /// <summary>A sweep round the centre through an emission table. Skia's sweep starts pointing right and turns clockwise.</summary>
+    private static SKShader EmissionShader((float Degrees, SKColor Color)[] emission) => SKShader.CreateSweepGradient(
         new SKPoint(0, 0),
-        [.. F7Art.Emission.Select(e => e.Color)],
-        [.. F7Art.Emission.Select(e => e.Degrees / 360)]);
+        [.. emission.Select(e => e.Color)],
+        [.. emission.Select(e => e.Degrees / 360)]);
 
     private static SKPath Polygon(SKPoint[] corners)
     {

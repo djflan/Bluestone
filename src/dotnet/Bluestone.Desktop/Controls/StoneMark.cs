@@ -139,8 +139,8 @@ internal sealed partial class StoneMark : Control
     /// <summary>The still mark, drawn with Skia by the shared renderer.</summary>
     private sealed class StillMark(Rect bounds, F7Style style) : ICustomDrawOperation
     {
-        // The emissive mark's bloom spills past its box.
-        public Rect Bounds { get; } = bounds.Inflate(Math.Min(bounds.Width, bounds.Height) * 0.4);
+        // The emissive mark's far bloom spills well past its box.
+        public Rect Bounds { get; } = bounds.Inflate(Math.Min(bounds.Width, bounds.Height) * 0.9);
 
         public bool HitTest(Point p) => false;
 
