@@ -420,6 +420,3 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       decided, so the transport stays at the foot of the center column.
     - **User-adjustable side-pane widths:** removed in favor of the fixed, equal `Width.SidePane` (240 DIP); saved
       `LeftExtent` and `RightExtent` values are still read and written but ignored.
-    - **Stale screenshots:** the README images (`docs/images/readme/`) and the style guide's opening
-      `docs/images/identity-r6/workspace-mixer.png` still show the old chrome (rails, transport across the window,
-      MIDI port glyph junctions); only `identity-r6/device-chain.png` was re-rendered.
