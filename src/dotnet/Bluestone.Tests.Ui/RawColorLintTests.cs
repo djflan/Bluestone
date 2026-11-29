@@ -18,8 +18,6 @@ public sealed partial class RawColorLintTests
     /// </summary>
     private static readonly Dictionary<string, (int Count, string Reason)> CodeAllowed = new(StringComparer.Ordinal)
     {
-        ["Controls/StoneMark.cs"] = (54, "The Bluestone mark is brand artwork (a fixed mineral palette), not interface color: it never follows a theme."),
-        ["Views/SplashWindow.cs"] = (5, "The splash is drawn over the brand marble before the workspace exists: fixed scrim and text colors for that artwork."),
         ["Controls/TimeGrid.cs"] = (8, "Known gap: the ruler's cycle strip, selected edge, ticks, text, and drag feedback predate the R6 tokens."),
         ["Controls/PianoRollView.cs"] = (7, "Known gap: the piano roll's row pen, key edge and label, corner, velocity lane, and note text predate the R6 tokens."),
         ["Controls/ArcKnobPaint.cs"] = (5, "Known gap: the knob cap and face shading and its pointer are fixed material colors, not yet tokens."),
@@ -31,7 +29,14 @@ public sealed partial class RawColorLintTests
         ["Views/Shortcuts.cs"] = (1, "Known gap: the shortcuts window's background predates the R6 tokens."),
     };
 
-    private static readonly string[] CodeFolders = ["Controls", "Views", "Theme"];
+    private static readonly string[] CodeFolders = ["Brand", "Controls", "Views", "Theme"];
+
+    /// <summary>
+    /// The brand palette: every color of the F7 mark, its light, and the splash marble lives in this one file, because the
+    /// brand is fixed artwork, not interface color, and never follows a theme. Its colors are tuned against rendered
+    /// output, so they are not counted; everything that draws the brand reads them from here.
+    /// </summary>
+    private const string BrandArt = "Brand/F7Art.cs";
 
     private static string Desktop => Repo.File("src/dotnet/Bluestone.Desktop");
 
@@ -56,6 +61,7 @@ public sealed partial class RawColorLintTests
         var files = CodeFolders
             .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(Desktop, folder), "*.cs", SearchOption.AllDirectories));
         var found = Sites(files, text => CodeComment().Replace(text, m => new string('\n', m.Value.Count(c => c == '\n'))), CodeColor());
+        Assert.True(found.Remove(BrandArt), $"Expected the brand palette in {BrandArt}.");
         Check(found, CodeAllowed);
     }
 

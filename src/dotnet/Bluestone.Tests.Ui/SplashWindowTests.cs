@@ -202,9 +202,9 @@ public sealed class SplashWindowTests
         return Task.CompletedTask;
     });
 
-    /// <summary>The splash bloom spills a few design units beyond the shell: azure on the left, amber on the right. Icons have none.</summary>
+    /// <summary>The splash bloom spills a few design units beyond the stone: cyan on the left, amber on the right. Icons have none.</summary>
     [Fact]
-    public Task StoneMark_SplashBloom_IsAzureAndAmberOutsideTheShell() => HeadlessApp.RunAsync(() =>
+    public Task StoneMark_SplashBloom_IsCyanAndAmberBeyondTheStone() => HeadlessApp.RunAsync(() =>
     {
         using var splashStream = new MemoryStream(StoneMark.CreatePng(256, LogoVariant.Splash, inset: 24));
         using var iconStream = new MemoryStream(StoneMark.CreatePng(256, LogoVariant.ApplicationIcon, inset: 24));
@@ -213,31 +213,50 @@ public sealed class SplashWindowTests
         var glowing = Pixels(splash);
         var plain = Pixels(icon);
 
-        // The mark spans 208 px from x = 24; the shell's flat sides are at design x ≈ 10 and 90, so these mirrored pixels are 4 units outside.
+        // The mark spans 208 px from x = 24; the stone's flat sides are at design x ≈ 9 and 91, so these mirrored pixels are 3–4 units outside.
         var left = ((128 * 256) + 36) * 4;
         var right = ((128 * 256) + 219) * 4;
 
         Assert.Equal((byte)0, plain[left + 3]);
         Assert.Equal((byte)0, plain[right + 3]);
-        Assert.True(glowing[left + 3] > 40, $"Expected bloom beyond the azure shell edge; alpha was {glowing[left + 3]}.");
-        Assert.True(glowing[right + 3] > 40, $"Expected bloom beyond the amber shell edge; alpha was {glowing[right + 3]}.");
+        Assert.True(glowing[left + 3] > 40, $"Expected bloom beyond the stone's cyan edge; alpha was {glowing[left + 3]}.");
+        Assert.True(glowing[right + 3] > 40, $"Expected bloom beyond the stone's amber edge; alpha was {glowing[right + 3]}.");
         Assert.True(glowing[left] > glowing[left + 2] + 3 && glowing[left + 1] > glowing[left + 2] + 3);
         Assert.True(glowing[right + 2] > glowing[right] + 3);
         return Task.CompletedTask;
     });
 
-    /// <summary>As in the reference, the spoke below the centre divides deep blue on the left from refracted amber on the right.</summary>
+    /// <summary>
+    /// The F7 stone's light runs from the upper left to the lower right: luminous cyan upper left, vivid orange right and
+    /// amber lower right, with the dark pair across that axis (steel blue upper right, near-black lower left).
+    /// </summary>
     [Fact]
-    public Task StoneMark_LowerHalf_IsDeepBlueLeftAndAmberRightOfTheBottomSpoke() => HeadlessApp.RunAsync(() =>
+    public Task StoneMark_Facets_FollowTheLightFromCyanToAmber() => HeadlessApp.RunAsync(() =>
     {
         using var stream = new MemoryStream(StoneMark.CreatePng(256, LogoVariant.ApplicationIcon));
         using var image = new Bitmap(stream);
         var pixels = Pixels(image);
-        var leftOfSpoke = ((185 * 256) + 114) * 4;
-        var rightOfSpoke = ((185 * 256) + 142) * 4;
 
-        Assert.True(pixels[leftOfSpoke] > pixels[leftOfSpoke + 2] + 60, "Expected deep blue left of the bottom spoke.");
-        Assert.True(pixels[rightOfSpoke + 2] > pixels[rightOfSpoke] + 60, "Expected amber right of the bottom spoke.");
+        // The stone fills the 100-unit box to radius 47, centred: sample each facet at its centroid (half a radius out).
+        (byte B, byte G, byte R) At(double degrees)
+        {
+            var radians = degrees * Math.PI / 180;
+            var x = (int)Math.Round(128 + (Math.Cos(radians) * 0.5 * 120.3));
+            var y = (int)Math.Round(128 + (Math.Sin(radians) * 0.5 * 120.3));
+            var i = ((y * 256) + x) * 4;
+            return (pixels[i], pixels[i + 1], pixels[i + 2]);
+        }
+
+        var upperLeft = At(-120);
+        var upperRight = At(-60);
+        var right = At(0);
+        var lowerRight = At(60);
+        var lowerLeft = At(120);
+        Assert.True(upperLeft.B > 200 && upperLeft.G > 150 && upperLeft.R < 60, $"Expected luminous cyan upper left; was {upperLeft}.");
+        Assert.True(upperRight.B > upperRight.R + 40 && upperRight.B < 140, $"Expected dark steel blue upper right; was {upperRight}.");
+        Assert.True(right.R > 230 && right.G > 100 && right.B < 40, $"Expected vivid orange on the right; was {right}.");
+        Assert.True(lowerRight.R > lowerRight.B + 120, $"Expected amber lower right; was {lowerRight}.");
+        Assert.True(lowerLeft.R + lowerLeft.G + lowerLeft.B < 80, $"Expected the lower left nearly black; was {lowerLeft}.");
         return Task.CompletedTask;
     });
 
@@ -315,38 +334,36 @@ public sealed class SplashWindowTests
         return (dark, blue, gold, total);
     }
 
-    private static readonly double[] DriftingSeconds = [5.5, 10.5];
+    private static readonly double[] SteadySeconds = [5.5, 10.5];
 
     /// <summary>
-    /// The splash mark starts as exactly the still mark; then the light in the gem drifts, the shell's colours sway with
-    /// it, and a corona rises round the shell and keeps streaming outward.
+    /// The splash mark's first frame is the still stone, its light only half awake; then the light wakes, the perimeter's
+    /// light breathes and travels so the stone's light changes, and a corona streams off the perimeter and keeps moving.
+    /// Its facets never move: the stone's centre stays as the still mark draws it.
     /// </summary>
     [Fact]
-    public Task AnimatedMark_StartsAsTheStillMarkThenDriftsAndStreams() => HeadlessApp.RunAsync(() =>
+    public Task AnimatedMark_WakesFromTheStillStoneThenBreathesAndStreams() => HeadlessApp.RunAsync(() =>
     {
         using var stillStream = new MemoryStream(StoneMark.CreatePng(256, LogoVariant.Splash, inset: 24));
         using var stillImage = new Bitmap(stillStream);
         var still = Pixels(stillImage);
 
-        var first = Changed(AnimatedMarkPixels(0), still, 0, 100);
-        Assert.True(first.Max <= 16, $"Expected the first frame to match the still mark; a channel differed by {first.Max}.");
+        // In design units from the centre: the stone's flat sides are at 40.7 and its corners at 47; past 52 is clear of it.
+        var first = AnimatedMarkPixels(0);
+        var core = Changed(first, still, 0, 18);
+        Assert.True(core.Max <= 16, $"Expected the first frame's stone to match the still mark; a channel differed by {core.Max}.");
+        var asleep = Light(first, 52, 70);
 
-        // In design units from the centre: the gem lies within 30, the shell's band within 35.7–46 (flat sides to
-        // points), and past 52 is clear of the shell.
-        var frames = DriftingSeconds.Select(AnimatedMarkPixels).ToArray();
-        foreach (var (frame, seconds) in frames.Zip(DriftingSeconds))
+        var frames = SteadySeconds.Select(AnimatedMarkPixels).ToArray();
+        foreach (var (frame, seconds) in frames.Zip(SteadySeconds))
         {
-            var gem = Changed(frame, still, 0, 30);
-            Assert.True(gem.Over > 2_000, $"Expected the light in the gem to have drifted by {seconds} s; only {gem.Over} channels differed.");
-            var shell = Changed(frame, still, 37, 40);
-            Assert.True(shell.Over > 500, $"Expected the shell's colours to have swayed by {seconds} s; only {shell.Over} channels differed.");
+            Assert.True(Changed(frame, still, 0, 18).Max <= 16, $"Expected the facets to hold still at {seconds} s.");
             var corona = Light(frame, 52, 70);
-            var bloom = Light(still, 52, 70);
-            Assert.True(corona > bloom * 1.3, $"Expected the corona to brighten round the shell at {seconds} s; {corona} against {bloom} for the bloom alone.");
+            Assert.True(corona > asleep * 1.3, $"Expected the light to have woken by {seconds} s; {corona} against {asleep} asleep.");
         }
 
-        var streaming = Changed(frames[0], frames[1], 52, 70);
-        Assert.True(streaming.Over > 1_000, $"Expected the corona to move; only {streaming.Over} channels differed.");
+        var moving = Changed(frames[0], frames[1], 28, 70);
+        Assert.True(moving.Over > 1_000, $"Expected the perimeter light and corona to move; only {moving.Over} channels differed.");
         return Task.CompletedTask;
 
         // Channels that differ, between two radii of the mark's design box.
@@ -376,6 +393,13 @@ public sealed class SplashWindowTests
             where r >= inner && r < outer
             select ((y * 256) + x) * 4;
     });
+
+    [Fact]
+    public void MarbleBakeShader_Compiles()
+    {
+        using var effect = SkiaSharp.SKRuntimeEffect.CreateShader(MarbleSlab.BakeSource, out var errors);
+        Assert.True(effect is not null, errors);
+    }
 
     [Fact]
     public void CoronaShader_Compiles()

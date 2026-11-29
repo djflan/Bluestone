@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Bluestone.Desktop.Theme;
 
@@ -51,7 +52,7 @@ internal sealed class SplashWindow : Window
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
         Background = Brushes.Transparent;
 
-        _status = new TextBlock { Text = "Starting…", Foreground = new SolidColorBrush(Palette.Text), FontSize = 13 };
+        _status = new TextBlock { Text = "Starting…", Foreground = new SolidColorBrush(StatusText), FontSize = 13, FontWeight = FontWeight.SemiBold };
         _detail = new TextBlock
         {
             Foreground = new SolidColorBrush(MutedText),
@@ -59,27 +60,34 @@ internal sealed class SplashWindow : Window
             TextTrimming = TextTrimming.PrefixCharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
         };
-        _progress = new ProgressBar { IsIndeterminate = true, Height = 3, MinHeight = 3, Minimum = 0, Maximum = 1 };
+        _progress = Progress();
         _quit = new Button { Content = "Quit", IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right };
         _quit.Click += (_, _) => QuitRequested?.Invoke(this, EventArgs.Empty);
 
-        var title = new StackPanel
+        // The stone and the wordmark sit where the approved F7 composition puts them: the gem's centre a little left of a
+        // third of the way across and on the wordmark's baseline.
+        var gemRadius = SlabHeight * Brand.F7Art.Splash.GemRadius;
+        var markBox = Math.Round(2 * gemRadius / (Brand.F7Art.Radius * 2 / Brand.F7Mark.DesignBox));
+        var gemX = SlabWidth * Brand.F7Art.Splash.GemX;
+        var gemY = SlabHeight * Brand.F7Art.Splash.GemY;
+        var title = new Panel
         {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 16,
             Children =
             {
                 new Controls.StoneMark
                 {
-                    Width = 104,
-                    Height = 104,
-                    VerticalAlignment = VerticalAlignment.Center,
+                    Width = markBox,
+                    Height = markBox,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(gemX - (markBox / 2) - SideMargin, gemY - (markBox / 2), 0, 0),
                 },
                 new StackPanel
                 {
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Spacing = 2,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(gemX + (gemRadius * 0.866) + WordmarkGap - SideMargin, gemY - 31, 0, 0),
+                    Spacing = 4,
                     Children =
                     {
                         Wordmark(),
@@ -87,12 +95,13 @@ internal sealed class SplashWindow : Window
                         {
                             Orientation = Orientation.Horizontal,
                             Spacing = 8,
-                            Margin = new Thickness(3, 0, 0, 0),
+                            Margin = new Thickness(2, 0, 0, 0),
                             Children =
                             {
-                                new TextBlock { Text = AppVersion.Release, FontSize = 13, FontWeight = FontWeight.SemiBold, LetterSpacing = 1, Foreground = new SolidColorBrush(Palette.Text) },
-                                new TextBlock { Text = AppVersion.Commit, FontSize = 13, LetterSpacing = 1, Foreground = new SolidColorBrush(MutedText), IsVisible = AppVersion.Commit.Length > 0 },
-                                new TextBlock { Text = "PRE-RELEASE", FontSize = 13, FontWeight = FontWeight.SemiBold, LetterSpacing = 3, Foreground = new SolidColorBrush(PreRelease) },
+                                new TextBlock { Text = AppVersion.Release, FontSize = 12, LetterSpacing = 3, Foreground = new SolidColorBrush(VersionText) },
+                                new TextBlock { Text = AppVersion.Commit, FontSize = 12, LetterSpacing = 2, Foreground = new SolidColorBrush(MutedText) { Opacity = 0.7 }, IsVisible = AppVersion.Commit.Length > 0 },
+                                new Border { Width = 1, Height = 12, Margin = new Thickness(10, 0), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(VersionText) { Opacity = 0.6 } },
+                                new TextBlock { Text = "PRE-RELEASE", FontSize = 12, FontWeight = FontWeight.SemiBold, LetterSpacing = 3.5, Foreground = new SolidColorBrush(PreRelease) },
                             },
                         },
                     },
@@ -104,16 +113,17 @@ internal sealed class SplashWindow : Window
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             RowDefinitions = new RowDefinitions("Auto,Auto,Auto"),
-            RowSpacing = 6,
         };
         footer.Children.Add(_status);
         Grid.SetRow(_detail, 1);
+        _detail.Margin = new Thickness(0, 3, 0, 0);
         footer.Children.Add(_detail);
         Grid.SetColumn(_quit, 1);
         Grid.SetRow(_quit, 1);
         footer.Children.Add(_quit);
         Grid.SetRow(_progress, 2);
         Grid.SetColumnSpan(_progress, 2);
+        _progress.Margin = new Thickness(0, 9, 0, 0);
         footer.Children.Add(_progress);
 
         // A margin round the marble leaves room for its shadow in the see-through window.
@@ -127,7 +137,7 @@ internal sealed class SplashWindow : Window
         var content = new Border
         {
             Margin = new Thickness(Inset),
-            Padding = new Thickness(40, 30, 32, 24),
+            Padding = new Thickness(SideMargin, 0, SideMargin, 25),
             Child = new DockPanel
             {
                 Children = { WithDock(about ? AboutFooter() : footer, Dock.Bottom), title },
@@ -148,7 +158,7 @@ internal sealed class SplashWindow : Window
                 {
                     StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
                     EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                    GradientStops = { new GradientStop(Color.Parse("#00040508"), 0), new GradientStop(Color.Parse("#D0040508"), 0.45), new GradientStop(Color.Parse("#E8040508"), 1) },
+                    GradientStops = Stops(Brand.F7Art.Splash.Scrim),
                 },
             });
         }
@@ -160,11 +170,19 @@ internal sealed class SplashWindow : Window
     /// <summary>The space round the marble for its shadow.</summary>
     private const double Inset = 16;
 
-    // Palette.TextMuted is too dark to read on the marble.
-    private static readonly Color MutedText = Color.Parse("#B9B9C0");
+    /// <summary>The slab's size (the window less its shadow margin), which the F7 composition is laid out on.</summary>
+    private const double SlabWidth = 620 - (2 * Inset);
+    private const double SlabHeight = 300 - (2 * Inset);
 
-    // The brightest orange of the marble's amber veins that still reads as orange rather than white.
-    private static readonly Color PreRelease = Color.Parse("#FFB466");
+    /// <summary>The start-up text and progress bar's distance from the slab's sides, and the gap from the gem to the wordmark.</summary>
+    private const double SideMargin = 31;
+    private const double WordmarkGap = 34;
+
+    // The splash's text colors, measured from the approved F7 composition; the theme's muted text is too dark on the stone.
+    private static readonly Color StatusText = Of(Brand.F7Art.Splash.Status);
+    private static readonly Color MutedText = Of(Brand.F7Art.Splash.Detail);
+    private static readonly Color VersionText = Of(Brand.F7Art.Splash.Version);
+    private static readonly Color PreRelease = Of(Brand.F7Art.Splash.PreRelease);
 
     /// <summary>Whether this is About Bluestone rather than the start-up splash.</summary>
     public bool IsAbout { get; }
@@ -260,16 +278,61 @@ internal sealed class SplashWindow : Window
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
     }
 
-    /// <summary>The product name in bold white capitals.</summary>
+    /// <summary>The product name in bold white capitals, tracked out.</summary>
     private static TextBlock Wordmark() => new()
     {
         Text = "BLUESTONE",
-        FontSize = 48,
+        FontSize = 32,
         FontWeight = FontWeight.Bold,
+        LetterSpacing = 5.5,
         Foreground = Brushes.White,
         HorizontalAlignment = HorizontalAlignment.Left,
         IsHitTestVisible = false,
     };
+
+    /// <summary>
+    /// The progress bar: a 6-pixel pill whose fill is electric cyan brightening to its leading edge, glowing softly, over a
+    /// translucent steel-blue track.
+    /// </summary>
+    private static ProgressBar Progress()
+    {
+        var bar = new ProgressBar
+        {
+            IsIndeterminate = true,
+            Height = 6,
+            MinHeight = 6,
+            Minimum = 0,
+            Maximum = 1,
+            CornerRadius = new CornerRadius(3),
+            Background = new SolidColorBrush(Of(Brand.F7Art.Splash.Track)),
+            Foreground = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
+                GradientStops = Stops(Brand.F7Art.Splash.Fill),
+            },
+        };
+
+        // The glow belongs to the fill alone, not the track.
+        bar.Styles.Add(new Style(x => x.OfType<ProgressBar>().Template().OfType<Border>().Name("PART_Indicator"))
+        {
+            Setters = { new Setter(EffectProperty, new DropShadowEffect { OffsetX = 0, OffsetY = 0, BlurRadius = 7, Color = Of(Brand.F7Art.Splash.FillGlow), Opacity = 0.6 }) },
+        });
+        return bar;
+    }
+
+    private static Color Of(SkiaSharp.SKColor color) => Color.FromArgb(color.Alpha, color.Red, color.Green, color.Blue);
+
+    private static GradientStops Stops(Brand.F7Art.Stop[] stops)
+    {
+        var result = new GradientStops();
+        foreach (var stop in stops)
+        {
+            result.Add(new GradientStop(Of(stop.Color), stop.At));
+        }
+
+        return result;
+    }
 
     private static Control WithDock(Control control, Dock dock)
     {
