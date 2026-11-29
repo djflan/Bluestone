@@ -1,5 +1,9 @@
 <h1 align="center">
-  <img src="docs/images/bluestone-banner.png" alt="Bluestone" width="620">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/bluestone-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/bluestone-logo-light.png">
+    <img src="docs/images/bluestone-logo-light.png" alt="Bluestone" width="450">
+  </picture>
 </h1>
 
 <p align="center">

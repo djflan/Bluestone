@@ -278,6 +278,15 @@ internal static class F7Art
         public static readonly SKColor FillGlow = SKColor.Parse("#CC0090E0");
         public static readonly SKColor FillSheen = SKColor.Parse("#B5FEFE");
 
+        /// <summary>
+        /// The README lockup (the mark with its corona, BLUESTONE, and PRE-RELEASE on a clear ground): its text on a dark
+        /// page and on a light one.
+        /// </summary>
+        public static readonly SKColor LockupTitleOnDark = SKColors.White;
+        public static readonly SKColor LockupTagOnDark = SKColor.Parse("#FFB41C");
+        public static readonly SKColor LockupTitleOnLight = SKColors.Black;
+        public static readonly SKColor LockupTagOnLight = SKColor.Parse("#4A4F57");
+
         /// <summary>About's scrim under the small print, so the stone's fractures do not run through it.</summary>
         public static readonly Stop[] Scrim = [new(SKColor.Parse("#00040508"), 0), new(SKColor.Parse("#D0040508"), 0.45f), new(SKColor.Parse("#E8040508"), 1)];
     }

@@ -421,13 +421,13 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
     - **User-adjustable side-pane widths:** removed in favor of the fixed, equal `Width.SidePane` (240 DIP); saved
       `LeftExtent` and `RightExtent` values are still read and written but ignored.
 19. **F7 brand identity and animated splash (branch `agents/bluestone-f7-identity-redesign`), deferred or not built:**
-    - **Final visual approval is pending.** The owner asked for the PR before signing off on the look; the splash
-      is still being refined against the approved F7 reference. Remaining visible gaps: the stone is flatter and
-      greyer in the middle than the reference, the cyan crack network is more concentrated and less hazy, and the
-      amber cracks are more clustered.
-    - **Asset propagation (held until approval):** the README banner (`docs/images/bluestone-banner.png`),
-      `docs/images/bluestone-mark.png`, `docs/images/about-bluestone.png`, and any website or marketing assets are
-      not regenerated. The app's window, taskbar, and Dock icons already draw the new mark at run time.
+    - **Accepted as close as practical to the reference.** Remaining visible gaps: the cracks are sparser and less
+      hazy than the reference's, the stone between them is smoother and darker, and some amber channels read as flat
+      ribbons where their light spills over wide ledges.
+    - **Asset propagation:** the README now shows the F7 lockup (`docs/images/bluestone-logo-dark.png` and
+      `-light.png`, rendered by `BrandRenderSheet.RenderTheReadmeLockup`). Not regenerated: `docs/images/bluestone-mark.png`,
+      `docs/images/about-bluestone.png`, and any website or marketing assets. The app's window, taskbar, and Dock icons
+      draw the new mark at run time.
     - **No ADR yet** for the shared brand definition (`Brand/F7Art.cs`, `Brand/F7Mark.cs`, `Brand/F7Svg.cs`).
     - **Software renderer start-up:** without a GPU, the marble's one-time bake runs on the render thread and holds
       the first splash frame about 2.4 s at 2x (about 0.8 s later than `main`); afterwards frames are about 15×

@@ -151,6 +151,109 @@ public sealed class BrandRenderSheet
         await Splash(Seeds[0], 6, scale: 2, "diag-10-final-composite");
     });
 
+    /// <summary>
+    /// The README lockup: the mark with its corona, BLUESTONE, and PRE-RELEASE on a clear ground, laid out as on the
+    /// splash, in two versions for GitHub's dark and light themes. Written at 2x, cropped to what is drawn.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public Task RenderTheReadmeLockup() => HeadlessApp.RunAsync(() =>
+    {
+        Lockup("readme-lockup-dark.png", F7Art.Splash.LockupTitleOnDark, F7Art.Splash.LockupTagOnDark);
+        Lockup("readme-lockup-light.png", F7Art.Splash.LockupTitleOnLight, F7Art.Splash.LockupTagOnLight);
+        return Task.CompletedTask;
+    });
+
+    private static void Lockup(string name, SkiaSharp.SKColor title, SkiaSharp.SKColor tag)
+    {
+        // The splash's proportions: gem radius 63.4, wordmark 32 Bold tracked 5.5, its baseline on the gem's centre line,
+        // 34 from the gem's flat side to the wordmark. Room round the gem for the corona and far bloom.
+        const double gemRadius = 63.4;
+        const double room = 1.9;
+        var box = gemRadius / (F7Art.Radius / F7Mark.DesignBox);
+        var gemCentre = gemRadius * room;
+        var height = gemRadius * 2 * room;
+        var width = gemCentre + (gemRadius * 0.866) + 34 + 300;
+        var mark = new AnimatedMarkAt(6) { Width = box, Height = box };
+        Canvas.SetLeft(mark, gemCentre - (box / 2));
+        Canvas.SetTop(mark, (height / 2) - (box / 2));
+        var text = new StackPanel
+        {
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock { Text = "BLUESTONE", FontSize = 32, FontWeight = FontWeight.Bold, LetterSpacing = 5.5, Foreground = Brush(title) },
+                new TextBlock { Text = "PRE-RELEASE", FontSize = 12, FontWeight = FontWeight.Medium, LetterSpacing = 3.5, Foreground = Brush(tag), Margin = new Thickness(2, 0, 0, 0) },
+            },
+        };
+        Canvas.SetLeft(text, gemCentre + (gemRadius * 0.866) + 34);
+        Canvas.SetTop(text, (height / 2) - 31);
+        var lockup = new Canvas { Width = width, Height = height, Children = { mark, text } };
+        lockup.Measure(new Size(width, height));
+        lockup.Arrange(new Rect(0, 0, width, height));
+
+        using var bitmap = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(width * 2), (int)Math.Ceiling(height * 2)), new Vector(192, 192));
+        bitmap.Render(lockup);
+        using var png = new MemoryStream();
+        bitmap.Save(png, new PngBitmapEncoderOptions());
+
+        // Crop to what is drawn, leaving a little clear margin, so the README can size it by its content.
+        png.Position = 0;
+        using var full = SkiaSharp.SKBitmap.Decode(png);
+        var (left, top, right, bottom) = (full.Width, full.Height, 0, 0);
+        for (var y = 0; y < full.Height; y++)
+        {
+            for (var x = 0; x < full.Width; x++)
+            {
+                if (full.GetPixel(x, y).Alpha > 3)
+                {
+                    (left, top, right, bottom) = (Math.Min(left, x), Math.Min(top, y), Math.Max(right, x), Math.Max(bottom, y));
+                }
+            }
+        }
+
+        var margin = 8;
+        var crop = SkiaSharp.SKRectI.Create(
+            Math.Max(0, left - margin),
+            Math.Max(0, top - margin),
+            Math.Min(full.Width, right + margin + 1) - Math.Max(0, left - margin),
+            Math.Min(full.Height, bottom + margin + 1) - Math.Max(0, top - margin));
+        using var cropped = new SkiaSharp.SKBitmap(crop.Width, crop.Height);
+        full.ExtractSubset(cropped, crop);
+        using var image = SkiaSharp.SKImage.FromBitmap(cropped);
+        using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(Path.Combine(Folder, name), data.ToArray());
+
+        static SolidColorBrush Brush(SkiaSharp.SKColor c) => new(Color.FromArgb(c.Alpha, c.Red, c.Green, c.Blue));
+    }
+
+    /// <summary>The animated mark held at one moment, drawn as a plain control so it can be rendered to a bitmap.</summary>
+    private sealed class AnimatedMarkAt(double seconds) : Control
+    {
+        public override void Render(DrawingContext context) => context.Custom(new Draw(new Rect(Bounds.Size), seconds));
+
+        private sealed class Draw(Rect bounds, double seconds) : Avalonia.Rendering.SceneGraph.ICustomDrawOperation
+        {
+            public Rect Bounds => bounds.Inflate(bounds.Width);
+
+            public bool HitTest(Point p) => false;
+
+            public bool Equals(Avalonia.Rendering.SceneGraph.ICustomDrawOperation? other) => false;
+
+            public void Render(ImmediateDrawingContext context)
+            {
+                if (context.TryGetFeature<Avalonia.Skia.ISkiaSharpApiLeaseFeature>() is { } feature)
+                {
+                    using var lease = feature.Lease();
+                    StoneMark.DrawAnimated(lease.SkCanvas, bounds.Width, bounds.Height, seconds);
+                }
+            }
+
+            public void Dispose()
+            {
+            }
+        }
+    }
+
     private static async Task Splash(Vector seed, double seconds, int scale, string name, double? fraction = 0.7, bool about = false)
     {
         var splash = about ? SplashWindow.CreateAbout() : new SplashWindow();
