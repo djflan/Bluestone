@@ -58,6 +58,7 @@ change its decision; a later ADR supersedes it and the superseded record is mark
 | [0051](0051-settings-popover.md) | Settings as a popover over the workspace | Accepted; supersedes the Settings-hosting portion of 0038 |
 | [0052](0052-design-language.md) | Design language: Machined & Precision Milled | Accepted; amends 0036 |
 | [0053](0053-themes.md) | Themes | Accepted; amends 0036 |
+| [0054](0054-f7-brand-identity.md) | F7 brand identity | Accepted |
 
 ## Template
 

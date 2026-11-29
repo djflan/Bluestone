@@ -424,11 +424,11 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
     - **Accepted as close as practical to the reference.** Remaining visible gaps: the cracks are sparser and less
       hazy than the reference's, the stone between them is smoother and darker, and some amber channels read as flat
       ribbons where their light spills over wide ledges.
-    - **Asset propagation:** the README now shows the F7 lockup (`docs/images/bluestone-logo-dark.png` and
-      `-light.png`, rendered by `BrandRenderSheet.RenderTheReadmeLockup`). Not regenerated: `docs/images/bluestone-mark.png`,
-      `docs/images/about-bluestone.png`, and any website or marketing assets. The app's window, taskbar, and Dock icons
-      draw the new mark at run time.
-    - **No ADR yet** for the shared brand definition (`Brand/F7Art.cs`, `Brand/F7Mark.cs`, `Brand/F7Svg.cs`).
+    - **Asset propagation:** the README shows the F7 lockup (`docs/images/bluestone-logo-dark.png` and `-light.png`,
+      rendered by `BrandRenderSheet.RenderTheReadmeLockup`). The unreferenced old `bluestone-mark.png` and
+      `about-bluestone.png` were removed. Website and marketing assets, where they exist outside the repository, are
+      not updated. The app's window, taskbar, and Dock icons draw the new mark at run time. ADR 0054 records the
+      brand definition.
     - **Software renderer start-up:** without a GPU, the marble's one-time bake runs on the render thread and holds
       the first splash frame about 2.4 s at 2x (about 0.8 s later than `main`); afterwards frames are about 15×
       cheaper than `main`. Fix: bake at reduced resolution or on a worker thread on the raster path.
