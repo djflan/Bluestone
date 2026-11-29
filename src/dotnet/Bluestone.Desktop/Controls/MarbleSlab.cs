@@ -128,7 +128,7 @@ internal sealed partial class MarbleSlab : Control
         float3 height(float2 q) {
             float2 w = float2(fbm(q * float2(0.8, 2.4) + 1.7), fbm(q * float2(0.8, 2.4) + 9.2)) - 0.5;
             float2 s = q + w * float2(0.3, 0.12);
-            float t = s.y * terraces + fbm(s * float2(1.0, 3.0) + 4.0) * 2.2 + fbm(s * float2(6.0, 18.0) + 2.0) * 0.35;
+            float t = s.y * terraces + fbm(s * float2(1.0, 3.0) + 4.0) * 2.2 + fbm(s * float2(4.0, 12.0) + 2.0) * 0.75;
             float band = floor(t);
             float along = s.x * 11.0 + hash(float2(band, 3.0)) * 3.0;
             float segment = floor(along);
@@ -225,7 +225,8 @@ internal sealed partial class MarbleSlab : Control
             // A fracture lights the broken rock round it: faces turned toward it most, lips and chips brightest, so the
             // rock's own relief shows in its light. Amber light fills the faces a little more than cyan.
             float relief = (0.2 + 0.8 * facing * facing) * mix(0.2 + 0.8 * terrace * terrace, 0.3 + 0.7 * terrace * terrace, warmth);
-            float lit = here * here * relief;
+            // Cyan light catches the rock close to a crack; amber light floods the broken rock round it orange.
+            float lit = mix(here * here, here, warmth) * relief;
             float halo = clamp(float(cracks.eval(xy).b), 0.0, 1.0);
 
             // The gem lights the stone round it: cyan to its left, amber to its right.
@@ -254,11 +255,15 @@ internal sealed partial class MarbleSlab : Control
             edgeColor = mix(edgeColor, amberLip, warmLight);
 
             float cloud = fbm(q * float2(1.1, 3.3) + 6.0);
-            float3 col = mix(deep, body, smoothstep(0.2, 0.8, cloud)) * (0.55 + 1.4 * shade * rough * (0.55 + 0.45 * min(swathe, 1.5))) * mix(1.0, grit, 0.6);
-            col += edgeColor * pow(shade, 3.0) * 0.4 * swathe * rough * grit;
-            col += lip * pow(shade, 6.0) * 0.3 * swathe * rough * grit;
-            col += edgeColor * flakeEdge * 0.15 * swathe * (1.0 - 0.7 * quiet);
-            col += mix(cyanLip, amberLip, warmth) * lit * 0.6 * grit;
+            // Lit lips are fuzzy with the rock's roughness rather than drawn as clean lines.
+            float fuzz = 0.45 + 1.1 * fbm(q * float2(40.0, 70.0) + 13.0);
+            float3 base = mix(deep, body, smoothstep(0.2, 0.8, cloud));
+            base = mix(base, float3(0.09, 0.04, 0.01), warmLight);
+            float3 col = base * (0.55 + 1.4 * shade * rough * (0.55 + 0.45 * min(swathe, 1.5))) * mix(1.0, grit, 0.6);
+            col += edgeColor * pow(shade, 2.0) * 0.3 * swathe * fuzz * grit;
+            col += lip * pow(shade, 6.0) * 0.2 * swathe * fuzz * grit;
+            col += edgeColor * flakeEdge * 0.05 * swathe * (1.0 - 0.7 * quiet);
+            col += mix(cyanLip, amberLip, warmth) * lit * mix(0.6, 0.8, warmth) * grit * fuzz;
             col += mix(cyanLip, amberLip, gemWarm) * gemLight * (0.3 + 0.7 * terrace) * 0.35 * (1.0 - 0.6 * quiet);
             return half4(half3(col), 1.0);
         }

@@ -44,9 +44,10 @@ internal sealed partial class MarbleSlab
                 var a = new SKPoint((float)((t.From.X + Jitter(salt, 1)) * aspect), (float)(t.From.Y + Jitter(salt, 2)));
                 var b = new SKPoint((float)((t.To.X + Jitter(salt, 3)) * aspect), (float)(t.To.Y + Jitter(salt, 4)));
 
-                Trace(trunk, a, b, salt * 3.1, scale: 1);
+                // Cyan cracks meander along the edges of the rock's plates; amber ones are more jagged.
+                Trace(trunk, a, b, salt * 3.1, scale: 1, meander: t.Warm < 0.5f);
                 Stroke(trunk, width: 1, t.Strength, t.Warm, fadeOut: false, salt);
-                Hairs(trunk, Normalize(b - a), salt * 1.9, count: 4, t);
+                Hairs(trunk, Normalize(b - a), salt * 1.9, count: t.Warm > 0.5f ? 4 : 6, t);
 
                 var direction = Normalize(b - a);
                 for (var j = 1; j <= t.Branches; j++)
@@ -55,12 +56,16 @@ internal sealed partial class MarbleSlab
                     var from = trunk[(int)Math.Round((0.1 + (0.8 * Hash(salt, j * 5.3))) * (trunk.Count - 1))];
                     var side = Hash(salt, j * 7.7) < 0.5 ? -1 : 1;
                     var angle = side * (0.6 + (0.6 * Hash(salt, j * 9.1)));
-                    var reach = 0.06 + (0.13 * Hash(salt, j * 2.9));
+                    var cool = t.Warm < 0.5f;
+                    var reach = cool ? 0.04 + (0.06 * Hash(salt, j * 2.9)) : 0.06 + (0.13 * Hash(salt, j * 2.9));
                     var to = from + Scale(Turn(direction, angle), (float)reach);
-                    Trace(points, from, to, (salt * 3.1) + (j * 17), scale: 0.4);
+                    Trace(points, from, to, (salt * 3.1) + (j * 17), scale: 0.4, meander: cool);
                     Stroke(points, 0.5f, t.Strength * 0.8f, t.Warm, fadeOut: true, salt + j);
                     Junction(from, t.Strength * 0.7f);
-                    Hairs(points, Normalize(to - from), (salt * 5.7) + (j * 13), count: t.Warm > 0.5f ? 2 : 3, t);
+                    if (!cool)
+                    {
+                        Hairs(points, Normalize(to - from), (salt * 5.7) + (j * 13), count: 2, t);
+                    }
                 }
             }
 
@@ -84,7 +89,7 @@ internal sealed partial class MarbleSlab
                     var start = line[(int)Math.Round((0.15 + (0.7 * Hash(h, 1.1))) * (line.Count - 1))];
                     var turn = (Hash(h, 2.2) < 0.5 ? -1 : 1) * (0.5 + (0.8 * Hash(h, 3.3)));
                     var end = start + Scale(Turn(along, turn), (float)(0.02 + (0.05 * Hash(h, 4.4))));
-                    Trace(hairs, start, end, h, scale: 0.25);
+                    Trace(hairs, start, end, h, scale: 0.25, meander: t.Warm < 0.5f);
                     Stroke(hairs, 0.28f, t.Strength * 0.5f, t.Warm, fadeOut: true, h);
                 }
             }
@@ -134,9 +139,9 @@ internal sealed partial class MarbleSlab
                         chunk.LineTo(line[p]);
                     }
 
-                    Draw(light, 0.0045f * w * (amber ? 0.85f : 1), null, new SKColor(255, 0, 0), alpha);
-                    // Amber light falls off faster than cyan: a tighter sheath and halo, deepening to burnt orange.
-                    Draw(light, 0.011f * w * (amber ? 0.8f : 1), sheathBlur, new SKColor(0, 255, 0), alpha);
+                    // Cyan cracks are fine; amber light falls off faster: a tighter sheath and halo, deepening to burnt orange.
+                    Draw(light, 0.0045f * w * (amber ? 0.85f : 0.7f), null, new SKColor(255, 0, 0), alpha);
+                    Draw(light, 0.011f * w * (amber ? 0.8f : 0.7f), sheathBlur, new SKColor(0, 255, 0), alpha);
                     Draw(light, 0.018f * (0.5f + (0.5f * w)) * (amber ? 0.75f : 1), nearBlur, new SKColor(0, 0, 255), alpha * (amber ? 0.75f : 0.9f));
                     if (width >= 1)
                     {
@@ -179,7 +184,7 @@ internal sealed partial class MarbleSlab
         /// the slab long, finer ones, and a slight wiggle of a pixel or two, each a straight run between random offsets, as
         /// rock cracks. <paramref name="scale"/> shrinks the whole figure for branches and hairlines.
         /// </summary>
-        private static void Trace(List<SKPoint> points, SKPoint a, SKPoint b, double salt, double scale)
+        private static void Trace(List<SKPoint> points, SKPoint a, SKPoint b, double salt, double scale, bool meander = false)
         {
             points.Clear();
             var direction = b - a;
@@ -187,13 +192,18 @@ internal sealed partial class MarbleSlab
             var t = Normalize(direction);
             var normal = new SKPoint(-t.Y, t.X);
             var count = Math.Max(2, (int)Math.Ceiling(length / Step));
+            var period0 = 0.22 * scale;
             for (var i = 0; i <= count; i++)
             {
                 var along = length * i / count;
-                double offset = 0, period = 0.22 * scale, size = 0.045 * scale;
+                var wander = meander ? 0.35 * period0 * Smooth(along / (period0 * 0.6), salt + 41) : 0;
+                double offset = 0, period = period0, size = 0.045 * scale;
                 for (var octave = 0; octave < 4; octave++)
                 {
-                    offset += Kinked(along / period, salt + (octave * 7)) * size;
+                    // A meandering crack bends smoothly, wandering as a crack along a rock plate does rather than kinking into
+                    // the regular zigzag of lightning; only its finest scale stays ragged.
+                    var k = meander && octave < 3 ? Smooth((along + wander) / period, salt + (octave * 7)) : Kinked(along / period, salt + (octave * 7));
+                    offset += k * size * (meander && octave == 3 ? 0.55 : 1);
                     period *= octave == 0 ? 0.2045 : 0.38;
                     size *= octave == 0 ? 0.355 : octave == 1 ? 0.37 : 0.25;
                 }
@@ -208,6 +218,15 @@ internal sealed partial class MarbleSlab
             var i = Math.Floor(x);
             var f = x - i;
             return (((1 - f) * Hash(i, salt)) + (f * Hash(i + 1, salt))) * 2 - 1;
+        }
+
+        /// <summary>Smooth noise: values at whole numbers joined by smoothstep curves, -1 to 1.</summary>
+        private static double Smooth(double x, double salt)
+        {
+            var i = Math.Floor(x);
+            var f = x - i;
+            f = f * f * (3 - (2 * f));
+            return ((((1 - f) * Hash(i, salt)) + (f * Hash(i + 1, salt))) * 2) - 1;
         }
 
         private static double Jitter(double salt, double k) => (Hash(salt, k) - 0.5) * 0.04;

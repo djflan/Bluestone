@@ -314,8 +314,8 @@ internal static class F7Art
         /// <summary>The strata rise to the right at this angle, in degrees above horizontal.</summary>
         public const float StrataDegrees = 33;
 
-        /// <summary>Terraces per slab height across the strata (each about 18 logical pixels).</summary>
-        public const float Terraces = 15;
+        /// <summary>Terraces per slab height across the strata (each about 27 logical pixels): broad, layered plates.</summary>
+        public const float Terraces = 10;
 
         /// <summary>The key light: grazing, from the upper left, across the strata (toward the light; z is up).</summary>
         public static readonly SKPoint3 KeyLight = new(-0.494f, -0.760f, 0.423f);
@@ -327,8 +327,8 @@ internal static class F7Art
         /// </summary>
         public static readonly Trunk[] Trunks =
         [
-            new(new(-0.02f, 0.36f), new(0.25f, -0.03f), Warm: 0, Strength: 1, Branches: 7),
-            new(new(-0.02f, 0.13f), new(0.11f, -0.02f), Warm: 0, Strength: 0.55f, Branches: 3),
+            new(new(-0.02f, 0.36f), new(0.25f, -0.03f), Warm: 0, Strength: 1, Branches: 5),
+            new(new(-0.02f, 0.13f), new(0.11f, -0.02f), Warm: 0, Strength: 0.55f, Branches: 1),
             new(new(0.80f, 0.30f), new(1.02f, 0.05f), Warm: 1, Strength: 0.85f, Branches: 3),
             new(new(0.76f, 1.03f), new(0.98f, 0.66f), Warm: 1, Strength: 1, Branches: 5),
             new(new(0.85f, 0.68f), new(1.02f, 0.57f), Warm: 1, Strength: 0.85f, Branches: 3),
