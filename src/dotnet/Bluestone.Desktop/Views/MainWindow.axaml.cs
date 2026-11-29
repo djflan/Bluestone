@@ -192,7 +192,10 @@ public partial class MainWindow : Window
             }
         }
 
-        if (!Fits() && Bounds.Width < _minimumSupportedWindowWidth && !_transportPaneCollapsePending && _viewModel is { } viewModel)
+        // The first layout pass arranges the footer before the window has a width: that is not a narrow window. Once the
+        // window has a width, a footer squeezed to nothing by the side panes is the narrowest case, not an unmeasured one.
+        var measured = Bounds.Width > 0;
+        if (measured && !Fits() && Bounds.Width < _minimumSupportedWindowWidth && !_transportPaneCollapsePending && _viewModel is { } viewModel)
         {
             var collapsedPane = false;
             if (viewModel.IsInspectorVisible)

@@ -212,6 +212,21 @@ Lit things behave like real light, restrained and purposeful.
 - Icons are **monochrome** (`Control.Foreground`); they take a color only to show state (for example a lit transport
   glyph). No third-party logos, icons, or product artwork ([TRADEMARKS.md](../TRADEMARKS.md)).
 
+### The brand mark
+
+The Bluestone mark is not an icon in this sense: it is fixed brand artwork, decided by
+[ADR 0054](adr/0054-f7-brand-identity.md).
+
+- **Where:** the splash, About, window, taskbar, and Dock icons, and the README. Never on a working surface.
+- **One source:** every brand color and art parameter lives in `Brand/F7Art.cs`, and the mark is drawn only by
+  `Brand/F7Mark.cs` (or written as SVG by `Brand/F7Svg.cs`). Brand colors are not tokens and never follow a theme.
+- **The stone is borderless:** six facets, each with its own gradient; no outline, shell, or frame. The thin white
+  perimeter style exists for comparison only.
+- **Light, not lines:** edge light, the rim, bloom, and the corona come from the mark's light settings. Never draw a
+  stroke round it.
+- **Small sizes** use the flat facet colors that `F7Mark` draws at icon sizes; don't scale down the full mark.
+- **New brand assets** come from `BrandRenderSheet`, not external tools.
+
 ## 9. Control catalog
 
 Reuse before you build. Use stock Fluent controls (`ComboBox`, `TextBox`, `CheckBox`, `NumericUpDown`, menus) on forms
@@ -238,7 +253,7 @@ surfaces: the mixer, device panels, and transport. A new control needs a reason 
 | `ColourPicker`, `ColourPickerPopup`, `ColourWheel`, `BrightnessFader` | Editing one theme color | Choosing among fixed options |
 | `TimelineView`, `RulerView`, `PlayheadOverlay`, `PianoRollView` | The arrangement and editors | Other views |
 | `ResizeHandle` | Resizing the detail region by its top edge | The fixed side panes; splitters inside a panel |
-| `StoneMark`, `MarbleSlab` | The brand: splash and About only | Any working surface |
+| `StoneMark`, `MarbleSlab` | The brand: splash and About only. Both draw from the F7 brand definition in `Brand/` (`F7Art` for every brand color and art parameter, `F7Mark` for the mark, `F7Svg` for vector export); brand colors are fixed artwork, not tokens | Any working surface |
 
 Painting and support types, used by the controls above and not placed directly: `ArcKnobPaint`, `ConsolePaint`,
 `ConsoleRail`, `MixerRail`, `MixerValueControl`, `LedLevels`, `LedMotion`, `LadderLevels`, `SignalLevelMetrics`,

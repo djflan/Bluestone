@@ -1,44 +1,57 @@
+using Bluestone.Desktop.Brand;
 using SkiaSharp;
 
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// The corona: streamers of light flowing off the shell like a solar wind, in the shell's own glow colours (azure on the
-/// left, amber on the right, swaying as the shell's colours do). A GPU shader draws it on the render thread with the
-/// rest of the animated mark; where the shader cannot run there is simply no corona.
+/// The corona: streamers of light flowing off the stone's perimeter like a solar wind, in the light each edge gives off
+/// (cyan on the left, amber on the right, barely any off the dark edges), strongest where an edge is lit hardest. A GPU
+/// shader draws it on the render thread with the rest of the animated mark; where the shader cannot run there is simply
+/// no corona.
 /// </summary>
 internal sealed partial class StoneMark
 {
     private static class Corona
     {
-        /// <summary>How far the corona reaches past the shell at most, in design units; within the visual's render bounds.</summary>
-        private const float Reach = 30;
-
         private static readonly Lazy<SKRuntimeEffect?> Shader = new(Compile);
 
-        /// <summary>Draws the corona at <paramref name="strength"/> (0–1), coloured by this frame's shell <paramref name="glow"/>.</summary>
-        public static void Draw(SKCanvas canvas, double seconds, double strength, SKShader glow)
+        private static readonly SKRect Area = SKRect.Create(
+            -1 - F7Art.Corona.Reach - 0.1f,
+            -1 - F7Art.Corona.Reach - 0.1f,
+            2 * (1 + F7Art.Corona.Reach + 0.1f),
+            2 * (1 + F7Art.Corona.Reach + 0.1f));
+
+        /// <summary>Draws the corona in gem units, as strong as the light has woken and each edge is lit.</summary>
+        public static void Draw(SKCanvas canvas, SKPaint paint, double seconds, F7Light light)
         {
-            if (strength <= 0 || Shader.Value is not { } effect)
+            if (light.Wake <= 0 || Shader.Value is not { } effect)
             {
                 return;
             }
 
-            var uniforms = new SKRuntimeEffectUniforms(effect)
+            // Each edge's light as it breathes, times how strongly the art says that edge gives off light at all.
+            var e = light.Edges;
+            var w = F7Art.EdgeStrength;
+            using var uniforms = new SKRuntimeEffectUniforms(effect)
             {
                 ["time"] = (float)seconds,
-                ["strength"] = (float)strength,
-                ["centre"] = new[] { (float)Middle.X, (float)Middle.Y },
-                ["apothem"] = (float)(OuterRadius * Math.Sqrt(3) / 2),
-                ["reach"] = Reach,
+                ["strength"] = light.Wake * F7Art.Corona.Strength,
+                ["apothem"] = F7Mark.Apothem,
+                ["reach"] = F7Art.Corona.Reach,
+                ["gainsA"] = new[] { e[0] * w[0], e[1] * w[1], e[2] * w[2] },
+                ["gainsB"] = new[] { e[3] * w[3], e[4] * w[4], e[5] * w[5] },
             };
-            var children = new SKRuntimeEffectChildren(effect) { ["glow"] = glow };
+            using var children = new SKRuntimeEffectChildren(effect) { ["glow"] = F7Mark.Emission };
             using var shader = effect.ToShader(uniforms, children);
 
             // Added to what is behind it, as light is: it brightens the marble rather than covering it.
-            using var paint = new SKPaint { Shader = shader, BlendMode = SKBlendMode.Plus };
-            var extent = (float)OuterRadius + Reach + 4;
-            canvas.DrawRect(SKRect.Create((float)Middle.X - extent, (float)Middle.Y - extent, extent * 2, extent * 2), paint);
+            paint.Shader = shader;
+            paint.Style = SKPaintStyle.Fill;
+            paint.BlendMode = SKBlendMode.Plus;
+            paint.Color = SKColors.White;
+            canvas.DrawRect(Area, paint);
+            paint.Shader = null;
+            paint.BlendMode = SKBlendMode.SrcOver;
         }
 
         /// <summary>Compiles the shader, or returns null (with the reason traced) where it cannot run.</summary>
@@ -65,17 +78,18 @@ internal sealed partial class StoneMark
     }
 
     /// <summary>
-    /// The SkSL source, in design units. Streamers are noise laid out by direction from the centre and distance past the
-    /// shell, flowing outward with time: broad, slowly turning rays set how far the light reaches, knots of light stream
-    /// out along them, and the streamers bend as they go. The colour is the shell's glow gradient at the same point,
-    /// whitening close to the rim.
+    /// The SkSL source, in gem units (centre 0,0; corners at radius 1). Streamers are noise laid out by direction from the
+    /// centre and distance past the perimeter, flowing outward with time: broad, slowly turning rays set how far the light
+    /// reaches and soft knots of light stream out along them. The colour is the stone's emission in that direction,
+    /// whitening right at the perimeter; each edge's light (gainsA, gainsB) scales it.
     /// </summary>
     internal const string CoronaSource = """
         uniform float time;
         uniform float strength;
-        uniform float2 centre;
         uniform float apothem;
         uniform float reach;
+        uniform float3 gainsA;
+        uniform float3 gainsB;
         uniform shader glow;
 
         float hash(float3 p) {
@@ -114,35 +128,52 @@ internal sealed partial class StoneMark
             return length(p) * sign(p.y);
         }
 
+        // How lit the perimeter is in this direction: each edge's light, weighted by how near its middle the direction is.
+        float edgeLight(float angle) {
+            float total = 0.0;
+            float weight = 0.0;
+            for (int k = 0; k < 6; k++) {
+                float middle = radians(-60.0 + 60.0 * float(k));
+                float d = abs(mod(angle - middle + 3.14159265, 6.2831853) - 3.14159265);
+                float w = exp(-d * d / 0.18);
+                float g = k == 0 ? gainsA.x : k == 1 ? gainsA.y : k == 2 ? gainsA.z : k == 3 ? gainsB.x : k == 4 ? gainsB.y : gainsB.z;
+                total += g * w;
+                weight += w;
+            }
+            return total / weight;
+        }
+
         half4 main(float2 xy) {
-            float2 p = xy - centre;
-            float d = hexagon(p, apothem);
-            if (d < -2.0 || d > reach) {
+            float d = hexagon(xy, apothem);
+            if (d < -0.04 || d > reach) {
                 return half4(0);
             }
 
             float past = max(d, 0.0);
-            float2 u = p / max(length(p), 0.001);
+            float angle = atan(xy.y, xy.x);
+            float2 u = xy / max(length(xy), 0.001);
 
-            // The wind bends the streamers as they leave the shell, a little more the further out they reach.
-            float bend = past * 0.018 * (noise(float3(u * 1.5, time * 0.2)) - 0.5);
+            // The wind bends the streamers a little as they leave the stone.
+            float bend = past * 0.35 * (noise(float3(u * 1.5, time * 0.2)) - 0.5);
             u = float2(u.x * cos(bend) - u.y * sin(bend), u.x * sin(bend) + u.y * cos(bend));
 
-            // Broad rays that turn slowly set how far the light reaches; knots of light stream outward along them.
-            float rays = fbm(float3(u * 3.4, time * 0.1 - past * 0.012));
-            float ray = smoothstep(0.42, 0.78, rays);
-            float knots = fbm(float3(u * 10.0, past * 0.085 - time * 1.1));
-            float extent = 2.0 + 24.0 * ray * ray + 3.0 * knots;
+            // Broad rays that turn slowly set how far the light reaches; soft knots of light stream outward along them.
+            // Both stay low in frequency, so the corona reads as streaming light, never as fine hair.
+            float rays = fbm(float3(u * 2.6, time * 0.1 - past * 0.5));
+            float ray = smoothstep(0.38, 0.78, rays);
+            float knots = fbm(float3(u * 5.5, past * 2.6 - time * 0.8));
+            float extent = 0.05 + 0.34 * ray * ray + 0.04 * knots;
 
-            float light = exp(-past / extent) * (0.2 + 0.8 * pow(knots, 1.4) * (0.4 + 0.6 * ray));
-            light *= smoothstep(-2.0, 1.0, d);
+            float light = exp(-past / extent) * (0.25 + 0.75 * pow(knots, 1.2) * (0.45 + 0.55 * ray));
+            light *= smoothstep(-0.04, 0.02, d);
             light *= 1.0 - smoothstep(reach * 0.7, reach, d);
             light *= 0.88 + 0.12 * sin(time * 0.8);
 
             half4 c = glow.eval(xy);
+            float lit = float(c.a) * edgeLight(angle);
             float3 col = float3(c.rgb) / max(float(c.a), 0.001);
-            col = mix(col, float3(1.0), 0.4 * exp(-past / 2.5));
-            float a = clamp(light * strength * 1.1, 0.0, 1.0);
+            col = mix(col, float3(1.0), 0.5 * exp(-past / 0.05) * clamp(lit, 0.0, 1.0));
+            float a = clamp(light * lit * strength, 0.0, 1.0);
             return half4(half3(col * a), half(a));
         }
         """;
