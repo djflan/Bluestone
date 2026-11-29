@@ -51,9 +51,9 @@ public sealed class WorkspaceShowcaseTests
     }
 
     /// <summary>Opens the song with Bass played by external hardware (the loopback port "Synth" on channel 2) and Lead selected.</summary>
-    private static async Task<AppUnderTest> OpenSongAsync(Func<ProjectSession, PluginDeviceHost>? plugins = null)
+    private static async Task<AppUnderTest> OpenSongAsync(Func<ProjectSession, PluginDeviceHost>? plugins = null, ComputerKeyboardViewModel? keyboard = null)
     {
-        var app = await AppUnderTest.OpenAsync(Song(), plugins);
+        var app = await AppUnderTest.OpenAsync(Song(), plugins, keyboard: keyboard);
         var bass = app.Session.Project.Sequence.Tracks[1].Id;
         app.Session.Execute(ProjectCommands.SetTrackOutput(bass, new TrackOutput
         {
@@ -363,6 +363,76 @@ public sealed class WorkspaceShowcaseTests
         Assert.NotEqual(before, overflow.Children.Count);
         Assert.True(tempo.IsFocused, "a resize that moves other controls into More should not detach the Tempo box being typed in");
         Assert.Equal("97", tempo.Text);
+    });
+
+    [Fact]
+    public Task TheComputerKeyboard_RemainsBoundWhenMovingIntoAndOutOfMore() => HeadlessApp.RunAsync(async () =>
+    {
+        var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
+        await using var app = await OpenSongAsync(keyboard: keyboard);
+        app.Window.Width = 1920;
+        app.Window.Height = 900;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.Settle();
+
+        var keysGroup = app.Find<StackPanel>("KeysGroup");
+        var toggle = AppUnderTest.Within<Avalonia.Controls.Primitives.ToggleButton>(keysGroup, button => AutomationProperties.GetName(button) == "Computer keyboard");
+        var readout = app.Find<Border>("KeysReadout");
+        Assert.Same(keyboard, keysGroup.DataContext);
+        Assert.True(keysGroup.IsEffectivelyVisible);
+
+        void PressPhysical(Key key, PhysicalKey physicalKey)
+        {
+            app.Window.KeyPress(key, RawInputModifiers.None, physicalKey, null);
+            app.Window.KeyRelease(key, RawInputModifiers.None, physicalKey, null);
+            app.Settle();
+        }
+
+        void AssertReadout()
+        {
+            Assert.Contains(readout.GetVisualDescendants().OfType<TextBlock>(), text => text.Classes.Contains("keysValue") && text.Text == keyboard.OctaveText);
+            Assert.Contains(readout.GetVisualDescendants().OfType<TextBlock>(), text => text.Classes.Contains("keysValue") && text.Text == keyboard.VelocityText);
+        }
+
+        app.Click(toggle);
+        Assert.True(keyboard.IsEnabled);
+        PressPhysical(Key.X, PhysicalKey.X);
+        PressPhysical(Key.V, PhysicalKey.V);
+        Assert.Equal(4, keyboard.Octave);
+        Assert.Equal(110, keyboard.Velocity);
+        AssertReadout();
+
+        app.Window.Width = 1040;
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        Assert.Contains(keysGroup, app.Find<StackPanel>("TransportOverflow").Children);
+        var more = app.Find<Button>("TransportMore");
+        Assert.True(more.IsEffectivelyVisible);
+        app.Click(more);
+        Assert.True(more.Flyout!.IsOpen);
+        Assert.Same(keyboard, keysGroup.DataContext);
+
+        app.Click(toggle);
+        Assert.False(keyboard.IsEnabled);
+        app.Click(toggle);
+        Assert.True(keyboard.IsEnabled);
+        app.Click(more);
+        Assert.False(more.Flyout!.IsOpen);
+        PressPhysical(Key.X, PhysicalKey.X);
+        PressPhysical(Key.V, PhysicalKey.V);
+        Assert.Equal(5, keyboard.Octave);
+        Assert.Equal(120, keyboard.Velocity);
+        app.Click(more);
+        Assert.True(more.Flyout!.IsOpen);
+        AssertReadout();
+
+        app.Window.Width = 1920;
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        Assert.Contains(keysGroup, app.Find<StackPanel>("TransportControls").Children);
+        Assert.Same(keyboard, keysGroup.DataContext);
+        AssertReadout();
     });
 
     [Fact]
