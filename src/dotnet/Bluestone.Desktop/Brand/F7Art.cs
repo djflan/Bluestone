@@ -304,9 +304,9 @@ internal static class F7Art
         public static readonly SKColor CyanHalo = SKColor.Parse("#0177CE");
         public static readonly SKColor CyanSheath = SKColor.Parse("#0BFDFC");
         public static readonly SKColor CyanCore = SKColor.Parse("#E9FFFE");
-        public static readonly SKColor AmberHalo = SKColor.Parse("#C04A02");
-        public static readonly SKColor AmberSheath = SKColor.Parse("#FF8A0A");
-        public static readonly SKColor AmberCore = SKColor.Parse("#FFE680");
+        public static readonly SKColor AmberHalo = SKColor.Parse("#B33C00");
+        public static readonly SKColor AmberSheath = SKColor.Parse("#FF9A0C");
+        public static readonly SKColor AmberCore = SKColor.Parse("#FFF2A8");
 
         /// <summary>The slab's thin glass rim, catching more light along the top.</summary>
         public static readonly SKColor Rim = SKColor.Parse("#8FB5C7");
@@ -329,10 +329,10 @@ internal static class F7Art
         [
             new(new(-0.02f, 0.36f), new(0.25f, -0.03f), Warm: 0, Strength: 1, Branches: 7),
             new(new(-0.02f, 0.13f), new(0.11f, -0.02f), Warm: 0, Strength: 0.55f, Branches: 3),
-            new(new(0.80f, 0.30f), new(1.02f, 0.05f), Warm: 1, Strength: 0.85f, Branches: 6),
-            new(new(0.76f, 1.03f), new(0.98f, 0.66f), Warm: 1, Strength: 1, Branches: 7),
-            new(new(0.85f, 0.68f), new(1.02f, 0.57f), Warm: 1, Strength: 1, Branches: 6),
-            new(new(0.69f, 0.81f), new(0.88f, 0.72f), Warm: 1, Strength: 0.6f, Branches: 5),
+            new(new(0.80f, 0.30f), new(1.02f, 0.05f), Warm: 1, Strength: 0.85f, Branches: 3),
+            new(new(0.76f, 1.03f), new(0.98f, 0.66f), Warm: 1, Strength: 1, Branches: 5),
+            new(new(0.85f, 0.68f), new(1.02f, 0.57f), Warm: 1, Strength: 0.85f, Branches: 3),
+            new(new(0.69f, 0.81f), new(0.88f, 0.72f), Warm: 1, Strength: 0.55f, Branches: 2),
         ];
 
         /// <summary>
@@ -357,7 +357,7 @@ internal static class F7Art
         public const float HaloGain = 1.15f;
         public const float SheathGain = 1f;
         public const float CoreGain = 1f;
-        public const float AmberCoreGain = 0.9f;
+        public const float AmberCoreGain = 1f;
 
         /// <summary>A fracture's trunk (see <see cref="Trunks"/>).</summary>
         public readonly record struct Trunk(SKPoint From, SKPoint To, float Warm, float Strength, int Branches);

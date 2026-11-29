@@ -146,7 +146,7 @@ internal sealed partial class MarbleSlab : Control
         // Flakes: cells about 0.015 of the slab across, stretched along the strata. x: how near a cell edge (F2 - F1);
         // y: the cell's own random value; zw: where the point lies from the cell's centre, in strata coordinates.
         float4 flakes(float2 q) {
-            float2 p = q * float2(13.0, 30.0);
+            float2 p = q * float2(19.0, 44.0);
             float2 i = floor(p);
             float2 fr = fract(p);
             float f1 = 8.0;
@@ -168,7 +168,7 @@ internal sealed partial class MarbleSlab : Control
                     }
                 }
             }
-            return float4(sqrt(f2) - sqrt(f1), id, from / float2(13.0, 30.0));
+            return float4(sqrt(f2) - sqrt(f1), id, from / float2(19.0, 44.0));
         }
 
         // Fine grain, two octaves in the strata's frame, so it has no lattice on screen.
@@ -195,8 +195,8 @@ internal sealed partial class MarbleSlab : Control
             // Each flake tilts a little its own way; the fine grain textures the light without changing the form.
             // Each chip of rock is its own flat face, tilted its own way, so the light breaks up chip by chip.
             float2 tilt = turn((float2(hash(float2(fl.y, 1.0)), hash(float2(fl.y, 2.0))) - 0.5) * 0.5, -strata);
-            float3 n = normalize(float3((h0.x - hx) / e + (g0 - grain(qx)) * 2.0 + tilt.x * 0.95,
-                                        (h0.x - hy) / e + (g0 - grain(qy)) * 2.0 + tilt.y * 0.95, 1.0));
+            float3 n = normalize(float3((h0.x - hx) / e + (g0 - grain(qx)) * 2.0 + tilt.x * 0.7,
+                                        (h0.x - hy) / e + (g0 - grain(qy)) * 2.0 + tilt.y * 0.7, 1.0));
 
             float3 l = normalize(keyLight);
             float lambert = max(dot(n, l), 0.0);
@@ -224,8 +224,8 @@ internal sealed partial class MarbleSlab : Control
 
             // A fracture lights the broken rock round it: faces turned toward it most, lips and chips brightest, so the
             // rock's own relief shows in its light. Amber light fills the faces a little more than cyan.
-            float relief = facing * facing * mix(0.1 + 0.9 * terrace * terrace, 0.2 + 0.8 * terrace * terrace, warmth);
-            float lit = here * here * relief + here * flakeEdge * 0.6;
+            float relief = (0.2 + 0.8 * facing * facing) * mix(0.2 + 0.8 * terrace * terrace, 0.3 + 0.7 * terrace * terrace, warmth);
+            float lit = here * here * relief;
             float halo = clamp(float(cracks.eval(xy).b), 0.0, 1.0);
 
             // The gem lights the stone round it: cyan to its left, amber to its right.
@@ -258,7 +258,7 @@ internal sealed partial class MarbleSlab : Control
             col += edgeColor * pow(shade, 3.0) * 0.4 * swathe * rough * grit;
             col += lip * pow(shade, 6.0) * 0.3 * swathe * rough * grit;
             col += edgeColor * flakeEdge * 0.15 * swathe * (1.0 - 0.7 * quiet);
-            col += mix(cyanLip, amberLip, warmth) * lit * 1.5 * mix(1.0, grit, 0.5);
+            col += mix(cyanLip, amberLip, warmth) * lit * 0.6 * grit;
             col += mix(cyanLip, amberLip, gemWarm) * gemLight * (0.3 + 0.7 * terrace) * 0.35 * (1.0 - 0.6 * quiet);
             return half4(half3(col), 1.0);
         }

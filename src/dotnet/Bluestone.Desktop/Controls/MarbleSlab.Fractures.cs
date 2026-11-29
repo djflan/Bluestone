@@ -6,8 +6,8 @@ namespace Bluestone.Desktop.Controls;
 
 /// <summary>
 /// The marble's fractures, drawn once per slab as geometry. Each trunk in <see cref="F7Art.Marble.Trunks"/> is traced in
-/// straight runs with kinks at three scales, as cracked stone is, and branches fork off it, all placed by the slab's seed;
-/// fine hairline cracks run off the branches. Every stroke has a rough, crumbling edge, as a crack through rock does. Each is drawn as light into two images: one holds
+/// straight runs with kinks at several scales, as cracked stone is; branches fork off it with a hot spot where they meet,
+/// and fine hairline cracks run off both, all placed by the slab's seed. Every crack swells and pinches along its length. Each is drawn as light into two images: one holds
 /// the white-hot cores (red), the saturated sheaths (green), and the near halo (blue); the other holds the far glow, which
 /// the stone shader reads to light the relief beside each fracture from its side.
 /// </summary>
@@ -18,10 +18,6 @@ internal sealed partial class MarbleSlab
         /// <summary>Points along a fracture, this far apart in slab heights.</summary>
         private const double Step = 0.0025;
 
-        private static readonly float[] FadeEnds = [0, 1, 1, 0];
-        private static readonly float[] FadeEndsAt = [0, 0.08f, 0.92f, 1];
-        private static readonly float[] FadeOut = [1, 1, 0];
-        private static readonly float[] FadeOutAt = [0, 0.35f, 1];
 
         /// <summary>
         /// Draws every fracture into <paramref name="light"/> (cores, sheaths, near halo) and <paramref name="far"/> (far
@@ -31,14 +27,14 @@ internal sealed partial class MarbleSlab
         {
             var aspect = size.X / size.Y;
             using var paint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round, BlendMode = SKBlendMode.Plus };
-            using var sheathBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 0.0035f);
-            using var nearBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 0.005f);
+            using var sheathBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 0.003f);
+            using var nearBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 0.006f);
+            using var bloomBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 0.016f);
             using var farBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 0.03f);
             var points = new List<SKPoint>();
             var trunk = new List<SKPoint>();
             var hairs = new List<SKPoint>();
-            using var crumbleFine = SKPathEffect.CreateDiscrete(0.004f, 0.0009f, (uint)Math.Abs(seed.X * 977));
-            using var crumble = SKPathEffect.CreateDiscrete(0.006f, 0.0022f, (uint)Math.Abs(seed.Y * 977));
+            using var chunk = new SKPath();
 
             var trunks = F7Art.Marble.Trunks;
             for (var i = 0; i < trunks.Length; i++)
@@ -49,31 +45,22 @@ internal sealed partial class MarbleSlab
                 var b = new SKPoint((float)((t.To.X + Jitter(salt, 3)) * aspect), (float)(t.To.Y + Jitter(salt, 4)));
 
                 Trace(trunk, a, b, salt * 3.1, scale: 1);
-                Stroke(trunk, width: 1, t.Strength, t.Warm, fadeOut: false);
+                Stroke(trunk, width: 1, t.Strength, t.Warm, fadeOut: false, salt);
+                Hairs(trunk, Normalize(b - a), salt * 1.9, count: 4, t);
 
                 var direction = Normalize(b - a);
                 for (var j = 1; j <= t.Branches; j++)
                 {
-                    // Branches fork off 35 to 70 degrees either side.
+                    // Branches fork off 35 to 70 degrees either side, with a hot spot of light where they meet the trunk.
                     var from = trunk[(int)Math.Round((0.1 + (0.8 * Hash(salt, j * 5.3))) * (trunk.Count - 1))];
                     var side = Hash(salt, j * 7.7) < 0.5 ? -1 : 1;
                     var angle = side * (0.6 + (0.6 * Hash(salt, j * 9.1)));
                     var reach = 0.06 + (0.13 * Hash(salt, j * 2.9));
                     var to = from + Scale(Turn(direction, angle), (float)reach);
                     Trace(points, from, to, (salt * 3.1) + (j * 17), scale: 0.4);
-                    Stroke(points, 0.45f, t.Strength * 0.75f, t.Warm, fadeOut: true);
-
-                    // A few faint hairline cracks run off each branch.
-                    var forked = Normalize(to - from);
-                    for (var k = 1; k <= 2; k++)
-                    {
-                        var hairSalt = (salt * 5.7) + (j * 13) + (k * 3.3);
-                        var start = points[(int)Math.Round((0.2 + (0.6 * Hash(hairSalt, 1.1))) * (points.Count - 1))];
-                        var turn = (Hash(hairSalt, 2.2) < 0.5 ? -1 : 1) * (0.5 + (0.7 * Hash(hairSalt, 3.3)));
-                        var end = start + Scale(Turn(forked, turn), (float)(0.02 + (0.04 * Hash(hairSalt, 4.4))));
-                        Trace(hairs, start, end, hairSalt, scale: 0.25);
-                        Stroke(hairs, 0.25f, t.Strength * 0.4f, t.Warm, fadeOut: true);
-                    }
+                    Stroke(points, 0.5f, t.Strength * 0.8f, t.Warm, fadeOut: true, salt + j);
+                    Junction(from, t.Strength * 0.7f);
+                    Hairs(points, Normalize(to - from), (salt * 5.7) + (j * 13), count: t.Warm > 0.5f ? 2 : 3, t);
                 }
             }
 
@@ -88,44 +75,84 @@ internal sealed partial class MarbleSlab
                 KeepOut(F7Art.Marble.KeepOutTitle, 0);
             }
 
-            void Stroke(List<SKPoint> line, float width, float strength, float warm, bool fadeOut)
+            // Fine hairline cracks running off a crack.
+            void Hairs(List<SKPoint> line, SKPoint along, double hairSalt, int count, F7Art.Marble.Trunk t)
             {
-                using var path = new SKPath();
-                path.AddPoly([.. line], close: false);
-                // Amber is crisper and redder than cyan: a smaller core, a tighter near halo, a shorter reach. Cyan's
-                // branches and capillaries stay fine, so the network reads as dendrites rather than a soft mass.
-                var amber = warm > 0.5f;
-                var fine = !amber && width < 1;
-                var core = width * (amber ? 0.8f : 1);
-                var sheath = width * (fine ? 0.7f : 1);
-                var sheathStrength = strength * (fine ? 0.75f : 1);
-                var nearStrength = strength;
-                var reach = amber ? 0.9f : 1;
-
-                // Trunks fade in and out at their ends; branches and capillaries fade out from where they fork.
-                var (fades, at) = fadeOut ? (FadeOut, FadeOutAt) : (FadeEnds, FadeEndsAt);
-                Draw(light, 0.0026f * core, null, new SKColor(255, 0, 0), strength, crumbleFine);
-                Draw(light, 0.006f * sheath, sheathBlur, new SKColor(0, 255, 0), sheathStrength, crumble);
-                Draw(light, (amber ? 0.011f : 0.008f) * (0.6f + (0.4f * width)), nearBlur, new SKColor(0, 0, 255), nearStrength, crumble);
-                Draw(far, 0.045f * reach, farBlur, SKColors.White, strength, null);
-
-                void Draw(SKCanvas canvas, float strokeWidth, SKMaskFilter? blur, SKColor color, float alpha, SKPathEffect? edge)
+                for (var k = 1; k <= count; k++)
                 {
-                    paint.PathEffect = edge;
-                    var colors = new SKColor[fades.Length];
-                    for (var k = 0; k < fades.Length; k++)
+                    var h = hairSalt + (k * 3.3);
+                    var start = line[(int)Math.Round((0.15 + (0.7 * Hash(h, 1.1))) * (line.Count - 1))];
+                    var turn = (Hash(h, 2.2) < 0.5 ? -1 : 1) * (0.5 + (0.8 * Hash(h, 3.3)));
+                    var end = start + Scale(Turn(along, turn), (float)(0.02 + (0.05 * Hash(h, 4.4))));
+                    Trace(hairs, start, end, h, scale: 0.25);
+                    Stroke(hairs, 0.28f, t.Strength * 0.5f, t.Warm, fadeOut: true, h);
+                }
+            }
+
+            // A hot spot where a branch leaves its trunk: the sheath and halo swell there.
+            void Junction(SKPoint at, float strength)
+            {
+                paint.Style = SKPaintStyle.Fill;
+                paint.MaskFilter = nearBlur;
+                paint.Color = new SKColor(0, 255, 0, (byte)(Math.Clamp(strength, 0, 1) * 200));
+                light.DrawCircle(at, 0.004f, paint);
+                paint.MaskFilter = bloomBlur;
+                paint.Color = new SKColor(0, 0, 255, (byte)(Math.Clamp(strength, 0, 1) * 160));
+                light.DrawCircle(at, 0.01f, paint);
+                paint.Style = SKPaintStyle.Stroke;
+                paint.MaskFilter = null;
+            }
+
+            // A crack drawn in short runs, each its own width, so it swells and pinches along its length as a crack through
+            // rock does: a white-hot core (red), a saturated sheath (green), its near halo and a broad soft bloom (blue),
+            // and the far glow the rock round it is lit by.
+            void Stroke(List<SKPoint> line, float width, float strength, float warm, bool fadeOut, double strokeSalt)
+            {
+                var amber = warm > 0.5f;
+                var runs = Math.Max(1, (line.Count - 1) / 10);
+                for (var r = 0; r < runs; r++)
+                {
+                    var first = r * (line.Count - 1) / runs;
+                    var last = (r + 1) * (line.Count - 1) / runs;
+                    var along = (first + last) / 2f / (line.Count - 1);
+
+                    // Trunks fade in and out at their ends; branches and hairlines fade out from where they fork.
+                    var fade = fadeOut
+                        ? 1 - SmoothStep(0.4f, 1, along)
+                        : SmoothStep(0, 0.08f, along) * (1 - SmoothStep(0.9f, 1, along));
+                    var w = width * (float)(0.55 + (0.9 * Hash(strokeSalt, r * 1.7)));
+                    var alpha = strength * fade;
+                    if (alpha < 0.01f)
                     {
-                        colors[k] = color.WithAlpha((byte)Math.Round(Math.Clamp(alpha * fades[k], 0, 1) * 255));
+                        continue;
                     }
 
-                    using var shader = SKShader.CreateLinearGradient(line[0], line[^1], colors, at, SKShaderTileMode.Clamp);
-                    paint.Shader = shader;
+                    chunk.Reset();
+                    chunk.MoveTo(line[first]);
+                    for (var p = first + 1; p <= last; p++)
+                    {
+                        chunk.LineTo(line[p]);
+                    }
+
+                    Draw(light, 0.0045f * w * (amber ? 0.85f : 1), null, new SKColor(255, 0, 0), alpha);
+                    // Amber light falls off faster than cyan: a tighter sheath and halo, deepening to burnt orange.
+                    Draw(light, 0.011f * w * (amber ? 0.8f : 1), sheathBlur, new SKColor(0, 255, 0), alpha);
+                    Draw(light, 0.018f * (0.5f + (0.5f * w)) * (amber ? 0.75f : 1), nearBlur, new SKColor(0, 0, 255), alpha * (amber ? 0.75f : 0.9f));
+                    if (width >= 1)
+                    {
+                        Draw(light, 0.03f, bloomBlur, new SKColor(0, 0, 255), alpha * 0.35f);
+                    }
+
+                    Draw(far, 0.04f * (amber ? 0.9f : 1), farBlur, SKColors.White, alpha);
+                }
+
+                void Draw(SKCanvas canvas, float strokeWidth, SKMaskFilter? blur, SKColor color, float a)
+                {
+                    paint.Color = color.WithAlpha((byte)Math.Round(Math.Clamp(a, 0, 1) * 255));
                     paint.StrokeWidth = strokeWidth;
                     paint.StrokeJoin = SKStrokeJoin.Round;
                     paint.MaskFilter = blur;
-                    canvas.DrawPath(path, paint);
-                    paint.Shader = null;
-                    paint.PathEffect = null;
+                    canvas.DrawPath(chunk, paint);
                 }
             }
 
@@ -149,8 +176,8 @@ internal sealed partial class MarbleSlab
 
         /// <summary>
         /// The points of a fracture from <paramref name="a"/> to <paramref name="b"/>: a broad bend, kinks about 0.045 of
-        /// the slab long, then a few finer ones, each a straight run between random offsets, as rock cracks; no hair-fine
-        /// jags, which read as lightning. <paramref name="scale"/> shrinks the whole figure for branches.
+        /// the slab long, finer ones, and a slight wiggle of a pixel or two, each a straight run between random offsets, as
+        /// rock cracks. <paramref name="scale"/> shrinks the whole figure for branches and hairlines.
         /// </summary>
         private static void Trace(List<SKPoint> points, SKPoint a, SKPoint b, double salt, double scale)
         {
@@ -164,11 +191,11 @@ internal sealed partial class MarbleSlab
             {
                 var along = length * i / count;
                 double offset = 0, period = 0.22 * scale, size = 0.045 * scale;
-                for (var octave = 0; octave < 3; octave++)
+                for (var octave = 0; octave < 4; octave++)
                 {
                     offset += Kinked(along / period, salt + (octave * 7)) * size;
                     period *= octave == 0 ? 0.2045 : 0.38;
-                    size *= octave == 0 ? 0.355 : 0.37;
+                    size *= octave == 0 ? 0.355 : octave == 1 ? 0.37 : 0.25;
                 }
 
                 points.Add(a + Scale(t, (float)along) + Scale(normal, (float)offset));
@@ -197,6 +224,12 @@ internal sealed partial class MarbleSlab
         }
 
         private static double Fract(double v) => v - Math.Floor(v);
+
+        private static float SmoothStep(float from, float to, float x)
+        {
+            var t = Math.Clamp((x - from) / (to - from), 0, 1);
+            return t * t * (3 - (2 * t));
+        }
 
         private static SKPoint Normalize(SKPoint v)
         {
