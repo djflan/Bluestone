@@ -42,7 +42,7 @@ public sealed class MinimalUiFoundationTests
     [Fact]
     public Task AJunctionsCaption_IsHiddenByTheWorkspace_AndMeetsTheTypeFloorWhenShown() => HeadlessApp.RunAsync(() =>
     {
-        var junction = new ChainJunction { Signal = Notes(), Width = 30, Height = 220 };
+        var junction = new ChainJunction { Signal = Notes(), Caption = "In", Width = 18, Height = 220 };
         var window = new Window { Width = 80, Height = 260, Content = junction };
         window.Show();
         try
@@ -50,18 +50,19 @@ public sealed class MinimalUiFoundationTests
             // The workspace hides it: at the device gap a caption at the floor would touch the cards on both sides.
             Render(window);
             Assert.False(junction.ShowCaptions);
-            Assert.Null(junction.DrawnMidiCaption);
+            Assert.Null(junction.DrawnCaption);
 
             junction.ShowCaptions = true;
             Render(window);
             Assert.True(junction.CaptionFontSize >= 10, $"The caption is {junction.CaptionFontSize} pt.");
             Assert.Same(Avalonia.Application.Current!.FindResource("Text.Secondary"), junction.CaptionForeground);
-            Assert.NotNull(junction.DrawnMidiCaption);
-            Assert.True(junction.DrawnMidiCaption!.Width <= junction.Bounds.Width, "The caption fits across the junction.");
+            Assert.NotNull(junction.DrawnCaption);
+            Assert.True(junction.DrawnCaption!.Width <= junction.Bounds.Width, "The caption fits across the junction.");
+            Assert.NotNull(junction.DrawnLamp);
 
             junction.ShowCaptions = false;
             Render(window);
-            Assert.Null(junction.DrawnMidiCaption);
+            Assert.Null(junction.DrawnCaption);
         }
         finally
         {

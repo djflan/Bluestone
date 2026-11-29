@@ -598,8 +598,10 @@ Device View picks the chain and gap, or, over the middle of a device's panel, th
 (`DeviceCommands.ReplaceDevice`: one undo step, a new device identity, a plugin started in its worker before the
 project changes); Return inserts into the most recently active Device View that shows a chain, or nowhere.
 
-Between panels, each junction is a `ChainJunction` drawn from a `JunctionSignal` (ADR 0037): a MIDI port glyph lit
-while notes are held, and a stereo `LedLadderMeter` with its clip lamp that follows Settings ▸ Display's **Levels
+Between panels, each junction is a `ChainJunction` drawn from a `JunctionSignal` (ADR 0037): one round MIDI LED
+at the seam's foot, lit while notes are held, under a narrow stereo `LedLadderMeter` with its clip lamp (the "Pip Foot"
+layout, 18 DIP wide; ADR 0037). The LED is always drawn; the insertion + floats over the ladder's lower end while the
+seam is hovered or keyboard-focused. The ladder follows Settings ▸ Display's **Levels
 show** (`LadderLevels`): the peak alone (the default) or the average with the held peak above it. They update each
 frame and redraw only when what they show changes. The update does not allocate, except that while a junction is
 hovered its tooltip text is rebuilt when its signal changes. The Out card's `ChainOutMeter` shows the chain's last junction
@@ -610,7 +612,7 @@ on. Receivers and plugin sidechains show their source and change it through one 
 only points the routing validator accepts. `Theme/MeterGradient` has independent Mixer, Chain, and Gain instances,
 each with its own version, change event, and brush caches. Mixer ladders use `MixerGradient`; Device View junction
 and Out ladders use `ChainGradient`; fader gain LEDs use `GainGradient`. Each gradient has 2 to 8 color stops.
-The MIDI port glyph uses one `MidiColour`; clip lamps stay fixed red outside the gradients. These and the level
+The junction's MIDI LED uses one `MidiColour`; clip lamps stay fixed red outside the gradients. These and the level
 style are application preferences (`DisplayViewModel`, `display-settings.json`), not project data. Older
 `signalGradient` settings load into both mixer and chain; gain starts with its own default. The former junction
 size, LED shape, and position settings were removed, and older settings files still load.

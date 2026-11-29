@@ -74,8 +74,8 @@
   <Color x:Key="MixerMeter.WarmingColor">#E0A43A</Color>
   <Color x:Key="MixerMeter.UnavailableColor">#6E6E75</Color>
   <!--
-    A junction's note lamp: a light cyan, the level's first segment color (Meter.Low) lightened 25%. The lit MIDI icon
-    itself draws the theme's MIDI color.
+    A light cyan, the level's first segment color (Meter.Low) lightened 25%, kept as a theme color. The junction's round
+    MIDI LED does not use it: it draws the MIDI colour (Settings > Display > MIDI light).
   -->
   <Color x:Key="Junction.LampColor">#6DD6FF</Color>
 
@@ -535,7 +535,7 @@
   <x:Double x:Key="DevicePanel.SmallWidth">168</x:Double>
   <x:Double x:Key="DevicePanel.MediumWidth">236</x:Double>
   <x:Double x:Key="DevicePanel.LargeWidth">320</x:Double>
-  <x:Double x:Key="DevicePanel.Gap">22</x:Double>
+  <x:Double x:Key="DevicePanel.Gap">18</x:Double>
   <x:Double x:Key="DevicePanel.KnobCellWidth">66</x:Double>
   <x:Double x:Key="DevicePanel.KnobCellHeight">80</x:Double>
   <x:Double x:Key="DevicePanel.SwitchWidth">120</x:Double>

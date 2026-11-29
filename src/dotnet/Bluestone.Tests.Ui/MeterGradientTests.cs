@@ -256,7 +256,7 @@ public sealed class MeterGradientTests
         {
             Assert.Equal(Color.Parse(ThemeDefinition.DefaultMidiColor), LedColours.Midi);
             Assert.True(junction.LampGlow > 0.5, "Held notes light the MIDI LED.");
-            Assert.True(ReddestPixel(window, junction, 0, ChainJunction.IconY + 20) < 60, "The default MIDI colour is the accent, which has no red in it.");
+            Assert.True(ReddestPixel(window, junction, junction.LampCentre.Y - 6, junction.LampCentre.Y + 6) < 60, "The default MIDI colour is the accent, which has no red in it.");
 
             var raised = 0;
             void Count(object? sender, EventArgs e) => raised++;
@@ -273,7 +273,7 @@ public sealed class MeterGradientTests
             }
 
             Assert.Equal(1, raised);
-            Assert.True(ReddestPixel(window, junction, 0, ChainJunction.IconY + 20) > 120, "The lit MIDI LED and caption redraw in the new colour.");
+            Assert.True(ReddestPixel(window, junction, junction.LampCentre.Y - 6, junction.LampCentre.Y + 6) > 120, "The lit MIDI LED at the foot redraws in the new colour.");
             LedColours.UseMidi("red");
             Assert.Equal(LedColours.DefaultMidi, LedColours.Midi);
 

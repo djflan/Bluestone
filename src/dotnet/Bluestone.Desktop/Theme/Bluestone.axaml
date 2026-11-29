@@ -1787,8 +1787,8 @@
     <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
     <Setter Property="HorizontalAlignment" Value="Center" />
   </Style>
-  <!-- The seam between devices (ADR 0037): the gap a panel apart, as tall as a panel. The seam draws the hairline the
-       chain reads along, the note lamp at header height, and the level in the lower body. -->
+  <!-- The seam between devices (ADR 0037): the gap a panel apart, as tall as a panel. The seam draws the level ladder
+       down the body and the round MIDI LED at its foot. -->
   <Style Selector="Border.chainLink">
     <Setter Property="Width" Value="{StaticResource DevicePanel.Gap}" />
     <Setter Property="Height" Value="{StaticResource DevicePanel.Height}" />
@@ -1806,8 +1806,8 @@
     <Setter Property="FocusAdorner" Value="{x:Null}" />
     <Setter Property="CaptionFontSize" Value="{StaticResource FontSize.Caption}" />
     <Setter Property="CaptionForeground" Value="{StaticResource Text.Secondary}" />
-    <!-- At the device gap a caption at the type floor would touch the cards on both sides; the port glyph, tooltip, and
-         accessible name say what the junction carries. -->
+    <!-- At the device gap a caption at the type floor would touch the cards on both sides; the MIDI LED, ladder, tooltip,
+         and accessible name say what the junction carries. -->
     <Setter Property="ShowCaptions" Value="False" />
   </Style>
   <!-- Device cards share one header height, so a style can change it for every card at once. -->

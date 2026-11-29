@@ -56,6 +56,9 @@ public sealed class LedLadderMeter : Control
     /// <summary>The width of each LED column (4 on a track, 8 on Master).</summary>
     public static readonly StyledProperty<double> ColumnWidthProperty = AvaloniaProperty.Register<LedLadderMeter, double>(nameof(ColumnWidth), 4);
 
+    /// <summary>The well's rim inside its edge (2 on the consoles; 1.5 on the device chain's narrow seam ladders).</summary>
+    public static readonly StyledProperty<double> RimWidthProperty = AvaloniaProperty.Register<LedLadderMeter, double>(nameof(RimWidth), 2);
+
     /// <summary>Which gradient the cells are coloured from: the mixer's (the default) or a device chain's.</summary>
     public static readonly StyledProperty<MeterGradientTarget> GradientTargetProperty =
         AvaloniaProperty.Register<LedLadderMeter, MeterGradientTarget>(nameof(GradientTarget), MeterGradientTarget.Mixer);
@@ -133,7 +136,7 @@ public sealed class LedLadderMeter : Control
     static LedLadderMeter()
     {
         AffectsRender<LedLadderMeter>(ModeProperty, ValueProperty, LeftValueProperty, RightValueProperty, PeakHoldProperty, LeftPeakHoldProperty,
-            RightPeakHoldProperty, IsReadyProperty, IsClippedProperty, MeterWidthProperty, ColumnWidthProperty);
+            RightPeakHoldProperty, IsReadyProperty, IsClippedProperty, MeterWidthProperty, ColumnWidthProperty, RimWidthProperty);
         AffectsMeasure<LedLadderMeter>(MeterWidthProperty);
     }
 
@@ -202,6 +205,8 @@ public sealed class LedLadderMeter : Control
     public double MeterWidth { get => GetValue(MeterWidthProperty); set => SetValue(MeterWidthProperty, value); }
 
     public double ColumnWidth { get => GetValue(ColumnWidthProperty); set => SetValue(ColumnWidthProperty, value); }
+
+    public double RimWidth { get => GetValue(RimWidthProperty); set => SetValue(RimWidthProperty, value); }
 
     /// <summary>The well's rectangle inside the control: full width, inset top and bottom to sit inside the fader travel.</summary>
     internal Rect WellRect => new(Math.Round((Bounds.Width - MeterWidth) / 2), ConsoleRail.MeterInset, MeterWidth, Math.Max(0, Bounds.Height - (2 * ConsoleRail.MeterInset)));
@@ -272,7 +277,7 @@ public sealed class LedLadderMeter : Control
         }
 
         ConsolePaint.Well(context, well, 2);
-        var inner = ConsolePaint.Snap(well).Deflate(2);
+        var inner = ConsolePaint.Snap(well).Deflate(RimWidth);
         var column = Math.Min(ColumnWidth, inner.Width / 2);
         var (left, right, leftHold, rightHold) = Shown;
         // Show() is the device-chain's allocation-free single-level feed; it never opts in to the mixer presentation.

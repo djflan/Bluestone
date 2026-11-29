@@ -76,7 +76,7 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:DevicePanelViewModel">
                 <StackPanel Orientation="Horizontal">
-                  <!-- The junction arriving at the device (ADR 0037): its MIDI port, lit while notes pass, and its level ladder. -->
+                  <!-- The junction arriving at the device (ADR 0037): its level ladder and, at its foot, the round MIDI LED, lit while notes are held. -->
                   <Border Classes="chainLink" Classes.bypassed="{Binding IsBypassed}">
                     <controls:ChainJunction Signal="{Binding Arriving}" IsQuiet="{Binding IsBypassed}"
                                             LevelStyle="{Binding $parent[ItemsControl].((vm:DeviceViewViewModel)DataContext).Display.LevelStyle, FallbackValue=Peak}"

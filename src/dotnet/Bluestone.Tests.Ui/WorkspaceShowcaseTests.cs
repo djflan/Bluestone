@@ -9,6 +9,7 @@ using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
 using Bluestone.Application.Sessions;
 using Bluestone.Desktop.Controls;
+using Bluestone.Desktop.Theme;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
 using Bluestone.Domain.Projects;
@@ -451,18 +452,40 @@ public sealed class WorkspaceShowcaseTests
         Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-playing")));
         Assert.True(File.Exists(SaveDeviceView(app, $"showcase-{size}-junctions-playing-closeup")));
 
-        // An over lights the top of the level while it lasts; it does not stay lit as the mixer's clip light does.
-        var seam = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<Desktop.Controls.ChainJunction>().Single(s => s.Signal == view.Devices[2].Output);
-        levels[view.Devices[2].Output.Key] = new(1.1f, 0.9f, 0.6f, 0.5f);
+        // At the LED glow's full strength the MIDI LEDs' bloom still fades out inside their seams.
+        var (glowOn, glowStrength) = (Glow.IsOn, Glow.Strength);
+        Glow.Use(true, 2);
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-glow2")));
+        Glow.Use(glowOn, glowStrength);
+        await app.SettleTransitionsAsync();
+
+        // An over lights the top of the level while it lasts; it does not stay lit as the mixer's clip light does. This is
+        // a seam between two devices (the synth into the effect), so the clip lamp sits in the narrow ladder.
+        var seams = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<Desktop.Controls.ChainJunction>().ToList();
+        var seam = seams.Single(s => s.Signal == view.Devices[1].Output);
+        levels[view.Devices[1].Output.Key] = new(1.1f, 0.9f, 0.6f, 0.5f);
         app.ViewModel.OnFrame();
         Assert.Contains("clipping", seam.Describe(), StringComparison.Ordinal);
-        levels[view.Devices[2].Output.Key] = new(0.5f, 0.5f, 0.3f, 0.3f);
+        levels[view.Devices[1].Output.Key] = new(0.5f, 0.5f, 0.3f, 0.3f);
         app.ViewModel.OnFrame();
-        Assert.True(view.Devices[2].Output.Levels.Clipped);
+        Assert.True(view.Devices[1].Output.Levels.Clipped);
         Assert.DoesNotContain("clipping", seam.Describe(), StringComparison.Ordinal);
 
         // The latched clip lamp is said, with how to clear it from the keyboard.
         Assert.Contains("clip latched", seam.Describe(), StringComparison.Ordinal);
+        Assert.True(seam.Ladder.IsClipped);
+        Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-clip")));
+
+        // Hovered with notes held, the + floats over the ladder's lower end and the lit MIDI LED stays at the foot.
+        var notes = seams.Single(s => s.Signal == view.Devices[1].Arriving);
+        Assert.True(notes.Signal!.NotesHeld);
+        app.Window.MouseMove(app.InWindow(notes, notes.Targets.Plus.Center));
+        app.Settle();
+        Assert.True(notes.ShowsPlus);
+        Assert.Equal(notes.LampCentre, notes.DrawnLamp);
+        Assert.True(notes.LampGlow > 0.99);
+        Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-hover")));
     });
 
     /// <summary>
@@ -494,7 +517,7 @@ public sealed class WorkspaceShowcaseTests
         app.Settle();
         Assert.True(view.Devices[0].Output.IsRouted);
 
-        // Playing: notes held light the MIDI icons; the synth sounds and the gain after it lifts it towards the top.
+        // Playing: notes held light the MIDI LEDs; the synth sounds and the gain after it lifts it towards the top.
         var levels = new Dictionary<Guid, Bluestone.Audio.MeterReading>
         {
             [view.Devices[2].Output.Key] = new(0.42f, 0.36f, 0.22f, 0.19f),

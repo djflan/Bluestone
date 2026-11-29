@@ -153,7 +153,7 @@ Lit things behave like real light, restrained and purposeful.
 - **Hit targets.** Every clickable control is at least `Size.HitTarget` (24×24). A small key (`Size.ToolTiny`) keeps its
   visible plate and pads its hit area around it, overhanging its bar by `Inset.HitTargetOverhang` if it must.
 - **Hideable chrome.** Chrome that a style may hide or quieten (the `GutterPanel` well via `ShowWell`, the chain
-  junction captions via `ChainJunction.ShowCaptions`, project-state, plugin-badge, and Suggested text) is shown by a
+  junction's optional caption via `ChainJunction.ShowCaptions`, which no product view currently sets, project-state, plugin-badge, and Suggested text) is shown by a
   style class, never a local `IsVisible`, and keeps its screen-reader name.
 - **Fixed instrument geometry.** Device panels have one height (`DevicePanel.Height`) and a few widths
   (`DevicePanel.CollapsedWidth`, `DevicePanel.SmallWidth`, `DevicePanel.MediumWidth`, `DevicePanel.LargeWidth`).

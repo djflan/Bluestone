@@ -32,11 +32,14 @@ public sealed class WorkspaceToolbarTests
 
             var tools = new[] { Tool(app, "Inspector"), Tool(app, "Browser"), Tool(app, "Mixer"), Tool(app, "Editors") };
             Assert.All(tools, tool => Assert.True(tool.IsEffectivelyVisible));
-            Assert.All(tools, tool =>
+            // Mixer and Editors sit side by side in the top bar; Inspector and Browser sit at the status line's ends.
+            var topBar = tools[2..];
+            Assert.All(topBar, tool =>
             {
                 Assert.Equal(28, tool.Bounds.Width);
                 Assert.Equal(22, tool.Bounds.Height);
             });
+            Assert.All(tools[..2], tool => Assert.True(tool.Bounds.Width >= 24 && tool.Bounds.Height >= 24));
             Assert.False(tools[0].IsChecked is true);
             Assert.All(tools.Skip(1), tool => Assert.True(tool.IsChecked is true));
             var workspaceFrame = app.SaveFrame($"toolbar-A-workspace-{size}");
@@ -44,10 +47,10 @@ public sealed class WorkspaceToolbarTests
             Assert.NotNull(workspaceImage);
 
             var gap = Assert.IsType<double>(app.Window.FindResource("Space.XS"));
-            for (var i = 1; i < tools.Length; i++)
+            for (var i = 1; i < topBar.Length; i++)
             {
-                var previousFace = Face(tools[i - 1]);
-                var currentFace = Face(tools[i]);
+                var previousFace = Face(topBar[i - 1]);
+                var currentFace = Face(topBar[i]);
                 var previous = app.InWindow(previousFace, default);
                 var current = app.InWindow(currentFace, default);
                 Assert.InRange(current.X - previous.X - previousFace.Bounds.Width, gap - 0.01, gap + 0.01);
@@ -322,13 +325,13 @@ public sealed class WorkspaceToolbarTests
 
     private static void MoveAway(AppUnderTest app)
     {
-        app.Window.MouseMove(new Point(app.Window.Width - 2, app.Window.Height - 2));
+        // The bottom-right corner is now the Browser toggle, so park the pointer mid-window instead.
+        app.Window.MouseMove(new Point(app.Window.Width / 2, app.Window.Height / 2));
         app.Settle();
     }
 
     private static ToggleButton Tool(AppUnderTest app, string name) =>
-        AppUnderTest.Within<ToggleButton>(app.Find<StackPanel>("WorkspaceTools"),
-            button => AutomationProperties.GetName(button) == name);
+        app.Find<ToggleButton>($"{name}Button");
 
     private static ContentPresenter Face(ToggleButton button) =>
         Assert.Single(button.GetVisualDescendants().OfType<ContentPresenter>());
