@@ -156,9 +156,6 @@
                 <Button Classes="link" HorizontalAlignment="Stretch" Command="{Binding Host.DockCommand}" IsVisible="{Binding Host.IsDetached}">
                   <TextBlock Text="Dock" />
                 </Button>
-                <Button Classes="link" HorizontalAlignment="Stretch" Command="{Binding Host.CollapseCommand}">
-                  <TextBlock Text="Collapse to Rail" />
-                </Button>
               </StackPanel>
             </Flyout>
           </Button.Flyout>

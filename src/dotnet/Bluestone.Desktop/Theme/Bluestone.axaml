@@ -631,11 +631,29 @@
     <Setter Property="BorderBrush" Value="{StaticResource Line.Divider}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
   </Style>
+  <!-- The center column's footer: one row of Height.TransportBar where it fits, a second centered row where it doesn't. -->
   <Style Selector="Border.transportBar">
     <Setter Property="Height" Value="{StaticResource Height.TransportBar}" />
     <Setter Property="Background" Value="{StaticResource Surface.Base}" />
     <Setter Property="BorderBrush" Value="{StaticResource Line.Divider}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
+  </Style>
+  <Style Selector="Grid.transportFooter">
+    <Setter Property="Margin" Value="{StaticResource Inset.TransportFooter}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- One row, never wrapped: the controls stay centered; what doesn't fit is in the More flyout. -->
+  <Style Selector="StackPanel.transportRow">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="Spacing" Value="{StaticResource Space.M}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="StackPanel.transportRow > :is(Control)">
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="StackPanel.transportRow.overflow">
+    <Setter Property="Margin" Value="{StaticResource Inset.Panel}" />
   </Style>
   <Style Selector="TextBlock.projectTitle">
     <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
@@ -735,6 +753,14 @@
     <Setter Property="BorderBrush" Value="{StaticResource Line.BorderStrong}" />
     <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
   </Style>
+  <!-- The Inspector and Browser toggles at the status bar's ends: a full hit target, overhanging the short bar. -->
+  <Style Selector="controls|GutterPanel.statusToggle ToggleButton.tool.glyph">
+    <Setter Property="Width" Value="{StaticResource Size.HitTarget}" />
+    <Setter Property="Height" Value="{StaticResource Size.HitTarget}" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Margin" Value="{StaticResource Inset.HitTargetOverhang}" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
   <!-- Workspace glyphs share the transport's light-only state; the existing targets and centers stay fixed. -->
   <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph /template/ ContentPresenter,
                    controls|GutterPanel.toolGutter ToggleButton.tool.glyph:pointerover /template/ ContentPresenter,
@@ -762,7 +788,7 @@
     <Setter Property="Effect" Value="{x:Null}" />
   </Style>
   <Style Selector="controls|GutterPanel.transport > StackPanel > :is(Button)">
-    <Setter Property="Width" Value="44" />
+    <Setter Property="Width" Value="{StaticResource Width.TransportKey}" />
     <Setter Property="Height" Value="30" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="Padding" Value="0" />
@@ -836,7 +862,7 @@
   <Style Selector="controls|RecessedWell.timeWell">
     <Setter Property="Padding" Value="12,0" />
     <Setter Property="Height" Value="{StaticResource Height.TransportWell}" />
-    <Setter Property="MinWidth" Value="224" />
+    <Setter Property="MinWidth" Value="{StaticResource Width.TimeWell}" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <!-- A well's caption ("Loop", "Bars"): sentence case at the floor size. The lamped wells (tempo, signature) have none. -->
@@ -864,7 +890,7 @@
   <Style Selector="TextBlock.lcd.position">
     <Setter Property="FontSize" Value="16" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="MinWidth" Value="130" />
+    <Setter Property="MinWidth" Value="{StaticResource Width.TransportPosition}" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="TextBlock.lcd.elapsed">
@@ -1496,7 +1522,7 @@
     <Setter Property="BorderThickness" Value="2" />
   </Style>
   <!-- ============================================================================================================
-       Workspace (ADR 0036): rails, dock headers, resize handles.
+       Workspace (ADR 0036): dock headers, resize handles.
        ============================================================================================================ -->
   <Style Selector="controls|ResizeHandle">
     <Setter Property="Background" Value="Transparent" />
@@ -1518,60 +1544,16 @@
     <Setter Property="Background" Value="{StaticResource Accent}" />
   </Style>
 
-  <Style Selector="Border.rail">
-    <Setter Property="Width" Value="{StaticResource Width.Rail}" />
-    <Setter Property="Background" Value="{StaticResource Surface.Base}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Line.Divider}" />
-    <Setter Property="Padding" Value="0,0,0,6" />
-  </Style>
-  <Style Selector="Border.rail.left">
-    <Setter Property="BorderThickness" Value="0,0,1,0" />
-  </Style>
-  <Style Selector="Border.rail.right">
-    <Setter Property="BorderThickness" Value="1,0,0,0" />
-  </Style>
-  <!-- Icon-only: each icon is one header band tall, so the first sits level with the pane headers beside the rail. -->
-  <Style Selector="Button.railItem">
-    <Setter Property="Width" Value="{StaticResource Width.Rail}" />
-    <Setter Property="Height" Value="{StaticResource Height.Header}" />
-    <Setter Property="Padding" Value="0" />
-    <Setter Property="Margin" Value="0,0,0,8" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="CornerRadius" Value="{StaticResource Radius.None}" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
-    <Setter Property="FontSize" Value="{StaticResource FontSize.Small}" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-  </Style>
-  <Style Selector="Button.railItem PathIcon">
-    <Setter Property="Width" Value="{StaticResource Icon.SizeMedium}" />
-    <Setter Property="Height" Value="{StaticResource Icon.SizeMedium}" />
-    <Setter Property="HorizontalAlignment" Value="Center" />
-  </Style>
-  <Style Selector="Button.railItem:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource State.Hover}" />
-  </Style>
-  <Style Selector="Button.railItem:pointerover">
+  <!--
+    A docked side pane names itself in its header: its own icon, small and in Text.Primary, ahead of the quieter title. It
+    replaces the border rails, which repeated the icon in a strip that stayed even when the pane was hidden.
+  -->
+  <Style Selector="PathIcon.dockGlyph">
+    <Setter Property="Width" Value="{StaticResource Icon.SizeSmall}" />
+    <Setter Property="Height" Value="{StaticResource Icon.SizeSmall}" />
     <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
-  </Style>
-  <!-- A docked side tool's icon is marked as open; a click collapses it again. -->
-  <Style Selector="Button.railItem.open">
-    <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
-  </Style>
-  <Style Selector="Border.rail.left Button.railItem.open">
-    <Setter Property="BorderThickness" Value="2,0,0,0" />
-  </Style>
-  <Style Selector="Border.rail.right Button.railItem.open">
-    <Setter Property="BorderThickness" Value="0,0,2,0" />
-  </Style>
-  <!-- A detached view's icon is lit: its window is open elsewhere. One awaiting a missing monitor is dimmed. -->
-  <Style Selector="Button.railItem.detached">
-    <Setter Property="Foreground" Value="{StaticResource Control.CheckedForeground}" />
-  </Style>
-  <Style Selector="Button.railItem.awaiting">
-    <Setter Property="Foreground" Value="{StaticResource State.Offline}" />
+    <Setter Property="Margin" Value="{StaticResource Inset.DockGlyph}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
   <Style Selector="Border.dockHeader">
@@ -1609,7 +1591,7 @@
   </Style>
   <Style Selector="Border.trackAccent">
     <Setter Property="Width" Value="3" />
-    <Setter Property="Margin" Value="0,0,6,0" />
+    <Setter Property="Margin" Value="{StaticResource Inset.DockGlyph}" />
   </Style>
   <Style Selector="TextBlock.viewTitle">
     <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
@@ -2001,7 +1983,7 @@
   <Style Selector="PathIcon.pillIcon">
     <Setter Property="Width" Value="9" />
     <Setter Property="Height" Value="9" />
-    <Setter Property="Margin" Value="0,0,6,0" />
+    <Setter Property="Margin" Value="{StaticResource Inset.DockGlyph}" />
     <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
   </Style>
   <Style Selector="PathIcon.pillChevron">
@@ -2348,7 +2330,7 @@
   <Style Selector="Ellipse.targetDot">
     <Setter Property="Width" Value="8" />
     <Setter Property="Height" Value="8" />
-    <Setter Property="Margin" Value="0,0,6,0" />
+    <Setter Property="Margin" Value="{StaticResource Inset.DockGlyph}" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Fill" Value="{StaticResource Text.Disabled}" />
   </Style>

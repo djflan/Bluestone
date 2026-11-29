@@ -147,8 +147,9 @@ Lit things behave like real light, restrained and purposeful.
   Use the named `Inset.*` thicknesses for panel, section, header, and row padding.
 - **Standard heights:** `Height.Control` for controls, `Height.Compact` for dense rows of controls, `Height.Row` for
   list and track rows, `Height.Header` for pane headers, `Height.Tab` for tabs, `Height.EditorTabRow` for the editor
-  tab row, `Height.EditorHeader` for an editor's tool row, `Height.TransportWell` for transport readouts, `Height.TopBar`, `Height.TransportBar`, `Height.ControlBar` and `Height.StatusBar` for the bars, and
-  `Width.Rail` for the side rails. Bar and header heights are always set by these keys, never as literals in a view.
+  tab row, `Height.EditorHeader` for an editor's tool row, `Height.TransportWell` for transport readouts, `Height.TopBar`, `Height.TransportBar`, `Height.ControlBar` and `Height.StatusBar` for the bars. There are no side
+  rails: the Inspector and Browser headers lead with their icon (`PathIcon.dockGlyph`, `Icon.SizeSmall` in
+  `Text.Primary`), and a hidden pane leaves no strip; it comes back from the control bar or the View menu. Bar and header heights are always set by these keys, never as literals in a view.
 - **Hit targets.** Every clickable control is at least `Size.HitTarget` (24×24). A small key (`Size.ToolTiny`) keeps its
   visible plate and pads its hit area around it, overhanging its bar by `Inset.HitTargetOverhang` if it must.
 - **Hideable chrome.** Chrome that a style may hide or quieten (the `GutterPanel` well via `ShowWell`, the chain

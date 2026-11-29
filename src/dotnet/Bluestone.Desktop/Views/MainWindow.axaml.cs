@@ -20,9 +20,6 @@ public partial class MainWindow : Window
     private bool _keyboardToggleHeld;
     private ClipId? _renamingClip;
     private bool _closeConfirmed;
-
-    // Below this window width the transport display drops the loop's start and length fields.
-    private const double NarrowTransportWidth = 1400;
     private bool _syncingScroll;
     private readonly Dictionary<WorkspaceView, ViewWindow> _detached = [];
 
@@ -118,10 +115,9 @@ public partial class MainWindow : Window
 
         TempoBox.LostFocus += (_, _) => viewModel.CommitTempo(TempoBox.Text ?? string.Empty);
         MeterBox.LostFocus += (_, _) => viewModel.CommitMeter(MeterBox.Text ?? string.Empty);
-        // The transport's loop fields need room; in a narrow window the loop button's tooltip and the ruler give the range.
-        SizeChanged += (_, e) => LoopFields.IsVisible = e.NewSize.Width >= NarrowTransportWidth;
         LoopStartBox.LostFocus += (_, _) => CommitLoopField(LoopStartBox, viewModel.Loop.StartText, viewModel.Loop.CommitStart);
         LoopLengthBox.LostFocus += (_, _) => CommitLoopField(LoopLengthBox, viewModel.Loop.LengthText, viewModel.Loop.CommitLength);
+        AttachTransportOverflow(viewModel);
 
         var command = CommandModifier;
         var nativeMenuBar = UseNativeMenuBar;
@@ -133,6 +129,82 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DragLeaveEvent, (_, _) => HideDropFeedback());
         AddHandler(DragDrop.DropEvent, OnDrop);
+    }
+
+    private readonly Dictionary<Control, double> _transportWidths = [];
+    private Control[] _transportItems = [];
+    private Control[] _transportOverflowOrder = [];
+
+    /// <summary>
+    /// Keeps the transport one row: what doesn't fit moves, least needed first, into the More flyout and comes back, in its
+    /// original order, when there is room again. Position, the transport keys and tempo never move.
+    /// </summary>
+    private void AttachTransportOverflow(MainViewModel viewModel)
+    {
+        TransportOverflow.DataContext = viewModel;
+        _transportItems = [.. TransportControls.Children];
+        _transportOverflowOrder = [KeysGroup, LoopWell, InputActivity, ModeGutter, MeterWell];
+        TransportFooter.SizeChanged += (_, _) => FitTransport();
+        TransportControls.SizeChanged += (_, _) => FitTransport();
+    }
+
+    private void FitTransport()
+    {
+        var spacing = TransportControls.Spacing;
+        foreach (var item in TransportControls.Children)
+        {
+            if (item.IsVisible && item.Bounds.Width > 0)
+            {
+                _transportWidths[item] = item.Bounds.Width;
+            }
+        }
+
+        if (TransportMoreGutter.IsVisible && TransportMoreGutter.Bounds.Width > 0)
+        {
+            _transportWidths[TransportMoreGutter] = TransportMoreGutter.Bounds.Width;
+        }
+
+        double WidthOf(Control c) => _transportWidths.TryGetValue(c, out var w) ? w : c.DesiredSize.Width;
+        var available = TransportFooter.Bounds.Width;
+        var overflow = new HashSet<Control>();
+        bool Fits()
+        {
+            var shown = _transportItems.Where(i => i.IsVisible && !overflow.Contains(i)).ToList();
+            var width = shown.Sum(WidthOf) + (spacing * Math.Max(0, shown.Count - 1));
+            return width + (overflow.Count > 0 ? WidthOf(TransportMoreGutter) + spacing : 0) <= available;
+        }
+
+        foreach (var candidate in _transportOverflowOrder)
+        {
+            if (Fits())
+            {
+                break;
+            }
+
+            if (candidate.IsVisible)
+            {
+                overflow.Add(candidate);
+            }
+        }
+
+        var inRow = _transportItems.Where(i => !overflow.Contains(i)).ToList();
+        if (inRow.SequenceEqual(TransportControls.Children))
+        {
+            return;
+        }
+
+        TransportControls.Children.Clear();
+        TransportOverflow.Children.Clear();
+        foreach (var item in _transportItems)
+        {
+            (overflow.Contains(item) ? TransportOverflow.Children : TransportControls.Children).Add(item);
+        }
+
+        TransportMoreGutter.IsVisible = overflow.Count > 0;
+        if (overflow.Count == 0)
+        {
+            TransportMore.Flyout?.Hide();
+        }
     }
 
     /// <summary>
@@ -1028,11 +1100,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Enter activates these toolbar toggles rather than starting a track rename. Space remains the play shortcut.
+        // Enter activates these toolbar toggles and the transport's More rather than starting a track rename. Space remains the play shortcut.
         if (e.Key is Key.Return or Key.Enter && modifiers == KeyModifiers.None
             && FocusManager?.GetFocusedElement() is { } focused
             && (ReferenceEquals(focused, InspectorButton) || ReferenceEquals(focused, BrowserButton)
-                || ReferenceEquals(focused, MixerButton) || ReferenceEquals(focused, EditorsButton) || ReferenceEquals(focused, SettingsButton)))
+                || ReferenceEquals(focused, MixerButton) || ReferenceEquals(focused, EditorsButton) || ReferenceEquals(focused, SettingsButton)
+                || ReferenceEquals(focused, TransportMore)))
         {
             return;
         }

@@ -389,7 +389,7 @@
   <Thickness x:Key="Inset.Panel">8</Thickness>
   <Thickness x:Key="Inset.Section">10,8</Thickness>
   <Thickness x:Key="Inset.Row">8,3</Thickness>
-  <!-- The popover stops one Space.M clear of the right rail (Width.Rail 30 + 8); the pointer sits centered under the gear. -->
+  <!-- The popover stops 38 px (it once cleared a 30 px side rail by Space.M; kept so the pointer stays under the gear) in from the window's right edge, so its pointer sits centered under the gear. -->
   <Thickness x:Key="Inset.SettingsPopover">0,8,38,16</Thickness>
   <!-- A focus ring drawn outside its control, clear of the control's own edge (a check box's box); the extra right inset keeps label glyphs off the ring. -->
   <Thickness x:Key="Inset.FocusRingOutset">-3,-3,-6,-3</Thickness>
@@ -418,6 +418,12 @@
   <!-- Room under the strips for an overlay horizontal scroll bar, so it never covers the output chips. -->
   <Thickness x:Key="Inset.MixerScrollClearance">0,0,0,6</Thickness>
   <Thickness x:Key="Inset.BrowserLeading">8,0,0,0</Thickness>
+  <!-- A pane header's leading icon: one Space.S (6) before its title. -->
+  <Thickness x:Key="Inset.DockGlyph">0,0,6,0</Thickness>
+  <!-- The transport footer: Space.XL at the sides; Space.XS above and below a wrapped second row. -->
+  <Thickness x:Key="Inset.TransportFooter">8,0</Thickness>
+  <!-- The gap between the position and the elapsed time in the time well. -->
+  <Thickness x:Key="Inset.TimeWellGap">12,0,0,0</Thickness>
 
   <!-- Corner radii. -->
   <CornerRadius x:Key="Radius.None">0</CornerRadius>
@@ -440,6 +446,13 @@
   <x:Double x:Key="Height.TopBar">34</x:Double>
   <x:Double x:Key="Height.TransportBar">44</x:Double>
   <x:Double x:Key="Height.TransportWell">34</x:Double>
+  <!-- Transport keys are compact so the footer stays one row between the fixed side panes; still above the 24 px hit floor. -->
+  <x:Double x:Key="Width.TransportKey">32</x:Double>
+  <!-- The time well and its position readout: wide enough for 999.16.959 and 99:59.999 so playback never moves the row. -->
+  <x:Double x:Key="Width.TimeWell">184</x:Double>
+  <x:Double x:Key="Width.TransportPosition">96</x:Double>
+  <!-- The docked Inspector and Browser: fixed and equal (saved widths from older layouts are ignored). -->
+  <x:Double x:Key="Width.SidePane">240</x:Double>
   <x:Double x:Key="Height.EditorHeader">28</x:Double>
   <x:Double x:Key="Height.EditorTabRow">26</x:Double>
   <!-- An empty state's illustration: its icon's frame. -->
@@ -449,7 +462,6 @@
   <x:Double x:Key="Size.HitTarget">24</x:Double>
   <!-- The tiny tool key (a card's header and footer glyphs): its visible plate, inside any larger hit target. -->
   <x:Double x:Key="Size.ToolTiny">18</x:Double>
-  <x:Double x:Key="Width.Rail">30</x:Double>
   <x:Double x:Key="Width.Handle">5</x:Double>
   <x:Double x:Key="Width.SettingsNav">152</x:Double>
   <x:Double x:Key="Width.SettingsPage">720</x:Double>
