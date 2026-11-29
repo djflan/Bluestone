@@ -14,5 +14,5 @@ name = "bluestone_test_plugins"
 crate-type = ["cdylib"]
 
 [dependencies]
-clap-sys = "0.5"
+clap-sys = "0.6"
 vst3 = "0.3"
