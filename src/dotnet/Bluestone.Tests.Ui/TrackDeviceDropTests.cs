@@ -23,20 +23,25 @@ public sealed class TrackDeviceDropTests
         var dialogs = new ImportDialog();
         await using var app = await AppUnderTest.OpenAsync(dialogs: dialogs, nativeMenuBar: true);
         app.Window.SetRenderScaling(1.1);
-        app.Window.Width = 1040;
-        app.Window.Height = compressed ? 640 : 671;
+        if (compressed)
+        {
+            // A small, highly scaled display (1280x800 at 160% is 800x500) holds the window below its minimum size.
+            app.Window.MinWidth = 0;
+            app.Window.MinHeight = 0;
+        }
+
+        app.Window.Width = compressed ? 800 : 1040;
+        app.Window.Height = compressed ? 500 : 671;
         app.Find<NativeMenuBar>("MenuBar").IsVisible = false;
         app.ViewModel.Workspace.Inspector.CollapseCommand.Execute(null);
         app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
         app.ViewModel.Workspace.Mixer.ShowCommand.Execute(null);
-        app.ViewModel.Workspace.RightExtent = 272;
         app.ViewModel.Workspace.DetailExtent = 346;
         if (compressed)
         {
-            // Both side panes open and wide leave a narrow arranger whose empty state must scroll.
+            // Both side panes open and the detail region raised as far as it goes leave a short, narrow arranger whose empty
+            // state must scroll.
             app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
-            app.ViewModel.Workspace.LeftExtent = 400;
-            app.ViewModel.Workspace.RightExtent = 400;
             app.ViewModel.Workspace.DetailExtent = 1000;
         }
 
@@ -50,15 +55,9 @@ public sealed class TrackDeviceDropTests
 
         if (compressed)
         {
-            // The side panes are a fixed width now, so they no longer squeeze the arranger this far; where the empty state still
-            // overflows, it must scroll with the wheel.
             var scroll = import.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
             Assert.NotNull(scroll);
-        }
-
-        if (compressed && import.GetVisualAncestors().OfType<ScrollViewer>().First() is { } overflowing && overflowing.Extent.Height > overflowing.Viewport.Height)
-        {
-            var scroll = overflowing;
+            Assert.True(scroll.Extent.Height > scroll.Viewport.Height, $"The compressed empty state should need scrolling: extent {scroll.Extent}, viewport {scroll.Viewport}.");
             app.Window.MouseWheel(app.InWindow(scroll, new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2)), new Vector(0, -20));
             app.Settle();
             Assert.True(scroll.Offset.Y > 0, "The empty state should scroll with the mouse wheel.");

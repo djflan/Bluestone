@@ -146,7 +146,7 @@ cards' footer row (20 DIP foot). The LED is always drawn: hovered, or focused fr
 24 × 24 target) appears as an opaque disc over the lower end of the ladder well, above the LED, without moving
 anything; a click's focus does not hold it. On the bare last gap the + sits on the same foot row. The stereo ladder's
 well starts about 2 DIP under the cards' header divider and narrows to 10 DIP (a 1.5 rim around two 3 DIP columns a
-pixel apart), and the seam (`DevicePanel.Gap`) is 18 DIP instead of 22. The routed tap stays, centred on the cards'
+pixel apart), and the seam (`DevicePanel.Gap`) is 18 DIP (it was 34 before the minimal-UI work). The routed tap stays, centred on the cards'
 header midline above the well. Nothing else changes: the MIDI LED keeps the saved `MidiColour`, the LED glow and
 strength (its bloom falls off inside the seam's half-width and is clipped to the seam, so it never lies over a card),
 the 140 ms lamp release, and the reduced-motion override; idle it is the well with a trace of the MIDI colour, and

@@ -678,6 +678,7 @@
 
           <!-- MIDI input activity: the lamp lights while notes arrive. -->
           <StackPanel x:Name="InputActivity" VerticalAlignment="Center" ToolTip.Tip="MIDI input activity">
+            <!-- Announced by name with its state (LedFade's peer: "Active" or "Idle"). -->
             <controls:LedFade x:Name="InputActivityLamp" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding HasInputActivity}" HorizontalAlignment="Center"
                               AutomationProperties.Name="MIDI input activity">
               <Ellipse Width="7" Height="7" Fill="{StaticResource Transport.InputIdle}" />
@@ -734,7 +735,7 @@
             <Button x:Name="TransportMore" Classes="more" ToolTip.Tip="More transport controls" AutomationProperties.Name="More transport controls">
               <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" Width="16" Height="16" />
               <Button.Flyout>
-                <Flyout Placement="TopEdgeAlignedRight" ShowMode="Standard">
+                <Flyout Placement="TopEdgeAlignedRight" ShowMode="Standard" Opened="OnTransportMoreOpened" Closed="OnTransportMoreClosed">
                   <StackPanel x:Name="TransportOverflow" Classes="transportRow overflow" />
                 </Flyout>
               </Button.Flyout>
@@ -790,16 +791,23 @@
             </controls:LedFade>
           </ToggleButton>
         </controls:GutterPanel>
+        <!-- What is connected. A style hides these in the status bar; the status line's help text says the same, so it is never lost. -->
         <TextBlock x:Name="OutputsStatus" Grid.Column="1" Text="{Binding OutputsText}" Classes="muted statusOutputs" VerticalAlignment="Center"
                    AutomationProperties.Name="{Binding OutputsText, StringFormat='MIDI outputs: {0}'}" />
         <TextBlock x:Name="InputStatus" Grid.Column="2" Classes="muted statusInput" VerticalAlignment="Center" Margin="16,0,0,0"
                    Text="{Binding SelectedInput.Name, StringFormat='MIDI in: {0}', FallbackValue=''}"
                    AutomationProperties.Name="{Binding SelectedInput.Name, StringFormat='MIDI input: {0}', FallbackValue='No MIDI input'}" />
         <!-- The status line: what Bluestone is doing now, otherwise the latest message. Opens Messages, which keeps the history. -->
-        <Button x:Name="StatusLine" Grid.Column="3" Classes="ghost" Margin="12,0" Padding="4,0" MinHeight="0" Height="20"
+        <Button x:Name="StatusLine" Grid.Column="3" Classes="ghost" Margin="12,0" Padding="4,0" MinHeight="0" Height="{StaticResource Height.Compact}"
                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalAlignment="Center"
                 Command="{Binding ShowPaneCommand}" CommandParameter="{x:Static vm:LowerPane.Messages}"
                 ToolTip.Tip="Show Messages" AutomationProperties.Name="Status">
+          <AutomationProperties.HelpText>
+            <MultiBinding StringFormat="MIDI outputs: {0}. MIDI input: {1}.">
+              <Binding Path="OutputsText" />
+              <Binding Path="SelectedInput.Name" FallbackValue="none" TargetNullValue="none" />
+            </MultiBinding>
+          </AutomationProperties.HelpText>
           <Grid ColumnDefinitions="Auto,*">
             <ProgressBar x:Name="StatusActivity" IsIndeterminate="True" IsVisible="{Binding IsWorking}" Width="28" MinWidth="0" Height="3" MinHeight="0"
                          VerticalAlignment="Center" Margin="0,0,8,0" AutomationProperties.Name="Working" />

@@ -110,7 +110,8 @@ Lit things behave like real light, restrained and purposeful.
 
 - **Lit versus unlit.** An LED, lamp, or cell that is off keeps `Console.UnlitAlpha` of its color, so the musician can
   see what *could* light.
-- **Workspace toolbar toggles** use the transport's accent-lit glyphs and LED fade, without selected faces or rims.
+- **Workspace toggles** (the top bar's Mixer and Editors, and the Inspector and Browser toggles at the status line's
+  ends) use the transport's accent-lit glyphs and LED fade, without selected faces or rims.
   Their existing targets and glyph centers stay fixed; the unpainted faces leave quiet space between icons.
 - **Glow only through `Theme/Glow.cs` and `Theme/LedLight.cs`**, at `Console.GlowAlpha` and `Console.GlowReach`, and
   always honoring the musician's **LED glow** setting and **Glow strength**. Glow strength includes off.
@@ -146,19 +147,47 @@ Lit things behave like real light, restrained and purposeful.
   between sibling controls; `Space.L` between groups; `Space.XL` and `Space.XXL` between sections and at page margins.
   Use the named `Inset.*` thicknesses for panel, section, header, and row padding.
 - **Standard heights:** `Height.Control` for controls, `Height.Compact` for dense rows of controls, `Height.Row` for
-  list and track rows, `Height.Header` for pane headers, `Height.Tab` for tabs, `Height.EditorTabRow` for the editor
-  tab row, `Height.EditorHeader` for an editor's tool row, `Height.TransportWell` for transport readouts, `Height.TopBar`, `Height.TransportBar`, `Height.ControlBar` and `Height.StatusBar` for the bars. There are no side
-  rails: the Inspector and Browser headers lead with their icon (`PathIcon.dockGlyph`, `Icon.SizeSmall` in
-  `Text.Primary`), and a hidden pane leaves no strip; it comes back from the control bar or the View menu. Bar and header heights are always set by these keys, never as literals in a view.
-- **Hit targets.** Every clickable control is at least `Size.HitTarget` (24×24). A small key (`Size.ToolTiny`) keeps its
-  visible plate and pads its hit area around it, overhanging its bar by `Inset.HitTargetOverhang` if it must.
+  list and track rows, `Height.Header` for pane headers, `Height.EditorTabRow` for the editor
+  tab row, `Height.EditorHeader` for an editor's tool row, `Height.TransportWell` for transport readouts, and
+  `Height.TopBar`, `Height.TransportBar`, and `Height.StatusBar` for the bars. Bar and header heights are always set by
+  these keys, never as literals in a view.
+- **Low-profile headers.** A pane header is a flat band of the pane's own surface, `Height.Header` tall, with one
+  `Line.Divider` rule under it and no other rules; groups in a header are set apart by space. Pane titles
+  ("Inspector" and "Browser" in `TextBlock.dockTitle`, and the arrangement's "Tracks") are sentence case,
+  `FontSize.Small` semibold in `Text.Secondary`, and sit level on one rule across the window. The Inspector and Browser titles lead with a small
+  identifying icon (`PathIcon.dockGlyph`: `Icon.SizeSmall` in `Text.Primary`). A Device View's header sits unruled
+  on the chain's own surface. Detail tabs are words without icons; the current tab is accent and weight, not a filled
+  cell.
+- **Quiet labels are still read.** `TextBlock.muted` and `TextBlock.label` are `Text.Secondary`, never `Text.Muted`;
+  a well's caption ("Loop", "Bars") is sentence case at `FontSize.Caption`. Chrome that only repeats what is shown
+  elsewhere is hidden by a style rather than shrunk: the track number, a ready track's status line, and the status
+  line's MIDI output and input names.
+- **Side panes.** The Inspector and Browser are fixed and equal, `Width.SidePane` (240) each, and run the full height
+  from the top bar down to the status line, past the transport. They have no resize handle; a width saved by an older
+  layout is ignored. A hidden pane leaves no strip (there are no border rails); it comes back from its toggle at the
+  status line's left or right end, its shortcut (I, Shift+B), or, for the Inspector, the View menu. Only the detail
+  region resizes, by its top edge.
+- **One-row transport.** The transport is the center column's footer: one row, `Height.TransportBar` (44) tall, that
+  never wraps. Keys are `Width.TransportKey`, and the time well is `Width.TimeWell` so playback never moves the row.
+  When the row doesn't fit, whole groups move, in their order, into a **More** (`Icon.More`) flyout at its right end:
+  the computer keyboard first, then the loop, the MIDI input light, the click and count-in, and the time signature.
+  The position, the transport keys, and tempo never move. Don't add a control to the row without placing it in that
+  order.
+- **Hit targets.** New and changed clickable controls are at least `Size.HitTarget` (24×24), header keys
+  (`Button.tool.small`) included. A small key (`Size.ToolTiny`) keeps its visible plate and pads its hit area around it,
+  overhanging its bar by `Inset.HitTargetOverhang` if it must. Older controls still below it (a bare `Button.tool.tiny`
+  such as a search field's clear key, `Button.compact` at `Height.Compact`, 16 px `SquareKey`s, the mixer's micro rows)
+  are known exceptions to bring up, not a precedent.
 - **Hideable chrome.** Chrome that a style may hide or quieten (the `GutterPanel` well via `ShowWell`, the chain
-  junction's optional caption via `ChainJunction.ShowCaptions`, which no product view currently sets, project-state, plugin-badge, and Suggested text) is shown by a
-  style class, never a local `IsVisible`, and keeps its screen-reader name.
+  junction's optional caption via `ChainJunction.ShowCaptions`, which no product view currently sets, project-state,
+  plugin-badge, and Suggested text) is shown by a style class, never a local `IsVisible`. A hidden control leaves the
+  accessibility tree with its name, so what it said must stay reachable from a visible element: its tooltip, name, or
+  help text. The status line's help text names the MIDI outputs and input; the transport's unlabeled input lamp has
+  its own automation peer; a Browser row carries its detail on the item (tooltip and help text).
 - **Fixed instrument geometry.** Device panels have one height (`DevicePanel.Height`) and a few widths
-  (`DevicePanel.CollapsedWidth`, `DevicePanel.SmallWidth`, `DevicePanel.MediumWidth`, `DevicePanel.LargeWidth`).
-  Mixer strips have one pitch (`Mixer.StripWidth`) and stack fixed bands so every strip's controls line up across the
-  console. These never stretch to fill space.
+  (`DevicePanel.CollapsedWidth`, `DevicePanel.SmallWidth`, `DevicePanel.MediumWidth`, `DevicePanel.LargeWidth`), with
+  one header height (`DevicePanel.HeaderHeight`) and one seam between cards (`DevicePanel.Gap`, 18). Mixer strips
+  have one pitch (`Mixer.StripWidth`) and stack fixed bands so every strip's controls line up across the console. These never stretch to fill space.
 - **Dense, not cramped.** Bluestone is a professional tool and shows a lot at once, but every element keeps its scale
   spacing. Avoid airy web-style padding and large rounded cards.
 - **Two sizes to check:** compact (a laptop, about 1320×850) and normal (about 1620×1000). Both must work; the mixer
@@ -208,7 +237,7 @@ surfaces: the mixer, device panels, and transport. A new control needs a reason 
 | `IndicatorPreview` | A still sample of an indicator family in Settings ▸ Display | Live meters |
 | `ColourPicker`, `ColourPickerPopup`, `ColourWheel`, `BrightnessFader` | Editing one theme color | Choosing among fixed options |
 | `TimelineView`, `RulerView`, `PlayheadOverlay`, `PianoRollView` | The arrangement and editors | Other views |
-| `ResizeHandle` | Resizing a docked region | Splitters inside a panel |
+| `ResizeHandle` | Resizing the detail region by its top edge | The fixed side panes; splitters inside a panel |
 | `StoneMark`, `MarbleSlab` | The brand: splash and About only | Any working surface |
 
 Painting and support types, used by the controls above and not placed directly: `ArcKnobPaint`, `ConsolePaint`,
@@ -218,9 +247,10 @@ Painting and support types, used by the controls above and not placed directly: 
 **Style classes** in `Theme/Bluestone.axaml` are the shared vocabulary:
 
 - **Layout:** `Border.pane`, `Border.bar`, `Border.header`, `Border.hairline`, `Border.separator`, `Border.chip`,
-  `Border.badge`, `Border.lcd`, `Border.segmented`, `Border.rail`.
-- **Text:** `TextBlock.title`, `TextBlock.overline`, `TextBlock.secondary`, `TextBlock.muted`, `TextBlock.label`,
-  `TextBlock.caption`, `TextBlock.micro`, `TextBlock.fieldLabel`, `TextBlock.fieldValue`.
+  `Border.badge`, `Border.lcd`, `Border.segmented`, `Border.dockHeader`, `Border.viewHeader`, `Border.statusBar`,
+  `StackPanel.transportRow`.
+- **Text:** `TextBlock.title`, `TextBlock.dockTitle`, `TextBlock.overline`, `TextBlock.secondary`, `TextBlock.muted`,
+  `TextBlock.label`, `TextBlock.caption`, `TextBlock.micro`, `TextBlock.fieldLabel`, `TextBlock.fieldValue`.
 - **Buttons:** `Button.raised`, `Button.ghost`, `Button.link`, `Button.primary`, `Button.danger`, `Button.tool`,
   `Button.value`, `Button.compact`, `Button.swatch`.
 - **Choices and fields:** `RadioButton.tab`, `RadioButton.segment`, `Expander.section`, `ListBox.dense`,
@@ -258,6 +288,20 @@ The window has fixed semantic regions ([ADR 0036](adr/0036-semantic-workspace-an
 arrangement, the inspector, the Browser, the editors and Device View, the Mixer, the transport bar, and the status line,
 with Settings as a popover ([ADR 0051](adr/0051-settings-popover.md)). Use these names, as the
 [user guide](user-guide.md) does. A new view joins a region; it doesn't invent free-floating docking.
+
+The layout is fixed: the top bar across the window; under it the Inspector at the left and the Browser at the right,
+each `Width.SidePane` and running down to the status line; between them the arrangement over the detail region, with
+the transport as the center column's footer; and the status line across the foot, holding the Inspector and Browser
+toggles at its ends under the panes they show. See [spacing, density, and geometry](#6-spacing-density-and-geometry)
+for the side-pane and one-row transport rules.
+
+**The device seam ("Pip Foot", [ADR 0037](adr/0037-parallel-signal-bundle.md)).** Between two cards, in the
+`DevicePanel.Gap`: a routed tap (when the point is routed on) on the cards' header midline; a narrow stereo LED ladder
+in a 10 DIP well starting just under the header divider; and a round MIDI LED centered in the seam's foot, level with
+the cards' footer row. The MIDI LED is always drawn: lit in the MIDI light color while notes are held, a dark lens
+when none are, and an empty lens in a muted ring where notes can't pass. The insertion **+** appears only on hover or
+keyboard focus, as an opaque disc over the lower end of the ladder, and moves nothing. The seam has no caption; its
+tooltip and screen-reader name say what it shows. Its LED glow stays inside the seam and never lies over a card.
 
 ## 13. Copy and voice
 
@@ -300,7 +344,7 @@ with Settings as a popover ([ADR 0051](adr/0051-settings-popover.md)). Use these
 | Name tokens and classes | Paste a hex value, a font name, or a pixel size |
 | Use the stock `ComboBox` on a settings page | Restyle a stock control for one view |
 
-![The device chain: device cards joined by LED-ladder junctions](images/identity-r6/device-chain.png)
+![The device chain playing: device cards joined by Pip Foot junctions, each a narrow LED ladder over a round MIDI LED](images/identity-r6/device-chain.png)
 
 ## 16. Themes
 

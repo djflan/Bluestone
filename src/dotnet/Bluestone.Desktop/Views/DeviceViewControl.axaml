@@ -273,7 +273,9 @@
                 <TextBlock Classes="slotTitle" Text="{Binding EmptyText}" />
                 <TextBlock Classes="caption" Text="Drag one from the Browser, or select it there and press Return." TextWrapping="Wrap" TextAlignment="Center" />
                 <Button x:Name="BrowseInstrumentsButton" Classes="raised compact" Content="Browse Instruments" Command="{Binding BrowseInstrumentsCommand}"
-                        HorizontalAlignment="Center" AutomationProperties.Name="Browse instruments" />
+                        HorizontalAlignment="Center" AutomationProperties.Name="Browse instruments"
+                        ToolTip.Tip="Drag one from the Browser, or select it there and press Return."
+                        AutomationProperties.HelpText="Drag one from the Browser, or select it there and press Return." />
               </StackPanel>
             </Panel>
           </StackPanel>

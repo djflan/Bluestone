@@ -207,8 +207,20 @@ public sealed class ColourPickerPopup : Popup
         PlaceBeside(anchorRect, window);
     }
 
-    private static double ReservedTop(TopLevel top) =>
-        top.TryFindResource("Height.Header", out var height) && height is double h ? h : 30;
+    /// <summary>
+    /// The window's chrome the picker stays clear of: down to the bottom of the main window's top bar (and any menu bar above
+    /// it), else a view window's header.
+    /// </summary>
+    private static double ReservedTop(TopLevel top)
+    {
+        if (top.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("topBar") && b.IsEffectivelyVisible) is { } bar
+            && bar.TranslatePoint(new Point(0, bar.Bounds.Height), top) is { } bottom)
+        {
+            return bottom.Y;
+        }
+
+        return top.TryFindResource("Height.Header", out var height) && height is double h ? h : 0;
+    }
 
     private void Finish(Color? applied, bool restoreFocus = true)
     {

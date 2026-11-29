@@ -263,15 +263,52 @@ public sealed class WorkspaceShowcaseTests
         Assert.Equal("2.1.000", start.Text);
         Assert.True(File.Exists(app.SaveFrame("transport-footer-minimum-more")));
 
-        start.Focus(NavigationMethod.Tab);
-        start.Text = "5.1.000";
-        app.Find<TextBox>("LoopLengthBox").Focus(NavigationMethod.Tab);
+        // Opened from the keyboard, More hands focus to its first field; Tab moves on to the next, committing the start.
+        Assert.True(start.IsFocused, "More opened by Return should put focus on the loop start");
+        start.SelectAll();
+        app.Type("5.1.000");
+        app.Press(Key.Tab);
         app.Settle();
+        var length = app.Find<TextBox>("LoopLengthBox");
+        Assert.True(length.IsFocused, "Tab should move from the loop start to the loop length inside More");
         Assert.Equal(new TickRange(new Tick(4 * bar), new Tick(6 * bar)), app.Session.Project.Loop.Range);
 
         app.Press(Key.Escape);
         app.Settle();
+        if (more.Flyout!.IsOpen)
+        {
+            // The first Escape leaves the field; the next closes More.
+            app.Press(Key.Escape);
+            app.Settle();
+        }
+
         Assert.False(more.Flyout!.IsOpen);
+        Assert.True(more.IsFocused, "closing More from the keyboard should hand focus back to More");
+    });
+
+    [Fact]
+    public Task ResizingTheTransport_KeepsAFocusedTempoBox_FocusedAndItsText() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        app.Window.Width = 1920;
+        app.Window.Height = 900;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.Settle();
+        var overflow = app.Find<StackPanel>("TransportOverflow");
+        var before = overflow.Children.Count;
+
+        var tempo = app.Find<TextBox>("TempoBox");
+        app.Click(tempo);
+        Assert.True(tempo.IsFocused);
+        tempo.SelectAll();
+        app.Type("97");
+
+        app.Window.Width = 1040;
+        app.Settle();
+        Assert.NotEqual(before, overflow.Children.Count);
+        Assert.True(tempo.IsFocused, "a resize that moves other controls into More should not detach the Tempo box being typed in");
+        Assert.Equal("97", tempo.Text);
     });
 
     [Fact]

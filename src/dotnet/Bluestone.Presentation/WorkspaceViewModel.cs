@@ -105,8 +105,8 @@ public sealed partial class WorkspaceView : ObservableObject
     public partial string RailLabel { get; internal set; } = string.Empty;
 
     /// <summary>
-    /// True while a detached view whose monitor is missing is shown collapsed instead. It is still saved as detached, with its
-    /// bounds, so plugging the monitor back in restores it.
+    /// True while a detached view whose monitor is missing is shown in the main window instead (a Device View as a detail tab, a
+    /// palette closed). It is still saved as detached, with its bounds, so plugging the monitor back in restores it.
     /// </summary>
     public bool IsAwaitingDisplay { get; internal set; }
 
@@ -127,7 +127,11 @@ public sealed partial class WorkspaceView : ObservableObject
         Placement = placement;
     }
 
-    internal void Recover() => Placement = ViewPlacement.Collapsed;
+    /// <summary>
+    /// Brings back a view that cannot be shown where it was saved. There is no rail to reach a collapsed Device View from, so a
+    /// Device View docks as a tab; the other views have their own toggles and stay closed.
+    /// </summary>
+    internal void Recover() => Placement = Kind == WorkspaceViewKind.DeviceView ? ViewPlacement.Docked : ViewPlacement.Collapsed;
 
     /// <summary>A rail icon click: open a collapsed or detached view docked, or collapse a docked side tool.</summary>
     [RelayCommand]
@@ -458,7 +462,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject
 
     /// <summary>
     /// Restores a saved workspace on the displays attached now. A detached view whose window would land on no display (its
-    /// monitor is missing) comes back as a rail icon, but keeps its saved window for when the monitor returns.
+    /// monitor is missing) comes back in the main window, but keeps its saved window for when the monitor returns. A Device View
+    /// saved collapsed by an older build (which had rails) comes back as a tab, so no Device View is left out of reach.
     /// </summary>
     public void Restore(WorkspaceState state, IReadOnlyList<ScreenArea> screens)
     {
@@ -500,7 +505,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject
                 _ => Add(CreateDeviceView(saved.Id)),
             };
             view.DetachedBounds = saved.DetachedBounds;
-            view.SetPlacement(saved.Placement);
+            view.SetPlacement(saved.Placement == ViewPlacement.Collapsed && view.Kind == WorkspaceViewKind.DeviceView ? ViewPlacement.Docked : saved.Placement);
             if (saved.Placement == ViewPlacement.Detached && (!view.CanDetach || LayoutRecovery.Restore(saved.DetachedBounds, screens) is null))
             {
                 view.IsAwaitingDisplay = view.CanDetach;

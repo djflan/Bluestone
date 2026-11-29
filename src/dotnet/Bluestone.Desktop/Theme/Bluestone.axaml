@@ -451,7 +451,7 @@
   <Style Selector="TextBlock.overline">
     <Setter Property="FontSize" Value="10" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="LetterSpacing" Value="0" />
+    <Setter Property="LetterSpacing" Value="0.6" />
     <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
   </Style>
   <Style Selector="TextBlock.secondary">
@@ -631,7 +631,7 @@
     <Setter Property="BorderBrush" Value="{StaticResource Line.Divider}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
   </Style>
-  <!-- The center column's footer: one row of Height.TransportBar where it fits, a second centered row where it doesn't. -->
+  <!-- The center column's footer: one row of Height.TransportBar, never wrapped; what doesn't fit moves to the More overflow. -->
   <Style Selector="Border.transportBar">
     <Setter Property="Height" Value="{StaticResource Height.TransportBar}" />
     <Setter Property="Background" Value="{StaticResource Surface.Base}" />
@@ -1169,10 +1169,6 @@
   <Style Selector="StackPanel.fields">
     <Setter Property="Spacing" Value="{StaticResource Space.S}" />
   </Style>
-  <!-- A section's explanatory lines: the fields and their tooltips say it; the section stays a compact form. -->
-  <Style Selector="StackPanel.fields > TextBlock.muted">
-    <Setter Property="IsVisible" Value="False" />
-  </Style>
   <Style Selector="Grid.field">
     <Setter Property="MinHeight" Value="{StaticResource Height.Control}" />
   </Style>
@@ -1607,17 +1603,14 @@
     <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
-  <Style Selector="Button.tool.small">
-    <Setter Property="Width" Value="24" />
-    <Setter Property="Height" Value="22" />
+  <!-- A header's small key: one hit target square, its glyph small. -->
+  <Style Selector="Button.tool.small, ToggleButton.tool.small">
+    <Setter Property="Width" Value="{StaticResource Size.HitTarget}" />
+    <Setter Property="Height" Value="{StaticResource Size.HitTarget}" />
   </Style>
   <Style Selector="Button.tool.small PathIcon, ToggleButton.tool.small PathIcon">
     <Setter Property="Width" Value="{StaticResource Icon.SizeSmall}" />
     <Setter Property="Height" Value="{StaticResource Icon.SizeSmall}" />
-  </Style>
-  <Style Selector="ToggleButton.tool.small">
-    <Setter Property="Width" Value="24" />
-    <Setter Property="Height" Value="22" />
   </Style>
   <Style Selector="Button.tool.tiny, ToggleButton.tool.tiny">
     <Setter Property="Width" Value="{StaticResource Size.ToolTiny}" />

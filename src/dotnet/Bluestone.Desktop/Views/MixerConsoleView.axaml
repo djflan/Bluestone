@@ -97,7 +97,7 @@
         <PathIcon Classes="stroke" Data="{StaticResource Icon.Mixer}" Width="{StaticResource Icon.SizeMedium}" Height="{StaticResource Icon.SizeMedium}"
                   Foreground="{StaticResource Signal.Audio}" VerticalAlignment="Center" />
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource Space.S}" VerticalAlignment="Center">
-          <TextBlock Text="MIXER" Classes="overline" Foreground="{StaticResource Text.Primary}" />
+          <TextBlock Text="Mixer" Classes="dockTitle" />
           <TextBlock Text="{Binding Summary}" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </StackPanel>
         <Button Grid.Column="2" Classes="mixerMeterMode" Width="{StaticResource MixerMeter.ModeWidth}"

@@ -27,7 +27,7 @@ architecture (ADRs 0021 to 0029), then the audio engine and plugins (ADRs 0030 t
 | Third-party plugins: VST 3 and CLAP through a Rust host in the worker; scanning, parameters, state, processing, editors, crash recovery (ADR 0033) | Done; CI runs Rust test plugins on all platforms; installed CLAP processing and Pro-Q 3/Surge XT editors tested on native Windows and macOS |
 | Plugin hosting modes: together, by manufacturer, by plugin (default), individually; per-plugin override; crash blast radius and counts (ADR 0034) | Done, tested with real workers |
 | UI: Plugins view (rescan, quarantine retry, hosting), dockable/detachable track-owned Mixer console and meter modes, Audio Settings, editor button, group menu, instrument parameter lanes | Focused view-model/UI tests for independent Master selection and Inspector scope passed; Max reviewed the running mixer at 1318×847 (compact) and 1620×1000 (normal), including Master selection and LUFS-S warm-up. The later C2 strip rebuild (insert stack, LED meter rail, gain bar, pan ramp) was reviewed in headless renders with simulated meter data only; physical audio remains unverified |
-| Device-centric workspace: design tokens, semantic regions and rails, dockable/detachable Browser, multiple follow/lock Device Views with per-view presentation, drag-and-drop insertion and reordering, local layout persistence with monitor recovery (ADR 0036); parallel signal bundle in chains (ADR 0037) | Done; view-model and headless UI tests with frames at 1280×800 and 1920×1080; the real app launched under Xvfb; not checked on real multiple monitors |
+| Device-centric workspace: design tokens, semantic regions (border rails removed 2026-11-29; fixed, equal side panes), dockable/detachable Browser, multiple follow/lock Device Views with per-view presentation, drag-and-drop insertion and reordering, local layout persistence with monitor recovery (ADR 0036); parallel signal bundle in chains (ADR 0037) | Done; view-model and headless UI tests with frames at 1280×800 and 1920×1080; the real app launched under Xvfb; not checked on real multiple monitors |
 | Interaction polish: arranger loop kept while off, clip loops on note and audio clips with Consolidate, format 5 (ADR 0039); ruler drag zoom and scroll, Zoom to Fit/Selection/Loop; drag to replace a device; floating editors that follow the selection, pin, and send keys to Bluestone (ADR 0040) | Done; unit, view-model, and headless UI tests; editor lifecycle and key routing checked on macOS and native Windows ([worklog](worklogs/bitwig-interaction-polish.md)) |
 | Design language "Machined & Precision Milled" ([guide](design-language.md), ADR 0052) and themes (ADR 0053): Dark Sodalite as a JSON theme file owning every color token, the meter gradients, and the MIDI and peak marker colors; Reset theme | Done; unit tests for the theme store and Display view model, UI tests that every token brush follows its theme color, a guide drift test, and a raw-color lint; colors apply at startup |
 | Headless UI tests: Device View, Browser, Racks, Mixer, Track, Routing, Connections, arrangement, piano roll, shortcuts, groups, plugins, mixer console | Done |
@@ -408,3 +408,18 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       Suggested; missing devices shown by name with a badge instead of brackets; the BARS label over elapsed time; a
       neutral Panic glyph; the empty loop well's "– + –"; a rebindable computer-keyboard toggle; and a notice when a
       MIDI port disappears.
+18. **Minimal chrome and Pip Foot junction (branch `team/minimal-ui-2-chrome`, ADRs 0036 and 0037 notes of
+    2026-11-29), deferred or not built:**
+    - **Pane switcher:** the designed quick switcher between panes was built on a stacked branch that was dropped; not
+      in this branch.
+    - **Browser filter:** the redesigned Browser filter was also on a dropped stacked branch; the Browser keeps its
+      existing search and category filters.
+    - **Detached, full-screen Device View** with the chain stacked in rows and re-laid out (snapped) on resize: a
+      council idea, not designed or built.
+    - **Transport in the top bar:** considered as an alternative to the center-column footer; the owner has not
+      decided, so the transport stays at the foot of the center column.
+    - **User-adjustable side-pane widths:** removed in favor of the fixed, equal `Width.SidePane` (240 DIP); saved
+      `LeftExtent` and `RightExtent` values are still read and written but ignored.
+    - **Stale screenshots:** the README images (`docs/images/readme/`) and the style guide's opening
+      `docs/images/identity-r6/workspace-mixer.png` still show the old chrome (rails, transport across the window,
+      MIDI port glyph junctions); only `identity-r6/device-chain.png` was re-rendered.
