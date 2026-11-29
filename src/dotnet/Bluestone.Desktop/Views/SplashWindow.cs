@@ -107,7 +107,7 @@ internal sealed class SplashWindow : Window
                 {
                     HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(gemX + (gemRadius * 0.866) + WordmarkGap - SideMargin, gemY - 31, 0, 0),
+                    Margin = new Thickness(gemX + (gemRadius * 0.866) + WordmarkGap - SideMargin, gemY - 46, 0, 0),
                     Spacing = 4,
                     Children =
                     {
@@ -313,13 +313,12 @@ internal sealed class SplashWindow : Window
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
     }
 
-    /// <summary>The product name in bold white capitals, tracked out.</summary>
+    /// <summary>The product name in bold white capitals.</summary>
     private static TextBlock Wordmark() => new()
     {
         Text = "BLUESTONE",
-        FontSize = 32,
+        FontSize = 48,
         FontWeight = FontWeight.Bold,
-        LetterSpacing = 5.5,
         Foreground = Brushes.White,
         HorizontalAlignment = HorizontalAlignment.Left,
         IsHitTestVisible = false,

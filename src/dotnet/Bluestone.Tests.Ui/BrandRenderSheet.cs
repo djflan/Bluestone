@@ -165,14 +165,14 @@ public sealed class BrandRenderSheet
 
     private static void Lockup(string name, SkiaSharp.SKColor title, SkiaSharp.SKColor tag)
     {
-        // The splash's proportions: gem radius 63.4, wordmark 32 Bold tracked 5.5, its baseline on the gem's centre line,
-        // 34 from the gem's flat side to the wordmark. Room round the gem for the corona and far bloom.
+        // The splash's proportions: gem radius 63.4, wordmark 48 Bold, its baseline on the gem's centre line, 34 from the
+        // gem's flat side to the wordmark. Room round the gem for the corona and far bloom.
         const double gemRadius = 63.4;
         const double room = 1.9;
         var box = gemRadius / (F7Art.Radius / F7Mark.DesignBox);
         var gemCentre = gemRadius * room;
         var height = gemRadius * 2 * room;
-        var width = gemCentre + (gemRadius * 0.866) + 34 + 300;
+        var width = gemCentre + (gemRadius * 0.866) + 34 + 340;
         var mark = new AnimatedMarkAt(6) { Width = box, Height = box };
         Canvas.SetLeft(mark, gemCentre - (box / 2));
         Canvas.SetTop(mark, (height / 2) - (box / 2));
@@ -181,12 +181,12 @@ public sealed class BrandRenderSheet
             Spacing = 4,
             Children =
             {
-                new TextBlock { Text = "BLUESTONE", FontSize = 32, FontWeight = FontWeight.Bold, LetterSpacing = 5.5, Foreground = Brush(title) },
+                new TextBlock { Text = "BLUESTONE", FontSize = 48, FontWeight = FontWeight.Bold, Foreground = Brush(title) },
                 new TextBlock { Text = "PRE-RELEASE", FontSize = 12, FontWeight = FontWeight.Medium, LetterSpacing = 3.5, Foreground = Brush(tag), Margin = new Thickness(2, 0, 0, 0) },
             },
         };
         Canvas.SetLeft(text, gemCentre + (gemRadius * 0.866) + 34);
-        Canvas.SetTop(text, (height / 2) - 31);
+        Canvas.SetTop(text, (height / 2) - 46);
         var lockup = new Canvas { Width = width, Height = height, Children = { mark, text } };
         lockup.Measure(new Size(width, height));
         lockup.Arrange(new Rect(0, 0, width, height));

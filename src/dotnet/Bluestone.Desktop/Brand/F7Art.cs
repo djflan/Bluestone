@@ -262,7 +262,7 @@ internal static class F7Art
     /// </summary>
     public static class Splash
     {
-        public const float GemX = 0.284f;
+        public const float GemX = 0.175f;
         public const float GemY = 0.428f;
         public const float GemRadius = 0.237f;
 
