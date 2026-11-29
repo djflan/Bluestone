@@ -52,7 +52,7 @@ internal static class F7Svg
             {
                 var middle = new SKPoint((a.X + b.X) / 2, (a.Y + b.Y) / 2);
                 var to = new SKPoint(middle.X * (1 - (band.Width / F7Mark.Apothem)), middle.Y * (1 - (band.Width / F7Mark.Apothem)));
-                defs.Append(Linear($"b{k}", middle, to, [new(band.Color, 0), new(band.Color.WithAlpha(110), 0.35f), new(band.Color.WithAlpha(0), 1)]));
+                defs.Append(Linear($"b{k}", middle, to, band.Ramp));
                 defs.Append(Linear($"bm{k}", a, b, [new(SKColors.White.WithAlpha(Alpha(band.FromStrength)), 0), new(SKColors.White.WithAlpha(Alpha(band.ToStrength)), 1)]));
                 defs.Append(Invariant($"<mask id=\"m{k}\" maskContentUnits=\"userSpaceOnUse\"><rect x=\"-1.2\" y=\"-1.2\" width=\"2.4\" height=\"2.4\" fill=\"url(#bm{k})\"/></mask>"));
                 body.Append(Invariant($"<rect x=\"-1.2\" y=\"-1.2\" width=\"2.4\" height=\"2.4\" fill=\"url(#b{k})\" mask=\"url(#m{k})\" style=\"mix-blend-mode:screen\"/>"));

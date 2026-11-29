@@ -99,6 +99,58 @@ public sealed class BrandRenderSheet
         await Splash(Seeds[0], 6, scale: 2, "about", about: true);
     });
 
+    /// <summary>
+    /// The diagnostic sequence, each stage on its own so geometry, material, light, and bloom can be judged apart:
+    /// the stone's height, normals, and neutral lighting; the fractures' geometry, emission, and light on the stone; the
+    /// gem's base gradients, its inward edge light, and its full light; then the finished splash.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public Task RenderTheDiagnostics() => HeadlessApp.RunAsync(async () =>
+    {
+        var stages = new (MarbleView View, string Name)[]
+        {
+            (MarbleView.Height, "diag-01-stone-height"),
+            (MarbleView.Normals, "diag-02-stone-normals"),
+            (MarbleView.NeutralStone, "diag-03-stone-neutral-light"),
+            (MarbleView.FractureGeometry, "diag-04-fracture-geometry"),
+            (MarbleView.FractureEmission, "diag-05-fracture-emission"),
+            (MarbleView.FractureLight, "diag-06-fracture-light-no-bloom"),
+        };
+        foreach (var (view, name) in stages)
+        {
+            var slab = new MarbleSlab { Seed = Seeds[0], FrozenSeconds = 6, View = view, Width = 588, Height = 268 };
+            var window = new Window
+            {
+                Width = 1176,
+                Height = 536,
+                Background = Brushes.Black,
+                Content = new LayoutTransformControl { LayoutTransform = new ScaleTransform(2, 2), Child = slab },
+            };
+            window.Show();
+            window.UpdateLayout();
+            using (var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("Nothing was rendered."))
+            {
+                frame.Save(Path.Combine(Folder, name + ".png"), new PngBitmapEncoderOptions());
+            }
+
+            window.Close();
+        }
+
+        File.WriteAllBytes(Path.Combine(Folder, "diag-07-gem-base-gradients.png"), F7Mark.RenderPng(512, new F7Style { Without = F7Layers.All & ~F7Layers.Facets }, inset: 40));
+        File.WriteAllBytes(Path.Combine(Folder, "diag-08-gem-edge-light-only.png"), F7Mark.RenderPng(512, new F7Style { Without = F7Layers.All & ~F7Layers.EdgeLight }, inset: 40));
+        using (var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(512, 512, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul)))
+        {
+            surface.Canvas.Clear(SkiaSharp.SKColor.Parse("#03070B"));
+            surface.Canvas.Translate(106, 106);
+            StoneMark.DrawAnimated(surface.Canvas, 300, 300, 6);
+            using var image = surface.Snapshot();
+            using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(Path.Combine(Folder, "diag-09-gem-full-light.png"), png.ToArray());
+        }
+
+        await Splash(Seeds[0], 6, scale: 2, "diag-10-final-composite");
+    });
+
     private static async Task Splash(Vector seed, double seconds, int scale, string name, double? fraction = 0.7, bool about = false)
     {
         var splash = about ? SplashWindow.CreateAbout() : new SplashWindow();

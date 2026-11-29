@@ -52,18 +52,27 @@ internal sealed partial class MarbleSlab : Control
     /// </summary>
     internal bool ForAbout { get; set; }
 
+    /// <summary>For review: draw one stage of the stone instead of the finished slab (see <see cref="MarbleView"/>).</summary>
+    internal MarbleView View { get; set; }
+
     private CompositionCustomVisual? _visual;
 
     /// <summary>
-    /// The SkSL that renders the still, lit stone once per size, over the fractures drawn beforehand
-    /// (MarbleSlab.Fractures.cs). Positions in logical pixels; the slab's height is the pattern's unit.
+    /// The SkSL that renders the still, lit stone once per size, over the fracture fields drawn beforehand
+    /// (MarbleSlab.Fractures.cs). Positions in logical pixels; the slab's height is the pattern's unit. The stone is built
+    /// as geology, not noise, so it reads as broken rock even with no light from the fractures:
     /// <list type="bullet">
-    /// <item>The stone is a height field of shingled terraces across strata rising to the right: each climbs slowly to a
-    /// lit lip and breaks off in a cliff about a pixel wide, its edges scalloped, over broad swathes, with flakes and a fine
-    /// grain. A grazing key light from the upper left shades it from its normal.</item>
-    /// <item>The fractures' far glow (<c>glow</c>) lights the faces turned toward them; its slope says from which side.
-    /// The gem lights the stone round it the same way, cyan to its left and amber to its right.</item>
+    /// <item><b>Macrostructure:</b> broad plates (warped cells, stretched along strata rising to the right), each a flat
+    /// plane at its own height and tilt, so neighbours meet at abrupt steps, plus diagonal layering.</item>
+    /// <item><b>Mesostructure:</b> smaller overlapping planes over the plates, and chipped, bevelled lips along every step
+    /// on its upper side with a cast shadow on its lower side.</item>
+    /// <item><b>Microstructure:</b> a fine grain in the normal only, stronger where the fractures light the stone.</item>
+    /// <item><b>Fractures:</b> their channel (<c>field</c>, green) is cut into the height field, so its walls slope toward
+    /// the crack; their reach (red) lights only the faces turned toward the nearest crack, leaving those facing away
+    /// in deep shadow.</item>
     /// </list>
+    /// <c>view</c> selects a diagnostic: 1 height, 2 normals, 3 stone under a neutral light only, 4 the fractures'
+    /// geometry with no emission, 6 the fractures' light on the stone only; anything else is the finished stone.
     /// </summary>
     internal const string BakeSource = """
         uniform float2 size;
@@ -81,8 +90,8 @@ internal sealed partial class MarbleSlab : Control
         uniform float4 calmTitle;
         uniform float4 calmFooter;
         uniform float3 calmLevels;
-        uniform shader cracks;
-        uniform shader glow;
+        uniform float view;
+        uniform shader field;
 
         float hash(float2 p) {
             p = fract(p * float2(123.34, 456.21));
@@ -101,12 +110,12 @@ internal sealed partial class MarbleSlab : Control
         float fbm(float2 p) {
             float v = 0.0;
             float a = 0.5;
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < 4; i++) {
                 v += a * noise(p);
                 p = p * 2.03 + float2(17.1, 9.2);
                 a *= 0.5;
             }
-            return v / 0.96875;
+            return v / 0.9375;
         }
 
         float2 turn(float2 p, float a) {
@@ -115,156 +124,200 @@ internal sealed partial class MarbleSlab : Control
             return float2(c * p.x - s * p.y, s * p.x + c * p.y);
         }
 
-        // 1 inside a rectangle (left, top, right, bottom), fading out over soft.
         float calm(float2 f, float4 r, float soft) {
             float2 c = clamp(f, r.xy, r.zw);
             return 1.0 - smoothstep(0.0, soft, length(f - c));
         }
 
-        // The stone's height in strata coordinates q (x along the strata, y across them, down and to the right):
-        // shingled terraces that climb to a lit lip and break off in a cliff about a pixel wide, their edges scalloped,
-        // short segments offset from each other, a quarter of them rolling over with no lip, over broad swathes.
-        // Returns the height, how far up its terrace the point is, and how strongly it has a lip.
-        float3 height(float2 q) {
-            float2 w = float2(fbm(q * float2(0.8, 2.4) + 1.7), fbm(q * float2(0.8, 2.4) + 9.2)) - 0.5;
-            float2 s = q + w * float2(0.3, 0.12);
-            float t = s.y * terraces + fbm(s * float2(1.0, 3.0) + 4.0) * 2.2 + fbm(s * float2(4.0, 12.0) + 2.0) * 0.75;
-            float band = floor(t);
-            float along = s.x * 11.0 + hash(float2(band, 3.0)) * 3.0;
-            float segment = floor(along);
-            float phase = mix(hash(float2(band, segment)), hash(float2(band, segment + 1.0)), smoothstep(0.65, 1.0, fract(along)));
-            t += (phase - 0.5) * 0.8;
-            float f = fract(t);
-            float lipless = step(0.75, hash(float2(floor(t), segment + 17.0)));
-            float cliff = 0.06;
-            float rise = f < 1.0 - cliff ? f / (1.0 - cliff) : (1.0 - f) / cliff;
-            float profile = mix(rise, 0.8 * (1.0 - abs(2.0 * f - 1.0)), lipless);
-            float swath = 0.35 + 0.65 * smoothstep(0.3, 0.72, fbm(s * float2(0.9, 2.7) + 11.0));
-            return float3(swath * profile * 0.045 + fbm(s * float2(2.2, 6.6)) * 0.02, f, swath * (1.0 - lipless));
+        float2 site(float2 c) {
+            return c + float2(hash(c), hash(c + 19.1)) * 0.9 + 0.05;
         }
 
-        // Flakes: cells about 0.015 of the slab across, stretched along the strata. x: how near a cell edge (F2 - F1);
-        // y: the cell's own random value; zw: where the point lies from the cell's centre, in strata coordinates.
-        float4 flakes(float2 q) {
-            float2 p = q * float2(19.0, 44.0);
+        // A plate: a flat plane through its cell's site, at its own height and tilt (mostly across the strata).
+        float plane(float2 c, float2 p, float salt) {
+            float b = hash(c + salt);
+            float2 g = (float2(hash(c + salt + 3.7), hash(c + salt + 8.1)) - 0.5) * float2(0.35, 1.3);
+            return b + dot(g, p - site(c));
+        }
+
+        float2 tilt(float2 c, float salt) {
+            return (float2(hash(c + salt + 3.7), hash(c + salt + 8.1)) - 0.5) * float2(0.35, 1.3);
+        }
+
+        // The two nearest cells to p: their indices, and how far p is from the boundary between them.
+        float4 cells(float2 p, out float edgeDist) {
             float2 i = floor(p);
-            float2 fr = fract(p);
-            float f1 = 8.0;
-            float f2 = 8.0;
-            float id = 0.0;
-            float2 from = float2(0.0);
+            float2 c1 = float2(0.0);
+            float2 c2 = float2(0.0);
+            float d1 = 9.0;
+            float d2 = 9.0;
             for (int y = -1; y <= 1; y++) {
                 for (int x = -1; x <= 1; x++) {
-                    float2 g = float2(float(x), float(y));
-                    float2 r = g + float2(hash(i + g), hash(i + g + 19.1)) - fr;
-                    float d = dot(r, r);
-                    if (d < f1) {
-                        f2 = f1;
-                        f1 = d;
-                        id = hash(i + g + 7.7);
-                        from = -r;
-                    } else if (d < f2) {
-                        f2 = d;
+                    float2 c = i + float2(float(x), float(y));
+                    float d = length(site(c) - p);
+                    if (d < d1) {
+                        d2 = d1;
+                        c2 = c1;
+                        d1 = d;
+                        c1 = c;
+                    } else if (d < d2) {
+                        d2 = d;
+                        c2 = c;
                     }
                 }
             }
-            return float4(sqrt(f2) - sqrt(f1), id, from / float2(19.0, 44.0));
+            float2 a = site(c1);
+            float2 b = site(c2);
+            float2 n = normalize(b - a);
+            edgeDist = dot((a + b) * 0.5 - p, n);
+            return float4(c1, c2);
         }
 
-        // Fine grain, two octaves in the strata's frame, so it has no lattice on screen.
-        float grain(float2 q) {
-            return noise(q * float2(45.0, 90.0) + 3.3) + 0.5 * noise(q * float2(105.0, 210.0) + 8.1);
+        // One layer of plates at a scale (cells per slab height, along and across the strata): its height and slope at q,
+        // and the step to the neighbouring plate. Returns height, slope (in q), and the step's chipped bevel and shadow.
+        struct Plates {
+            float h;
+            float2 slope;
+            float bevel;
+            float shadow;
+            float2 toward;
+        };
+
+        Plates plates(float2 q, float2 scale, float amp, float salt, float chip, float2 light) {
+            float2 warp = (float2(fbm(q * 2.3 + salt), fbm(q * 2.3 + salt + 5.1)) - 0.5) * 0.55;
+            float2 p = q * scale + warp;
+            float e;
+            float4 c = cells(p, e);
+            e += (noise(p * 7.0 + salt) - 0.5) * chip;
+            float here = plane(c.xy, p, salt);
+            float there = plane(c.zw, p, salt);
+            float step = (here - there) * amp;
+            float2 toward = normalize((site(c.zw) - site(c.xy)) / scale);
+            Plates r;
+            r.h = here * amp;
+            r.slope = tilt(c.xy, salt) * scale * amp;
+            r.toward = toward;
+            float width = 0.018 + 0.03 * noise(p * 3.1 + salt);
+            float near = 1.0 - smoothstep(0.0, width, max(e, 0.0));
+
+            // On the higher side the plate's lip is bevelled down toward its neighbour; on the lower side the higher
+            // neighbour casts a shadow if it stands between this point and the light.
+            r.bevel = step > 0.0 ? near * min(step * 9.0, 1.4) : 0.0;
+            float rise = max(-step, 0.0);
+            float thrown = 1.0 - smoothstep(0.0, width * (0.6 + rise * 14.0), max(e, 0.0));
+            r.shadow = step < 0.0 ? thrown * clamp(dot(toward, light) * 2.0, 0.0, 1.0) * min(rise * 10.0, 1.0) : 0.0;
+            return r;
         }
 
         half4 main(float2 xy) {
             float2 uv = xy / size.y;
             float2 f = xy / size;
             float aspect = size.x / size.y;
-            float e = 1.0 / size.y;
-
             float quiet = max(calm(f, calmTitle, 0.12), calm(f, calmFooter, 0.12));
-            float2 q = turn(uv + seed, strata);
-            float2 qx = turn(uv + float2(e, 0.0) + seed, strata);
-            float2 qy = turn(uv + float2(0.0, e) + seed, strata);
-            float3 h0 = height(q);
-            float hx = height(qx).x;
-            float hy = height(qy).x;
-            float g0 = grain(q);
-            float4 fl = flakes(q);
-
-            // Each flake tilts a little its own way; the fine grain textures the light without changing the form.
-            // Each chip of rock is its own flat face, tilted its own way, so the light breaks up chip by chip.
-            float2 tilt = turn((float2(hash(float2(fl.y, 1.0)), hash(float2(fl.y, 2.0))) - 0.5) * 0.5, -strata);
-            float3 n = normalize(float3((h0.x - hx) / e + (g0 - grain(qx)) * 2.0 + tilt.x * 0.7,
-                                        (h0.x - hy) / e + (g0 - grain(qy)) * 2.0 + tilt.y * 0.7, 1.0));
-
             float3 l = normalize(keyLight);
+            float2 lq = turn(l.xy, strata);
+
+            // Strata coordinates: x along the strata (rising to the right), y across them (down and to the right).
+            float2 q = turn(uv + seed, strata);
+
+            Plates big = plates(q, float2(1.6, 4.6), 0.07, 1.3, 0.12, lq);
+            Plates small = plates(q, float2(5.5, 14.0), 0.022, 7.9, 0.2, lq);
+            small.slope *= 0.5;
+
+            // Diagonal layering: each layer climbs to a lip and breaks off, bending with the plates.
+            float t = q.y * terraces + fbm(q * float2(1.2, 3.0) + 4.0) * 2.0 + big.h * 18.0;
+            float layer = fract(t);
+            float lipped = step(0.35, hash(float2(floor(t), floor(q.x * 4.0 + hash(float2(floor(t), 2.0)) * 3.0))));
+            float layerFoot = (1.0 - smoothstep(0.0, 0.22, layer)) * lipped;
+            float layerLip = smoothstep(0.86, 0.97, layer) * (1.0 - smoothstep(0.97, 1.0, layer)) * lipped;
+
+            // The fracture channel, cut into the stone: its walls slope down into the crack.
+            float channel = float(field.eval(xy).g);
+            float2 channelSlope = float2(float(field.eval(xy + float2(1.0, 0.0)).g) - float(field.eval(xy - float2(1.0, 0.0)).g),
+                                         float(field.eval(xy + float2(0.0, 1.0)).g) - float(field.eval(xy - float2(0.0, 1.0)).g)) * 0.5;
+
+            // Fine grain, in the normal only.
+            float2 g = float2(noise(q * float2(90.0, 160.0)) - noise(q * float2(90.0, 160.0) + float2(0.5, 0.0)),
+                              noise(q * float2(90.0, 160.0)) - noise(q * float2(90.0, 160.0) + float2(0.0, 0.5)));
+            float reach = float(field.eval(xy).r);
+            float grain = 0.3 + 0.5 * smoothstep(0.05, 0.5, reach);
+
+            // The normal: the plates' tilts, their bevelled lips, the layering, the channel walls, and the grain.
+            float2 slopeQ = big.slope + small.slope + float2(0.0, 0.12 * (1.0 - layerLip * 3.0));
+            slopeQ -= big.toward * big.bevel * 0.9 + small.toward * small.bevel * 0.7;
+            float2 slope = turn(slopeQ, -strata) - channelSlope * size.y * 0.01 + g * grain;
+            float3 n = normalize(float3(-slope, 1.0));
+
+            float height = big.h + small.h + layer * 0.01 * lipped - channel * 0.03;
+            float occlusion = (1.0 - 0.75 * big.shadow) * (1.0 - 0.55 * small.shadow) * (1.0 - 0.6 * layerFoot) * (1.0 - 0.7 * channel);
+
+            if (view > 0.5 && view < 1.5) {
+                return half4(half3(clamp(height * 5.0 + 0.5, 0.0, 1.0)), 1.0);
+            }
+            if (view > 1.5 && view < 2.5) {
+                return half4(half3(n * 0.5 + 0.5), 1.0);
+            }
+
+            // The key light: grazing, from the upper left.
             float lambert = max(dot(n, l), 0.0);
+            float lit = lambert * occlusion;
 
-            // The terrace climbs out of the shadow of the cliff above it to its lit lip, then breaks off.
-            float terrace = mix(0.55, smoothstep(0.0, 0.85, h0.y) * (1.0 - smoothstep(0.92, 1.0, h0.y)), clamp(h0.z * 1.5, 0.0, 1.0));
-            float shade = lambert * (0.45 + 0.55 * terrace) * (0.7 + 0.6 * hash(float2(fl.y, 9.0)));
+            if (view > 2.5 && view < 4.5) {
+                float3 neutral = float3(0.03) + float3(0.85) * lit * lit + float3(0.35) * layerLip * lambert;
+                if (view > 3.5) {
+                    neutral = mix(neutral, float3(0.0), channel * 0.85);
+                }
+                return half4(half3(neutral), 1.0);
+            }
 
-            // A flake catches the light only along its edge on the light's side, so flakes overlap like scales.
-            float2 side = turn(fl.zw, -strata);
-            float flakeEdge = (1.0 - smoothstep(0.02, 0.06, fl.x)) * step(0.0, dot(side, keyLight.xy)) * lambert;
-
-            // Calm behind the text: dimmer and flatter. Elsewhere, a little more detail toward the slab's edges.
-            float outer = smoothstep(0.15, 0.55, length((f - float2(0.55, 0.5)) * float2(1.0, 1.3)));
-            shade = mix(shade, 0.35 + (shade - 0.35) * calmLevels.y, quiet) * mix(1.0, calmLevels.x, quiet) * (0.8 + 0.35 * outer);
-
-            // The fractures (drawn beforehand, see MarbleSlab.Fractures.cs) light the faces turned toward them and the
-            // lips beside them, not the air: their far glow says how much, and its slope which way the light comes from.
-            float here = float(glow.eval(xy).r);
-            float2 slope = float2(float(glow.eval(xy + float2(1.5, 0.0)).r) - float(glow.eval(xy - float2(1.5, 0.0)).r),
-                                  float(glow.eval(xy + float2(0.0, 1.5)).r) - float(glow.eval(xy - float2(0.0, 1.5)).r));
-            float2 lightFrom = slope / max(length(slope), 1e-4);
-            float facing = max(dot(n, normalize(float3(lightFrom * 0.85, 0.5))), 0.0);
+            // The fractures' light on the stone: from the direction of the nearest crack (the slope of its reach), a
+            // little above the surface, so faces turned toward it catch it and faces turned away stay dark.
+            float2 rs = float2(float(field.eval(xy + float2(1.5, 0.0)).r) - float(field.eval(xy - float2(1.5, 0.0)).r),
+                               float(field.eval(xy + float2(0.0, 1.5)).r) - float(field.eval(xy - float2(0.0, 1.5)).r));
+            float3 toCrack = normalize(float3(rs / max(length(rs), 1e-4), 0.45));
+            float facing = max(dot(n, toCrack), 0.0);
             float warmth = smoothstep(0.42, 0.58, f.x);
+            // Mostly the ledges, lips, and chipped edges catch it; open faces only faintly, and only close to the crack.
+            float ledges = clamp(big.bevel + small.bevel * 0.8 + layerLip, 0.0, 1.5);
+            float crackLight = reach * reach * pow(facing, 3.0) * 0.4 * (1.0 - 0.6 * channel) * occlusion;
+            crackLight += reach * ledges * facing * 0.9;
+            float3 crackColor = mix(cyanLip, amberLip, warmth);
 
-            // A fracture lights the broken rock round it: faces turned toward it most, lips and chips brightest, so the
-            // rock's own relief shows in its light. Amber light fills the faces a little more than cyan.
-            float relief = (0.2 + 0.8 * facing * facing) * mix(0.2 + 0.8 * terrace * terrace, 0.3 + 0.7 * terrace * terrace, warmth);
-            // Cyan light catches the rock close to a crack; amber light floods the broken rock round it orange.
-            float lit = mix(here * here, here, warmth) * relief;
-            float halo = clamp(float(cracks.eval(xy).b), 0.0, 1.0);
+            if (view > 5.5 && view < 6.5) {
+                return half4(half3(crackColor * crackLight * 1.6), 1.0);
+            }
 
-            // The gem lights the stone round it: cyan to its left, amber to its right.
+            // The gem lights the stone round it the same way: cyan to its left, amber to its right.
             float2 gemAt = float2(gem.x * aspect, gem.y);
             float2 toGem = gemAt - uv;
             float gemDistance = max(length(toGem) - gem.z * 0.9, 0.0);
-            float gemLight = exp(-gemDistance / 0.16) * max(dot(n, normalize(float3(toGem / max(length(toGem), 1e-4) * 0.8, 0.35))), 0.0);
+            float gemFacing = max(dot(n, normalize(float3(toGem / max(length(toGem), 1e-4) * 0.8, 0.35))), 0.0);
+            float gemLight = exp(-gemDistance / 0.16) * gemFacing * gemFacing * (1.0 - 0.6 * quiet);
             float gemAngle = degrees(atan(-toGem.y, -toGem.x));
             float gemWarm = smoothstep(-60.0, -35.0, gemAngle) * (1.0 - smoothstep(85.0, 105.0, gemAngle));
 
-            // Broad lit swathes across the strata, blue toward the left, make the lips glow in bands: two that every seed
-            // has (across the top and below the gem, as in the composition) and others where the noise puts them.
+            // Broad blue bands across the strata where the relief catches more light (two fixed, as in the composition).
             float2 jitter = (float2(hash(seed + 1.3), hash(seed + 2.7)) - 0.5) * 0.06;
             // Squared by multiplying: pow() of a negative base is undefined in SkSL and differs between GPU and CPU.
             float b1 = (f.y + 0.6 * f.x - 0.32 + jitter.x) / 0.07;
             float b2 = (f.y + 0.6 * f.x - 0.95 + jitter.y) / 0.06;
-            float band = 1.2 * exp(-b1 * b1) + 0.7 * exp(-b2 * b2);
-            float warmLight = clamp(here * warmth * 2.5, 0.0, 1.0);
-            float swathe = (0.2 + 1.2 * smoothstep(0.4, 0.78, fbm(float2(q.x * 0.8, q.y * 2.6) + 21.0)) + band * (1.0 - warmLight)) * (1.0 - 0.6 * quiet);
+            float bands = 0.35 + 1.1 * exp(-b1 * b1) + 0.6 * exp(-b2 * b2) + 0.6 * smoothstep(0.45, 0.8, fbm(q * float2(0.8, 2.4) + 21.0));
+            bands *= 1.0 - 0.6 * quiet;
 
-            // The rock is gritty: fine mineral speckle breaks every face, lit or not, into grains and pits.
-            float rough = 0.72 + 0.55 * smoothstep(0.25, 0.75, fbm(q * float2(70.0, 140.0) + 5.0));
-            float grit = 0.55 + 0.9 * noise(uv * 260.0 + seed * 3.0) * noise(uv * 120.0 + seed * 5.0 + 4.0) * 2.0;
-            float3 edgeColor = mix(edge, cyanLip, 0.45 * (1.0 - smoothstep(0.45, 0.7, f.x)));
-            edgeColor = mix(edgeColor, mix(cyanLip, amberLip, warmth), clamp(halo * 1.6, 0.0, 1.0));
-            edgeColor = mix(edgeColor, amberLip, warmLight);
+            // Calm behind the text: dimmer and flatter.
+            float contrast = mix(1.0, calmLevels.y, quiet);
+            float level = mix(1.0, calmLevels.x, quiet);
+            float shade = mix(0.3, lit, contrast) * level;
 
-            float cloud = fbm(q * float2(1.1, 3.3) + 6.0);
-            // Lit lips are fuzzy with the rock's roughness rather than drawn as clean lines.
-            float fuzz = 0.45 + 1.1 * fbm(q * float2(40.0, 70.0) + 13.0);
-            float3 base = mix(deep, body, smoothstep(0.2, 0.8, cloud));
-            base = mix(base, float3(0.09, 0.04, 0.01), warmLight);
-            float3 col = base * (0.55 + 1.4 * shade * rough * (0.55 + 0.45 * min(swathe, 1.5))) * mix(1.0, grit, 0.6);
-            col += edgeColor * pow(shade, 2.0) * 0.3 * swathe * fuzz * grit;
-            col += lip * pow(shade, 6.0) * 0.2 * swathe * fuzz * grit;
-            col += edgeColor * flakeEdge * 0.05 * swathe * (1.0 - 0.7 * quiet);
-            col += mix(cyanLip, amberLip, warmth) * lit * mix(0.6, 0.8, warmth) * grit * fuzz;
-            col += mix(cyanLip, amberLip, gemWarm) * gemLight * (0.3 + 0.7 * terrace) * 0.35 * (1.0 - 0.6 * quiet);
+            float3 albedo = mix(deep, body, smoothstep(0.2, 0.8, fbm(q * float2(1.1, 3.3) + 6.0)));
+            // Fine mineral grit darkens and breaks up every face, so the rock never reads as smooth slate.
+            float grit = 0.6 + 0.8 * noise(q * float2(120.0, 220.0) + 3.0) * noise(q * float2(55.0, 95.0) + 8.0) * 2.0;
+            float3 col = albedo * (0.35 + 1.7 * shade) * mix(1.0, grit, 0.55);
+            float3 lipColor = mix(edge, cyanLip, 0.5 * (1.0 - smoothstep(0.45, 0.7, f.x)));
+            col += lipColor * pow(shade, 3.0) * 0.8 * bands * grit;
+            col += mix(lip, lipColor, 0.5) * (big.bevel + small.bevel * 0.6 + layerLip * 0.8) * lambert * occlusion * 0.35 * bands * level;
+            col += crackColor * crackLight * 1.25 * mix(1.0, grit, 0.5);
+            col += mix(cyanLip, amberLip, gemWarm) * gemLight * 0.35;
             return half4(half3(col), 1.0);
         }
         """;
@@ -288,6 +341,7 @@ internal sealed partial class MarbleSlab : Control
         uniform float3 amberCore;
         uniform float4 gains;
         uniform float3 rimColor;
+        uniform float view;
 
         float hash(float2 p) {
             p = fract(p * float2(123.34, 456.21));
@@ -302,7 +356,10 @@ internal sealed partial class MarbleSlab : Control
 
         half4 main(float2 xy) {
             float3 col = float3(stone.eval(xy).rgb);
-            float3 c = float3(cracks.eval(xy).rgb);
+            float3 c = float3(cracks.eval(xy).rgb) * (view < 0.5 || (view > 4.5 && view < 5.5) ? 1.0 : 0.0);
+            if (view > 4.5 && view < 5.5) {
+                col = float3(0.0);
+            }
             float core = c.r;
             float sheath = c.g;
             float halo = c.b;
@@ -334,7 +391,7 @@ internal sealed partial class MarbleSlab : Control
             float fleck = 1.0 - smoothstep(0.3, 1.0, length(xy - centre));
             float sparkle = step(0.86, h) * fleck * smoothstep(0.1, 0.5, halo) * (1.0 - core);
             float twinkle = max(sin(time * (0.5 + 1.6 * hash(cell + 1.7)) + h * 40.0), 0.0);
-            col += mix(cyanCore, amberCore, warm) * sparkle * twinkle * 0.7;
+            col += mix(cyanCore, amberCore, warm) * sparkle * twinkle * 0.7 * (view < 0.5 ? 1.0 : 0.0);
 
             // A rounded edge, anti-aliased, with a thin glass rim all round that catches more light along the top.
             float sd = roundedBox(xy - size * 0.5, size * 0.5 - 0.5, radius);
@@ -379,7 +436,7 @@ internal sealed partial class MarbleSlab : Control
         _visual = compositor.CreateCustomVisual(new MarbleVisual(bake, light));
         _visual.Size = new Vector(Bounds.Width, Bounds.Height);
         ElementComposition.SetElementChildVisual(this, _visual);
-        _visual.SendHandlerMessage(new Start(Seed, FrozenSeconds, ForAbout));
+        _visual.SendHandlerMessage(new Start(Seed, FrozenSeconds, ForAbout, View));
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -412,7 +469,7 @@ internal sealed partial class MarbleSlab : Control
         }
     }
 
-    private sealed record Start(Vector Seed, double? FrozenSeconds, bool About);
+    private sealed record Start(Vector Seed, double? FrozenSeconds, bool About, MarbleView View);
 
     private sealed class Stop
     {
@@ -428,6 +485,7 @@ internal sealed partial class MarbleSlab : Control
         private readonly SKPaint _paint = new() { IsAntialias = true };
         private Vector _seed;
         private bool _about;
+        private MarbleView _view;
         private TimeSpan? _start;
         private TimeSpan _lastFrame;
         private double? _frozen;
@@ -446,6 +504,7 @@ internal sealed partial class MarbleSlab : Control
                 case Start start:
                     _seed = start.Seed;
                     _about = start.About;
+                    _view = start.View;
                     _frozen = start.FrozenSeconds;
                     _start = null;
                     _running = start.FrozenSeconds is null;
@@ -503,7 +562,7 @@ internal sealed partial class MarbleSlab : Control
                 }
 
                 _baked?.Dispose();
-                _baked = Baked.Create(bake, lease.GrContext, size, scale, _seed, _about);
+                _baked = Baked.Create(bake, lease.GrContext, size, scale, _seed, _about, _view);
                 if (_baked is null)
                 {
                     _failed = (size, scale);
@@ -525,6 +584,7 @@ internal sealed partial class MarbleSlab : Control
                 ["amberCore"] = AmberCore,
                 ["gains"] = Gains,
                 ["rimColor"] = RimColor,
+                ["view"] = (float)_view,
             };
             using var children = new SKRuntimeEffectChildren(light) { ["stone"] = _baked.Stone, ["cracks"] = _baked.Cracks };
             using var shader = light.ToShader(uniforms, children);
@@ -578,7 +638,7 @@ internal sealed partial class MarbleSlab : Control
             public bool Fits(Vector size, float scale) => size == _size && Math.Abs(scale - _scale) < 0.01f;
 
             /// <summary>Renders both passes at device resolution, on the GPU where there is one. Null if Skia cannot.</summary>
-            public static Baked? Create(SKRuntimeEffect bake, GRContext? context, Vector size, float scale, Vector seed, bool about)
+            public static Baked? Create(SKRuntimeEffect bake, GRContext? context, Vector size, float scale, Vector seed, bool about, MarbleView view)
             {
                 var info = new SKImageInfo(
                     (int)Math.Ceiling(size.X * scale),
@@ -591,7 +651,7 @@ internal sealed partial class MarbleSlab : Control
                     return null;
                 }
 
-                // The fractures first: their light, and the far glow the stone is lit by.
+                // The fractures first: their light, and the field (their reach and channel) the stone is shaped and lit by.
                 using var glowSurface = context is not null ? SKSurface.Create(context, false, info) : SKSurface.Create(info);
                 if (glowSurface is null)
                 {
@@ -614,7 +674,6 @@ internal sealed partial class MarbleSlab : Control
                 using var glowShader = glow.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, local);
 
                 var cracks = surface.Snapshot();
-                using var cracksShader = cracks.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, local);
                 var m = F7Art.Marble.KeyLight;
                 using var uniforms = new SKRuntimeEffectUniforms(bake)
                 {
@@ -633,8 +692,9 @@ internal sealed partial class MarbleSlab : Control
                     ["calmTitle"] = Rect(about ? F7Art.Marble.CalmAboutTitle : F7Art.Marble.CalmTitle),
                     ["calmFooter"] = Rect(about ? F7Art.Marble.CalmAboutFooter : F7Art.Marble.CalmFooter),
                     ["calmLevels"] = new[] { F7Art.Marble.CalmBrightness, F7Art.Marble.CalmContrast, 0f },
+                    ["view"] = (float)view,
                 };
-                using var children = new SKRuntimeEffectChildren(bake) { ["cracks"] = cracksShader, ["glow"] = glowShader };
+                using var children = new SKRuntimeEffectChildren(bake) { ["field"] = glowShader };
                 using (var shader = bake.ToShader(uniforms, children))
                 using (var paint = new SKPaint { Shader = shader })
                 {
@@ -683,4 +743,16 @@ internal sealed partial class MarbleSlab : Control
             }
         }
     }
+}
+
+/// <summary>A stage of the marble, drawn on its own for review; <see cref="Final"/> is the finished slab.</summary>
+internal enum MarbleView
+{
+    Final = 0,
+    Height = 1,
+    Normals = 2,
+    NeutralStone = 3,
+    FractureGeometry = 4,
+    FractureEmission = 5,
+    FractureLight = 6,
 }

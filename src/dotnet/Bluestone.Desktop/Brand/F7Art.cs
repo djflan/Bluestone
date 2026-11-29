@@ -48,11 +48,12 @@ internal static class F7Art
     public readonly record struct Spot(SKPoint At, float Radius, SKColor Color, float Strength, float Squash = 1, float Degrees = 0, bool Hot = false);
 
     /// <summary>
-    /// Light inside a facet along its outer edge: <paramref name="Color"/> at the edge, fading inward over
-    /// <paramref name="Width"/> (gem units), as strong as <paramref name="FromStrength"/> at the edge's first corner and
-    /// <paramref name="ToStrength"/> at its second.
+    /// Light inside a facet along its outer edge, as if the crystal conducted and scattered it: the <paramref name="Ramp"/>
+    /// runs from the edge (0) inward to <paramref name="Width"/> (1, gem units), and the light is as strong as
+    /// <paramref name="FromStrength"/> at the edge's first corner and <paramref name="ToStrength"/> at its second. This
+    /// inward falloff is tuned apart from the rim (<see cref="Rim"/>) and the outward bloom (<see cref="Bloom"/>).
     /// </summary>
-    public readonly record struct Band(SKColor Color, float Width, float FromStrength, float ToStrength);
+    public sealed record Band(Stop[] Ramp, float Width, float FromStrength, float ToStrength);
 
     /// <summary>
     /// One facet: a linear gradient from <c>From</c> to <c>To</c> (gem units, measured from the reference), the light along
@@ -71,42 +72,42 @@ internal static class F7Art
         // Upper right: dark steel blue, a little lighter toward the top, with a warm-grey sheen where cyan meets amber.
         new("upper-right", Along(-0.36f, -0.93f, 0.10f), Along(-0.36f, -0.93f, 0.75f),
             [new(SKColor.Parse("#013A5A"), 0), new(SKColor.Parse("#013656"), 0.33f), new(SKColor.Parse("#013C63"), 0.66f), new(SKColor.Parse("#014E80"), 1)],
-            new(SKColor.Parse("#016DB7"), 0.085f, 1, 0),
+            new([new(Rgba("#1E8FD8", 0.9f), 0), new(Rgba("#016DB7", 0.5f), 0.35f), new(Rgba("#013C63", 0), 1)], 0.1f, 1, 0),
             [new(new(0.76f, -0.47f), 0.18f, SKColor.Parse("#4D443F"), 0.6f)],
             SKColor.Parse("#0B4F7A")),
 
         // Right: a vertical ramp from orange to hot yellow, fully saturated.
         new("right", new(0, -0.5f), new(0, 0.5f),
             [new(SKColor.Parse("#F26400"), 0), new(SKColor.Parse("#FE8000"), 0.33f), new(SKColor.Parse("#FE9700"), 0.5f), new(SKColor.Parse("#FEC601"), 0.67f), new(SKColor.Parse("#FFF40A"), 1)],
-            null,
+            new([new(Rgba("#FFF8D0", 0.95f), 0), new(Rgba("#FFD84A", 0.85f), 0.14f), new(Rgba("#FFA514", 0.55f), 0.4f), new(Rgba("#FF7A00", 0.22f), 0.7f), new(Rgba("#E25A00", 0), 1)], 0.3f, 0.55f, 1),
             [],
             SKColor.Parse("#FE9700")),
 
         // Lower right: burnt orange in the centre's shadow, rising to yellow along its outer edge.
         new("lower-right", Along(0.78f, 0.63f, 0.17f), Along(0.78f, 0.63f, 0.85f),
             [new(SKColor.Parse("#742F00"), 0), new(SKColor.Parse("#AB4400"), 0.33f), new(SKColor.Parse("#FC6F01"), 0.66f), new(SKColor.Parse("#FFBD01"), 1)],
-            new(SKColor.Parse("#FFF610"), 0.12f, 1, 0.35f),
+            new([new(Rgba("#FFF6C0", 1), 0), new(Rgba("#FFCE2E", 0.9f), 0.14f), new(Rgba("#FF9A0C", 0.65f), 0.38f), new(Rgba("#E86A00", 0.3f), 0.65f), new(Rgba("#A84400", 0), 1)], 0.34f, 1, 0.5f),
             [],
             SKColor.Parse("#DE5C00")),
 
         // Lower left: nearly black, a sapphire band along its edge and a neutral sheen at the bottom corner.
         new("lower-left", Along(-0.29f, 0.96f, 0.18f), Along(-0.29f, 0.96f, 0.84f),
             [new(SKColor.Parse("#010508"), 0), new(SKColor.Parse("#02090E"), 0.33f), new(SKColor.Parse("#011727"), 0.66f), new(SKColor.Parse("#163447"), 1)],
-            new(SKColor.Parse("#075582"), 0.07f, 0.9f, 0.9f),
+            new([new(Rgba("#0A6FA8", 0.85f), 0), new(Rgba("#075582", 0.45f), 0.35f), new(Rgba("#02131F", 0), 1)], 0.09f, 0.9f, 0.9f),
             [new(new(-0.05f, 0.92f), 0.15f, SKColor.Parse("#4D4A4D"), 0.6f)],
             SKColor.Parse("#04253A")),
 
         // Left: navy rising to azure at its outer edge, strongest toward the upper-left corner.
         new("left", Along(-0.92f, -0.38f, 0.17f), Along(-0.92f, -0.38f, 0.85f),
             [new(SKColor.Parse("#001C2E"), 0), new(SKColor.Parse("#012A44"), 0.33f), new(SKColor.Parse("#014573"), 0.66f), new(SKColor.Parse("#0080CE"), 1)],
-            new(SKColor.Parse("#0A9FEA"), 0.15f, 0.45f, 1),
+            new([new(Rgba("#C8FCFF", 0.85f), 0), new(Rgba("#40E2FF", 0.75f), 0.14f), new(Rgba("#0A9FEA", 0.5f), 0.42f), new(Rgba("#05507F", 0.2f), 0.72f), new(Rgba("#012A44", 0), 1)], 0.28f, 0.45f, 1),
             [new(new(-0.82f, -0.42f), 0.12f, SKColor.Parse("#00B3FE"), 0.8f)],
             SKColor.Parse("#0A4470")),
 
         // Upper left, the hero face: sapphire at the centre saturating to electric cyan, with the stone's specular.
         new("upper-left", Along(-0.88f, -0.48f, 0.16f), Along(-0.88f, -0.48f, 0.84f),
             [new(SKColor.Parse("#007AC3"), 0), new(SKColor.Parse("#00BAFE"), 0.33f), new(SKColor.Parse("#32FDFE"), 0.66f), new(SKColor.Parse("#34FDFE"), 1)],
-            new(SKColor.Parse("#76FCFD"), 0.2f, 0.35f, 0.35f),
+            new([new(Rgba("#E8FFFF", 0.7f), 0), new(Rgba("#76FCFD", 0.55f), 0.18f), new(Rgba("#19C6FF", 0.25f), 0.5f), new(Rgba("#00BAFE", 0), 1)], 0.24f, 0.7f, 0.5f),
             [new(new(-0.44f, -0.51f), 0.22f, SKColors.White, 1, 0.45f, -30, Hot: true)],
             SKColor.Parse("#00F5FE")),
     ];
@@ -354,7 +355,7 @@ internal static class F7Art
         public const float CalmContrast = 0.45f;
 
         /// <summary>How brightly the fractures' halo, sheath, and core show (amber cores are a little softer).</summary>
-        public const float HaloGain = 1.15f;
+        public const float HaloGain = 1.4f;
         public const float SheathGain = 1f;
         public const float CoreGain = 1f;
         public const float AmberCoreGain = 1f;

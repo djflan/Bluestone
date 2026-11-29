@@ -15,9 +15,42 @@ internal enum F7Perimeter
     Emissive,
 }
 
+/// <summary>The parts of the mark's light, each of which can be drawn or left out (for review, mostly).</summary>
+[Flags]
+internal enum F7Layers
+{
+    None = 0,
+
+    /// <summary>The six facets' gradients.</summary>
+    Facets = 1,
+
+    /// <summary>Light inside each facet along the stone's perimeter (<see cref="F7Art.Band"/>).</summary>
+    EdgeLight = 2,
+
+    /// <summary>The specular, the sheens, and the travelling glint.</summary>
+    Highlights = 4,
+
+    /// <summary>The narrow light caught right at the boundary.</summary>
+    Rim = 8,
+
+    /// <summary>The bloom round the stone and the corona.</summary>
+    Bloom = 16,
+
+    All = Facets | EdgeLight | Highlights | Rim | Bloom,
+}
+
 /// <summary>How to draw the mark: its perimeter, whether it is small (simplified), and whether it is one color.</summary>
 internal readonly record struct F7Style(F7Perimeter Perimeter = F7Perimeter.Borderless, bool Small = false, bool Monochrome = false)
 {
+    /// <summary>
+    /// Which parts of the light are left out, when reviewing one on its own. None by default, so a default style draws
+    /// everything.
+    /// </summary>
+    public F7Layers Without { get; init; }
+
+    /// <summary>Which parts of the light are drawn.</summary>
+    public F7Layers Layers => F7Layers.All & ~Without;
+
     /// <summary>The color a monochrome mark is drawn in.</summary>
     public SKColor Ink { get; init; } = SKColors.White;
 }
@@ -224,20 +257,20 @@ internal static class F7Mark
                 continue;
             }
 
-            paint.Color = SKColors.White;
-            paint.Shader = FacetShaders[k];
+            paint.Color = style.Layers.HasFlag(F7Layers.Facets) ? SKColors.White : SKColors.Black;
+            paint.Shader = style.Layers.HasFlag(F7Layers.Facets) ? FacetShaders[k] : null;
             canvas.DrawPath(facets[k], paint);
             paint.IsAntialias = true;
 
             canvas.Save();
             canvas.ClipPath(FacetPaths[k], antialias: true);
             var edge = light.Edges[k];
-            if (BandShaders[k] is { } band)
+            if (BandShaders[k] is { } band && style.Layers.HasFlag(F7Layers.EdgeLight))
             {
                 Light(canvas, paint, band, Math.Min(edge, 1.3f), SKBlendMode.Screen);
             }
 
-            foreach (var (shader, spot) in SpotShaders[k])
+            foreach (var (shader, spot) in style.Layers.HasFlag(F7Layers.Highlights) ? SpotShaders[k] : [])
             {
                 var strength = spot.Strength * (spot.Hot ? 0.8f + (0.2f * light.Wake) : 1);
                 Light(canvas, paint, shader, strength, spot.Hot ? SKBlendMode.Plus : SKBlendMode.Screen);
@@ -247,7 +280,7 @@ internal static class F7Mark
         }
 
         canvas.Restore();
-        if (!style.Small && light.GlintAt >= 0 && light.GlintStrength > 0.01f)
+        if (!style.Small && style.Layers.HasFlag(F7Layers.Highlights) && light.GlintAt >= 0 && light.GlintStrength > 0.01f)
         {
             DrawGlint(canvas, paint, light);
         }
@@ -261,7 +294,7 @@ internal static class F7Mark
             paint.Color = SKColors.White.WithAlpha(235);
             canvas.DrawPath(Silhouette, paint);
         }
-        else if (!style.Small && style.Perimeter == F7Perimeter.Borderless)
+        else if (!style.Small && style.Perimeter == F7Perimeter.Borderless && style.Layers.HasFlag(F7Layers.Rim))
         {
             // With no bloom round it, the rim is only the facets' own light caught at the boundary, in their hues.
             DrawRim(canvas, paint, StillRimShaders, light, F7Art.Bloom.StillRimWidth, 1);
@@ -327,7 +360,7 @@ internal static class F7Mark
         {
             using var paints = new F7Paints();
             var light = F7Light.Still();
-            var emissive = style.Perimeter == F7Perimeter.Emissive && !style.Monochrome;
+            var emissive = style.Perimeter == F7Perimeter.Emissive && !style.Monochrome && style.Layers.HasFlag(F7Layers.Bloom);
             if (emissive)
             {
                 DrawBloomBehind(canvas, paints, light);
@@ -502,8 +535,9 @@ internal static class F7Mark
         SKShaderTileMode.Clamp);
 
     /// <summary>
-    /// Facet <paramref name="k"/>'s band: its color at the outer edge fading inward over the band's width, masked along
-    /// the edge from the first corner's strength to the second's.
+    /// Facet <paramref name="k"/>'s inward edge light: its ramp running from the outer edge inward over the band's width
+    /// (inside a facet, distance from its own outer edge is its distance to the stone's perimeter), masked along the edge
+    /// from the first corner's strength to the second's.
     /// </summary>
     private static SKShader? BandShader(int k)
     {
@@ -520,8 +554,8 @@ internal static class F7Mark
         using var across = SKShader.CreateLinearGradient(
             middle,
             to,
-            [band.Color, band.Color.WithAlpha(110), band.Color.WithAlpha(0)],
-            [0, 0.35f, 1],
+            [.. band.Ramp.Select(stop => stop.Color)],
+            [.. band.Ramp.Select(stop => stop.At)],
             SKShaderTileMode.Clamp);
         using var along = SKShader.CreateLinearGradient(
             a,
