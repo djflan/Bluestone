@@ -16,12 +16,14 @@ using Bluestone.Presentation;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// The R6 junction between two devices (ADR 0037): the MIDI port glyph at the top, lit aqua with a soft bloom while notes
-/// are held and dim otherwise, a "MIDI" caption under it, and the signal there as a stereo <see cref="LedLadderMeter"/> in
-/// its dark well down the rest of the seam, with a flow chevron under it. Hovered or focused, the chevron becomes a +
-/// that aims the Browser at this gap (Enter, Space or the menu do too); a point also routed elsewhere shows an aqua tap
-/// between the caption and the ladder, which opens its connections. The lamp follows the notes (on at once, fading out
-/// over <see cref="LampRelease"/> on <see cref="LedMotion"/>); the seam and its meter redraw only when what they show changes.
+/// The junction between two devices (ADR 0037, "Pip Foot"): the signal there as a narrow stereo <see cref="LedLadderMeter"/>
+/// in its dark well down most of the seam, and one round MIDI LED at the foot, lit in the MIDI colour with a soft bloom
+/// (kept inside the seam) while notes are held, dark when idle, and an empty lens in a muted ring where notes cannot pass.
+/// The LED is always drawn. Hovered, or focused from the keyboard, a + over the ladder's lower end aims the Browser at
+/// this gap (Enter, Space or the menu do too); a point also routed elsewhere shows an aqua tap on the cards' header
+/// midline, which opens its connections. The lamp follows the notes
+/// (on at once, fading out over <see cref="LampRelease"/> on <see cref="LedMotion"/>); the seam and its meter redraw only
+/// when what they show changes.
 /// </summary>
 public sealed class ChainJunction : Control, ICustomHitTest
 {
@@ -34,10 +36,13 @@ public sealed class ChainJunction : Control, ICustomHitTest
 
     public static readonly StyledProperty<ICommand?> RouteCommandProperty = AvaloniaProperty.Register<ChainJunction, ICommand?>(nameof(RouteCommand));
 
-    /// <summary>A caption under the ladder in place of the chevron ("In" at the chain's start).</summary>
+    /// <summary>
+    /// A caption on the cards' header midline above the ladder, drawn only while <see cref="ShowCaptions"/> is on and no
+    /// routed tap is there. No product view sets one, so the Device View currently shows none.
+    /// </summary>
     public static readonly StyledProperty<string?> CaptionProperty = AvaloniaProperty.Register<ChainJunction, string?>(nameof(Caption));
 
-    /// <summary>A bare gap (before the Out card): no port, caption or ladder, only the insertion + and the routed tap.</summary>
+    /// <summary>A bare gap (before the Out card): no MIDI LED, caption or ladder, only the insertion + and the routed tap.</summary>
     public static readonly StyledProperty<bool> IsCompactProperty = AvaloniaProperty.Register<ChainJunction, bool>(nameof(IsCompact));
 
     public static readonly StyledProperty<TimeSpan> LampReleaseProperty = AvaloniaProperty.Register<ChainJunction, TimeSpan>(nameof(LampRelease), TimeSpan.FromMilliseconds(140));
@@ -45,32 +50,73 @@ public sealed class ChainJunction : Control, ICustomHitTest
     /// <summary>What the ladder shows (Settings ▸ Display): the average level with the peak held, or the peak alone.</summary>
     public static readonly StyledProperty<JunctionLevelStyle> LevelStyleProperty = AvaloniaProperty.Register<ChainJunction, JunctionLevelStyle>(nameof(LevelStyle), JunctionLevelStyle.Peak);
 
-    internal const double IconY = 14;
-    internal const double IconSize = 15;
-    internal const double LadderTop = 44;
-    internal const double LadderWidth = 14;
-    internal const double FootHeight = 18;
-    private const double PlusSize = 14;
+    /// <summary>
+    /// Whether a painted <see cref="Caption"/> is drawn above the ladder. The MIDI LED has no caption; its tooltip
+    /// and screen-reader text name MIDI, as they name everything that passes.
+    /// </summary>
+    public static readonly StyledProperty<bool> ShowCaptionsProperty = AvaloniaProperty.Register<ChainJunction, bool>(nameof(ShowCaptions), true);
+
+    /// <summary>The captions' size; the theme sets it from the type ramp.</summary>
+    public static readonly StyledProperty<double> CaptionFontSizeProperty = AvaloniaProperty.Register<ChainJunction, double>(nameof(CaptionFontSize), 10);
+
+    /// <summary>The caption's color; the theme sets it.</summary>
+    public static readonly StyledProperty<IBrush?> CaptionForegroundProperty = AvaloniaProperty.Register<ChainJunction, IBrush?>(nameof(CaptionForeground));
+
+    /// <summary>The ladder's well starts here, about 2 DIP under the cards' header divider.</summary>
+    internal const double LadderTop = 26;
+
+    /// <summary>The routed tap's centre: level with the cards' header midline, in the band above the well.</summary>
+    internal const double RoutedCentreY = 12;
+
+    /// <summary>The ladder's well: two 3-wide columns a pixel apart inside its 1.5 rim (1.5 + 3 + 1 + 3 + 1.5).</summary>
+    internal const double LadderWidth = 10;
+
+    internal const double LadderColumnWidth = 3;
+
+    internal const double LadderRim = 1.5;
+
+    /// <summary>The foot under the well; the MIDI LED is centred in it, level with the cards' footer row (bottom − 10).</summary>
+    internal const double FootHeight = 20;
+
+    /// <summary>The MIDI LED's lens diameter; its socket is <see cref="SocketSize"/>.</summary>
+    internal const double LampSize = 7;
+
+    internal const double SocketSize = 8;
+
+    /// <summary>The inner ring of a lamp where notes cannot pass: TextMuted at this alpha, the lens empty.</summary>
+    internal const double NoNotesRingAlpha = 0.5;
+
+    /// <summary>The + disc's diameter and its pointer target (24 × 24, centred on it).</summary>
+    internal const double PlusSize = 14;
+
+    internal const double PlusTarget = 24;
+
+    /// <summary>How far above the well's bottom the + is centred: over the lower end of the ladder, clear of the LED.</summary>
+    internal const double PlusLift = 12;
+
+    /// <summary>The seam's natural width (the theme's DevicePanel.Gap) and the bare last gap's.</summary>
+    internal const double SeamWidth = 18;
+    internal const double CompactWidth = 16;
+
     private const double RoutedSize = 7;
 
-    private static readonly StreamGeometry MidiPort = StreamGeometry.Parse("M8,2 A6,6 0 1 1 7.99,2 Z M4.8,8.3 H4.9 M5.8,5.6 H5.9 M8,4.6 H8.1 M10.2,5.6 H10.3 M11.2,8.3 H11.3 M7,12 H9");
-
-    private readonly LedLadderMeter _ladder = new() { Mode = MixerMeterMode.PeakRms, MeterWidth = LadderWidth, ColumnWidth = 4, GradientTarget = MeterGradientTarget.Chain, IsHitTestVisible = false };
+    private readonly LedLadderMeter _ladder = new() { Mode = MixerMeterMode.PeakRms, MeterWidth = LadderWidth, ColumnWidth = LadderColumnWidth, RimWidth = LadderRim, GradientTarget = MeterGradientTarget.Chain, IsHitTestVisible = false };
+    private readonly PlusLayer _plusLayer;
     private readonly EventHandler _updated;
     private readonly PropertyChangedEventHandler _changed;
     private JunctionSignal? _subscribed;
     private readonly LedLevels _midi;
     private (bool, double, double, double, double, double, double, bool, bool) _described;
-    private FormattedText? _midiCaption;
-    private FormattedText? _midiCaptionLit;
     private FormattedText? _caption;
     private Cursor? _hand;
     private bool _hovered;
+    private bool _keyboardFocus;
     private Part _over;
 
     static ChainJunction()
     {
-        AffectsRender<ChainJunction>(SignalProperty, IsQuietProperty, InsertCommandProperty, CaptionProperty, IsCompactProperty);
+        AffectsRender<ChainJunction>(SignalProperty, IsQuietProperty, InsertCommandProperty, CaptionProperty, IsCompactProperty, ShowCaptionsProperty,
+            CaptionFontSizeProperty, CaptionForegroundProperty);
         AffectsMeasure<ChainJunction>(IsCompactProperty);
         FocusableProperty.OverrideDefaultValue<ChainJunction>(false);
         ClipToBoundsProperty.OverrideDefaultValue<ChainJunction>(false);
@@ -92,6 +138,10 @@ public sealed class ChainJunction : Control, ICustomHitTest
         };
         LogicalChildren.Add(_ladder);
         VisualChildren.Add(_ladder);
+
+        // The + floats over the ladder, so it is drawn by a layer above it rather than under it in Render.
+        _plusLayer = new PlusLayer(this) { IsHitTestVisible = false };
+        VisualChildren.Add(_plusLayer);
         var insert = new MenuItem { Header = "Insert Device Here" };
         insert.Click += (_, _) => Run(InsertCommand);
         var route = new MenuItem { Header = "Route from Here…" };
@@ -131,16 +181,35 @@ public sealed class ChainJunction : Control, ICustomHitTest
 
     public JunctionLevelStyle LevelStyle { get => GetValue(LevelStyleProperty); set => SetValue(LevelStyleProperty, value); }
 
+    public bool ShowCaptions { get => GetValue(ShowCaptionsProperty); set => SetValue(ShowCaptionsProperty, value); }
+
+    public double CaptionFontSize { get => GetValue(CaptionFontSizeProperty); set => SetValue(CaptionFontSizeProperty, value); }
+
+    public IBrush? CaptionForeground { get => GetValue(CaptionForegroundProperty); set => SetValue(CaptionForegroundProperty, value); }
+
+    /// <summary>The <see cref="Caption"/> as last drawn (null until drawn, or while hidden or empty); for tests.</summary>
+    internal FormattedText? DrawnCaption { get; private set; }
+
+    /// <summary>Where the MIDI LED was last drawn (null until drawn, or on a bare gap); for tests.</summary>
+    internal Point? DrawnLamp { get; private set; }
+
     /// <summary>The ladder showing the signal here.</summary>
     internal LedLadderMeter Ladder => _ladder;
 
-    /// <summary>How lit the MIDI glyph is now: 1 while notes are held, falling to 0 over <see cref="LampRelease"/>.</summary>
+    /// <summary>How lit the MIDI LED is now: 1 while notes are held, falling to 0 over <see cref="LampRelease"/>.</summary>
     internal double LampGlow => _midi.Level(0);
 
     /// <summary>Where the + is (drawn only while hovered or focused) and where the routed tap is, in the seam's coordinates.</summary>
     internal (Rect Plus, Rect Routed) Targets => (PlusRect, RoutedRect);
 
-    internal bool ShowsPlus => InsertCommand is not null && Signal is not null && (_hovered || IsKeyboardFocusWithin);
+    /// <summary>The MIDI LED's centre: the foot's middle, level with the cards' footer row.</summary>
+    internal Point LampCentre => new(Center, Math.Round(Bounds.Height - (FootHeight / 2)));
+
+    /// <summary>
+    /// Whether the + shows: while hovered, or focused from the keyboard (focus-visible). A click's focus does not hold it,
+    /// so it never sticks after the pointer leaves.
+    /// </summary>
+    internal bool ShowsPlus => InsertCommand is not null && Signal is not null && (_hovered || (_keyboardFocus && IsFocused));
 
     /// <summary>What the seam carries now, in words, for its tooltip and screen readers.</summary>
     internal string Describe() => Signal is not { } signal ? string.Empty
@@ -164,13 +233,13 @@ public sealed class ChainJunction : Control, ICustomHitTest
 
     private Rect LadderRect => new(Center - (LadderWidth / 2), LadderTop, LadderWidth, Math.Max(0, Bounds.Height - LadderTop - FootHeight));
 
+    // Over the ladder's lower end on a seam; on the bare last gap, on the foot row where the seams' LEDs sit.
     private Rect PlusRect => IsCompact
-        ? new(Center - (PlusSize / 2), Math.Round((Bounds.Height / 2) - (PlusSize / 2)), PlusSize, PlusSize)
-        : new(Center - (PlusSize / 2), Math.Round(LadderRect.Bottom + (FootHeight / 2) - (PlusSize / 2)), PlusSize, PlusSize);
+        ? new(Center - (PlusSize / 2), LampCentre.Y - (PlusSize / 2), PlusSize, PlusSize)
+        : new(Center - (PlusSize / 2), Math.Round(LadderRect.Bottom - PlusLift - (PlusSize / 2)), PlusSize, PlusSize);
 
-    private Rect RoutedRect => IsCompact
-        ? new(Center - (RoutedSize / 2), Math.Round((Bounds.Height / 2) - PlusSize - RoutedSize), RoutedSize, RoutedSize)
-        : new(Center - (RoutedSize / 2), LadderTop - RoutedSize - 1, RoutedSize, RoutedSize);
+    // On the cards' header midline, in the band above the well; it reserves no room of its own.
+    private Rect RoutedRect => new(Center - (RoutedSize / 2), RoutedCentreY - (RoutedSize / 2), RoutedSize, RoutedSize);
 
     public bool HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
 
@@ -179,7 +248,8 @@ public sealed class ChainJunction : Control, ICustomHitTest
     protected override Size MeasureOverride(Size availableSize)
     {
         _ladder.Measure(Size.Infinity);
-        return new Size(IsCompact ? 16 : 30, 0);
+        _plusLayer.Measure(Size.Infinity);
+        return new Size(IsCompact ? CompactWidth : SeamWidth, 0);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -188,12 +258,18 @@ public sealed class ChainJunction : Control, ICustomHitTest
         var ladder = new Rect(Math.Round((finalSize.Width - LadderWidth) / 2), LadderTop - ConsoleRail.MeterInset, LadderWidth,
             Math.Max(0, finalSize.Height - LadderTop - FootHeight + (2 * ConsoleRail.MeterInset)));
         _ladder.Arrange(ladder);
+        _plusLayer.Arrange(new Rect(finalSize));
         return finalSize;
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == SignalProperty || change.Property == InsertCommandProperty)
+        {
+            _plusLayer?.InvalidateVisual();
+        }
+
         if (change.Property == SignalProperty)
         {
             // Without a junction (the trailing wire of an empty chain) the seam is only drawing: not a tab stop, no menu.
@@ -219,6 +295,10 @@ public sealed class ChainJunction : Control, ICustomHitTest
         {
             _midi.FadeMs = LampRelease.TotalMilliseconds;
         }
+        else if (change.Property == CaptionFontSizeProperty || change.Property == CaptionForegroundProperty || change.Property == CaptionProperty)
+        {
+            _caption = null;
+        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -240,19 +320,15 @@ public sealed class ChainJunction : Control, ICustomHitTest
         base.OnDetachedFromVisualTree(e);
     }
 
-    // The MIDI LED's lit caption is built from its colour once (its bloom comes from Glow); a new colour or glow redraws.
-    private void OnLedColoursChanged(object? sender, EventArgs e)
-    {
-        _midiCaptionLit = null;
-        InvalidateVisual();
-    }
+    // The MIDI LED's lens comes from LedColours and its bloom from Glow, both cached there; a new colour or glow redraws.
+    private void OnLedColoursChanged(object? sender, EventArgs e) => InvalidateVisual();
 
     protected override void OnPointerEntered(PointerEventArgs e)
     {
         base.OnPointerEntered(e);
         ToolTip.SetTip(this, Describe());
         _hovered = true;
-        InvalidateVisual();
+        Redraw();
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -270,7 +346,7 @@ public sealed class ChainJunction : Control, ICustomHitTest
                 Part.Clip => "Clipped: click to clear",
                 _ => Describe(),
             });
-            InvalidateVisual();
+            Redraw();
         }
     }
 
@@ -280,7 +356,7 @@ public sealed class ChainJunction : Control, ICustomHitTest
         _hovered = false;
         _over = Part.None;
         Cursor = Cursor.Default;
-        InvalidateVisual();
+        Redraw();
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -325,13 +401,22 @@ public sealed class ChainJunction : Control, ICustomHitTest
     protected override void OnGotFocus(FocusChangedEventArgs e)
     {
         base.OnGotFocus(e);
-        InvalidateVisual();
+        _keyboardFocus = e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional;
+        Redraw();
     }
 
     protected override void OnLostFocus(FocusChangedEventArgs e)
     {
         base.OnLostFocus(e);
+        _keyboardFocus = false;
+        Redraw();
+    }
+
+    // The seam and the + layer above its ladder: whatever shows or moves the + redraws both.
+    private void Redraw()
+    {
         InvalidateVisual();
+        _plusLayer.InvalidateVisual();
     }
 
     private void Run(ICommand? command)
@@ -354,7 +439,7 @@ public sealed class ChainJunction : Control, ICustomHitTest
             return Part.Routed;
         }
 
-        if (ShowsPlus && PlusRect.Inflate(3).Contains(point))
+        if (ShowsPlus && PlusRect.Inflate((PlusTarget - PlusSize) / 2).Contains(point))
         {
             return Part.Plus;
         }
@@ -384,66 +469,70 @@ public sealed class ChainJunction : Control, ICustomHitTest
             return;
         }
 
+        DrawnLamp = null;
+        DrawnCaption = null;
         if (IsCompact)
         {
-            DrawTapAndPlus(context, signal);
+            DrawTap(context, signal);
             return;
         }
 
-        // The MIDI port: lit with a soft bloom while notes are held, dim when idle, faint where notes cannot pass.
-        var icon = new Point(center, IconY);
-        var step = signal.CanCarryNotes ? _midi.Step(0) : 0;
-        var glow = step / (double)LedLevels.Steps;
-        if (glow > 0.01)
+        if (ShowCaptions && Caption is { Length: > 0 } text && !signal.IsRouted)
         {
-            if (Glow.Bloom(LedColours.Midi, Palette.GlowAlpha * 1.1) is { } bloom)
+            // On the cards' header midline, above the well; a routed tap owns that spot, and its tooltip names the signal.
+            _caption ??= Text(text.ToUpperInvariant(), CaptionBrush, CaptionFontSize);
+            context.DrawText(_caption, new Point(center - Math.Round(_caption.Width / 2), Math.Max(0, Math.Round(RoutedCentreY - (_caption.Height / 2)))));
+            DrawnCaption = _caption;
+        }
+
+        // The LED always shows, hovered and focused too; the + floats over the ladder's lower end, above it.
+        var step = signal.CanCarryNotes ? _midi.Step(0) : 0;
+        DrawMidiLamp(context, LampCentre, step, signal.CanCarryNotes, new Rect(Bounds.Size));
+        DrawnLamp = LampCentre;
+        DrawTap(context, signal);
+    }
+
+    /// <summary>
+    /// Draws the round MIDI LED at <paramref name="centre"/>, <paramref name="step"/> of the way lit: its bloom (from
+    /// <see cref="Glow"/>, so the LED glow setting reaches it, clipped to <paramref name="clip"/> so it never spills onto
+    /// the cards and falling off inside the seam's half-width), a dark socket, and the lens in the MIDI colour. Where notes
+    /// cannot pass the socket holds an empty lens inside a muted ring.
+    /// Shared with the Display settings' preview so the two always look alike.
+    /// </summary>
+    internal static void DrawMidiLamp(DrawingContext context, Point centre, int step, bool canCarryNotes, Rect clip)
+    {
+        var radius = LampSize / 2;
+        var socket = SocketSize / 2;
+        var glow = canCarryNotes ? step / (double)LedLevels.Steps : 0;
+        if (glow > 0.01 && Glow.Bloom(LedColours.Midi, Palette.GlowAlpha * 1.1) is { } bloom)
+        {
+            using (context.PushClip(clip))
+            using (context.PushOpacity(glow))
             {
-                using (context.PushOpacity(glow))
-                {
-                    context.DrawEllipse(bloom, null, icon, IconSize * 1.1, IconSize * 1.1);
-                }
+                // An ellipse whose gradient reaches nothing at the seam's half-width (less half a pixel), so even at
+                // glow strength 2 the light fades out inside the seam instead of being cut at the cards' edges.
+                var reach = radius + (Glow.Reach * 2);
+                var across = Math.Min(reach, (clip.Width / 2) - 0.5);
+                context.DrawEllipse(bloom, null, centre, across, reach);
             }
         }
 
-        var pen = glow > 0.01
-            ? LedColours.MidiPen(step)
-            : ConsolePaint.Pen(ConsolePaint.Alpha(Palette.TextMuted, signal.CanCarryNotes ? 0.75 : 0.35), 1.3, PenLineCap.Round);
-        var k = IconSize / 16;
-        using (context.PushTransform(Matrix.CreateScale(k, k) * Matrix.CreateTranslation(icon.X - (8 * k), icon.Y - (7.5 * k))))
+        context.DrawEllipse(ConsolePaint.Brush(Palette.Well), ConsolePaint.Pen(ConsolePaint.Alpha(ConsolePaint.Black, 0.55)), centre, socket, socket);
+        if (!canCarryNotes)
         {
-            context.DrawGeometry(null, pen, MidiPort);
-        }
-
-        var lit = glow > 0.5;
-        var caption = lit
-            ? _midiCaptionLit ??= Text("MIDI", LedColours.MidiCaptionBrush, 7.5)
-            : _midiCaption ??= Text("MIDI", Palette.TextMuted, 7.5);
-        context.DrawText(caption, new Point(center - Math.Round(caption.Width / 2), IconY + 10));
-
-        DrawTapAndPlus(context, signal);
-        var ladder = LadderRect;
-        if (ShowsPlus)
-        {
-            // The + (drawn with the tap) takes the chevron's place.
+            context.DrawEllipse(null, ConsolePaint.Pen(ConsolePaint.Alpha(Palette.TextMuted, NoNotesRingAlpha), 1), centre, radius - 1, radius - 1);
             return;
         }
 
-        if (Caption is { Length: > 0 } text)
+        context.DrawEllipse(LedColours.MidiLamp(step), null, centre, radius - 0.5, radius - 0.5);
+        if (step == LedLevels.Steps)
         {
-            _caption ??= Text(text.ToUpperInvariant(), Palette.TextMuted, 8);
-            context.DrawText(_caption, new Point(center - Math.Round(_caption.Width / 2), ladder.Bottom + 5));
-        }
-        else
-        {
-            // The flow chevron: the signal goes on to the right.
-            var cy = ladder.Bottom + 9;
-            var chevron = ConsolePaint.Pen(Palette.TextMuted, 1.2, PenLineCap.Round);
-            context.DrawLine(chevron, new Point(center - 3, cy - 4), new Point(center + 2, cy));
-            context.DrawLine(chevron, new Point(center + 2, cy), new Point(center - 3, cy + 4));
+            // A lit lens's specular, as on the gain LEDs.
+            context.DrawEllipse(ConsolePaint.Brush(ConsolePaint.Alpha(ConsolePaint.White, 0.55)), null, new Point(centre.X - 0.9, centre.Y - 1), 1, 0.8);
         }
     }
 
-    private void DrawTapAndPlus(DrawingContext context, JunctionSignal signal)
+    private void DrawTap(DrawingContext context, JunctionSignal signal)
     {
         // The routed tap: the signal is also taken from here.
         if (signal.IsRouted)
@@ -456,7 +545,10 @@ public sealed class ChainJunction : Control, ICustomHitTest
                 context.DrawEllipse(null, ConsolePaint.Pen(Palette.Accent), mark.Center, (mark.Width / 2) + 2.5, (mark.Height / 2) + 2.5);
             }
         }
+    }
 
+    private void DrawPlus(DrawingContext context)
+    {
         if (ShowsPlus)
         {
             var plus = PlusRect;
@@ -468,7 +560,15 @@ public sealed class ChainJunction : Control, ICustomHitTest
         }
     }
 
-    private static FormattedText Text(string text, Color color, double size) => Text(text, ConsolePaint.Brush(color), size);
+    // Draws the + above the ladder (a later visual child than it); not hit-testable, the junction takes the pointer.
+    private sealed class PlusLayer(ChainJunction owner) : Control
+    {
+        public override void Render(DrawingContext context) => owner.DrawPlus(context);
+
+        protected override Size MeasureOverride(Size availableSize) => default;
+    }
+
+    private IBrush CaptionBrush => CaptionForeground ?? ConsolePaint.Brush(Palette.TextSecondary);
 
     private static FormattedText Text(string text, IBrush brush, double size) =>
         new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, ConsolePaint.Typeface("Font.Ui", FontWeight.SemiBold), size, brush);

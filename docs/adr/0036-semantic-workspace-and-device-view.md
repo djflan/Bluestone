@@ -139,3 +139,26 @@ This amends §Design tokens. R6 adds a shared custom control library: `SquareKey
 They use the tokens like any other view. One exception to the token rule: meter colours are a user preference (the
 signal gradient in Settings ▸ Display), applied at runtime through `Theme/MeterGradient` rather than read from
 `Tokens.axaml`. The clip lamp stays a fixed token colour.
+
+## Note (2026-11-29): minimal chrome
+
+The minimal-UI work changes the desktop layer's reflection of this model, not the model:
+
+- **No border rails.** The rails and their icons are gone. A hidden Inspector or Browser leaves no strip and comes
+  back from its toggle at the left or right end of the status line, its shortcut (I, Shift+B), or, for the Inspector,
+  View ▸ Inspector. The Mixer comes back from the top bar's **Mixer** toggle or Window ▸ Mixer. The **Collapse to
+  Rail** actions on the Device View and Mixer menus are removed; a Device View is a detail tab, a detached window
+  (**Detach to Window**, **Dock**), or closed. `WorkspaceViewModel` still keeps `LeftRail`, `RightRail`, the
+  Collapsed placement, and `IsAwaitingDisplay`, but no view shows the rails.
+- **Collapsed Device Views dock on restore.** Since there is no rail to show them, a Device View that an older layout
+  saved as collapsed, or whose detached window's display is missing (`IsAwaitingDisplay`), is docked as a detail tab
+  instead of shown as a rail icon. The awaiting view is still saved as detached with its bounds and is detached again
+  when its display returns. Showing the Device View (E) brings a collapsed view back before a detached one. This
+  supersedes the "rail icon" wording in Local layout state above.
+- **Earlier wording.** The border rails in Semantic regions, "collapsed to the rail" in Device View instances, and
+  "they get docking, rails, detaching" in Consequences describe the layout before this note; read them with it.
+- **Fixed side regions.** The Inspector and Browser are docked at one fixed, equal width (`Width.SidePane`, 240 DIP)
+  and run the full height down to the status line. Their inner-edge resize handles are removed; `LeftExtent` and
+  `RightExtent` are still saved and loaded but no longer applied. The detail region still resizes by its top edge.
+- **Transport in the center column.** The transport is the footer of the center column, between the side regions,
+  one row high (`Height.TransportBar`, 44 DIP). It never wraps; controls that don't fit move into a **More** flyout.

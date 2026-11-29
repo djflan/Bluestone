@@ -17,60 +17,23 @@
     </DataTemplate>
   </Window.DataTemplates>
   <Window.Resources>
-    <!-- A collapsed or detached view on a border rail: an icon and its name running up the rail. Click to open it docked. -->
-    <DataTemplate x:Key="RailItem" x:DataType="vm:WorkspaceView">
-      <Button Classes="railItem" Classes.open="{Binding IsDocked}" Classes.detached="{Binding IsDetached}" Classes.awaiting="{Binding IsAwaitingDisplay}"
-              Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding Title}" AutomationProperties.Name="{Binding RailLabel}">
-        <StackPanel Spacing="8">
-          <PathIcon Classes="stroke" Data="{Binding Kind, Converter={x:Static theme:WorkspaceIconConverter.Instance}}" />
-          <LayoutTransformControl>
-            <LayoutTransformControl.LayoutTransform>
-              <RotateTransform Angle="-90" />
-            </LayoutTransformControl.LayoutTransform>
-            <TextBlock Text="{Binding RailLabel}" />
-          </LayoutTransformControl>
-        </StackPanel>
-        <Button.ContextMenu>
-          <ContextMenu>
-            <MenuItem Header="Dock" Command="{Binding DockCommand}" />
-            <MenuItem Header="Detach to Window" Command="{Binding DetachCommand}" IsVisible="{Binding CanDetach}" />
-            <MenuItem Header="Close" Command="{Binding CloseCommand}" IsVisible="{Binding CanClose}" />
-          </ContextMenu>
-        </Button.ContextMenu>
-      </Button>
-    </DataTemplate>
   </Window.Resources>
   <Panel>
   <DockPanel>
   <!-- The window's menu, shown here where the platform has no menu bar of its own (Windows, most Linux desktops). -->
-  <NativeMenuBar x:Name="MenuBar" DockPanel.Dock="Top" Background="{StaticResource Surface.Chrome}" />
-  <Grid RowDefinitions="Auto,*,Auto,Auto">
+  <NativeMenuBar x:Name="MenuBar" DockPanel.Dock="Top" Background="{StaticResource Surface.Base}" />
+  <Grid RowDefinitions="Auto,*,Auto">
 
     <!-- Top bar (Machined): the project's name, then glyph tools in recessed gutters; settings and panic at the right. -->
     <Border Grid.Row="0" Classes="bar topBar">
       <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="14,0">
         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,18,0">
           <TextBlock Classes="projectTitle" Text="{Binding ProjectName}" />
-          <TextBlock Classes="projectState" Text="edited" IsVisible="{Binding IsDirty}" />
+          <TextBlock Classes="projectState" Classes.dirty="{Binding IsDirty}" Text="edited" AutomationProperties.Name="Unsaved changes" />
         </StackPanel>
         <StackPanel x:Name="WorkspaceTools" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
           <controls:GutterPanel Classes="toolGutter">
             <StackPanel Orientation="Horizontal">
-              <ToggleButton x:Name="InspectorButton" Classes="tool glyph" IsChecked="{Binding IsInspectorVisible}" ToolTip.Tip="Show or hide the inspector (I; Enter to toggle)"
-                            AutomationProperties.Name="Inspector" AutomationProperties.HelpText="Press Enter to toggle. Shortcut: I.">
-                <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Inspector}" />
-                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Inspector}" />
-                </controls:LedFade>
-              </ToggleButton>
-              <ToggleButton x:Name="BrowserButton" Classes="tool glyph" IsChecked="{Binding Workspace.Browser.IsDocked, Mode=OneWay}" Command="{Binding Workspace.Browser.ToggleCommand}"
-                            ToolTip.Tip="Show or hide the Browser (Shift+B; Enter to toggle)" AutomationProperties.Name="Browser"
-                            AutomationProperties.HelpText="Press Enter to toggle. Shortcut: Shift+B.">
-                <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Browser}" />
-                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Browser}" />
-                </controls:LedFade>
-              </ToggleButton>
               <ToggleButton x:Name="MixerButton" Classes="tool glyph" IsChecked="{Binding Workspace.Mixer.IsDocked, Mode=OneWay}" Command="{Binding Workspace.Mixer.ToggleCommand}"
                             ToolTip.Tip="Show or hide the track mixer (Enter to toggle)" AutomationProperties.Name="Mixer"
                             AutomationProperties.HelpText="Press Enter to toggle.">
@@ -119,23 +82,21 @@
     </Border>
 
     <!--
-      Workspace (ADR 0036): border rails for collapsed views, the inspector's region on the left, the Browser's on the right,
-      and the arranger over the detail region (Device Views and editors) in the middle. Docked tools push the rest aside.
+      Workspace (ADR 0036): the inspector's region on the left, the Browser's on the right, and the arranger over the detail
+      region (Device Views and editors) in the middle, with the transport as its footer. Docked tools run the full height,
+      past the transport; a hidden one leaves no strip behind and comes back from the status bar's toggles or the View menu. Columns 0 and 4 are empty: no border rails.
     -->
-    <Grid x:Name="WorkspaceGrid" Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto">
-
-      <Border x:Name="LeftRail" Grid.Column="0" Classes="rail left" IsVisible="{Binding Workspace.LeftRail.Count}">
-        <ItemsControl ItemsSource="{Binding Workspace.LeftRail}" ItemTemplate="{StaticResource RailItem}" />
-      </Border>
+    <Grid x:Name="WorkspaceGrid" Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" RowDefinitions="*,Auto">
 
       <!-- Inspector -->
-      <Panel x:Name="InspectorDock" Grid.Column="1" Width="{Binding Workspace.LeftExtent}" IsVisible="{Binding IsInspectorVisible}" ZIndex="1">
+      <Panel x:Name="InspectorDock" Grid.Column="1" Grid.RowSpan="2" Width="{StaticResource Width.SidePane}" IsVisible="{Binding IsInspectorVisible}" ZIndex="1">
       <Border Classes="pane" BorderBrush="{StaticResource Line.Divider}" BorderThickness="0,0,1,0">
         <Grid RowDefinitions="Auto,*">
         <Border Classes="dockHeader">
-          <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Classes="dockTitle" Text="INSPECTOR" />
-            <Button Grid.Column="1" Classes="tool small" Command="{Binding Workspace.Inspector.CollapseCommand}" ToolTip.Tip="Collapse to the rail (I)" AutomationProperties.Name="Collapse inspector">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <PathIcon Classes="stroke dockGlyph" Data="{StaticResource Icon.Inspector}" />
+            <TextBlock Grid.Column="1" Classes="dockTitle" Text="Inspector" />
+            <Button Grid.Column="2" Classes="tool small" Command="{Binding Workspace.Inspector.CollapseCommand}" ToolTip.Tip="Hide the inspector (I)" AutomationProperties.Name="Collapse inspector">
               <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" />
             </Button>
           </Grid>
@@ -143,8 +104,6 @@
         <views:InspectorView x:Name="InspectorContent" Grid.Row="1" />
         </Grid>
       </Border>
-      <controls:ResizeHandle Edge="Left" Extent="{Binding Workspace.LeftExtent}" Width="6" Margin="0,0,-3,0" HorizontalAlignment="Right"
-                             AutomationProperties.Name="Resize inspector" />
       </Panel>
 
       <!-- Arrangement above, the detail region below -->
@@ -155,7 +114,7 @@
           <Border x:Name="TrackViewHeader" Grid.ColumnSpan="2" Classes="header">
             <Grid ColumnDefinitions="252,*,Auto">
               <StackPanel Orientation="Horizontal" Spacing="2" Margin="8,0" VerticalAlignment="Center">
-                <TextBlock Text="Tracks" Classes="title" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Text="Tracks" Classes="trackListTitle" VerticalAlignment="Center" />
                 <Button Classes="tool" Command="{Binding AddTrackCommand}" ToolTip.Tip="New track (Ctrl/Cmd+T)" AutomationProperties.Name="New track">
                   <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" Width="13" Height="13" />
                 </Button>
@@ -238,7 +197,7 @@
                       </ContextMenu>
                     </Grid.ContextMenu>
                     <Border Height="{x:Static vm:TrackViewModel.TrackRowHeight}" BorderBrush="{StaticResource Line.Edge}" BorderThickness="0,0,0,1">
-                    <Grid ColumnDefinitions="3,24,Auto,*,Auto" AutomationProperties.Name="{Binding Name}"
+                    <Grid ColumnDefinitions="3,24,Auto,*,Auto" Background="Transparent" AutomationProperties.Name="{Binding Name}"
                           Margin="{Binding Indent, Converter={x:Static theme:IndentConverter.Instance}}">
                       <Border Background="{Binding ColorIndex, Converter={x:Static theme:TrackBrushConverter.Instance}}" />
                       <TextBlock Grid.Column="1" Text="{Binding Number}" Classes="trackNumber" />
@@ -253,7 +212,7 @@
                       </Border>
                       <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="2" Margin="0,0,4,0" Classes.mutedByGroup="{Binding IsMutedByGroup}">
                         <TextBox Classes="inline trackName" Text="{Binding Name, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Track name" />
-                        <StackPanel Orientation="Horizontal" Spacing="4" ToolTip.Tip="{Binding RouteText}" AutomationProperties.Name="{Binding HealthText}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" Classes="trackStatus" Classes.ready="{Binding IsReady}" ToolTip.Tip="{Binding RouteText}" AutomationProperties.Name="{Binding HealthText}">
                           <PathIcon Data="{StaticResource Icon.Check}" Width="8" Height="8" Foreground="{StaticResource State.Success}" IsVisible="{Binding IsReady}" />
                           <PathIcon Data="{StaticResource Icon.Warning}" Width="8" Height="8" Foreground="{StaticResource State.Warning}" IsVisible="{Binding NeedsAttention}" />
                           <PathIcon Data="{StaticResource Icon.Offline}" Width="8" Height="8" Foreground="{StaticResource Track.Offline}" IsVisible="{Binding IsOffline}" />
@@ -356,7 +315,7 @@
             <Grid Margin="{StaticResource Inset.Header}">
               <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
-                <RowDefinition Height="*" MinHeight="{StaticResource Height.Compact}" MaxHeight="{StaticResource Height.Header}" />
+                <RowDefinition Height="*" MinHeight="{StaticResource Height.Compact}" MaxHeight="{StaticResource Size.EmptyStateIcon}" />
                 <RowDefinition Height="*" MinHeight="{StaticResource Space.XXS}" MaxHeight="{StaticResource Space.L}" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" MinHeight="{StaticResource Space.XXS}" MaxHeight="{StaticResource Space.L}" />
@@ -365,7 +324,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
               </Grid.RowDefinitions>
-              <Viewbox Grid.Row="1" Width="{StaticResource Height.Header}" HorizontalAlignment="Center">
+              <Viewbox Grid.Row="1" Width="{StaticResource Size.EmptyStateIcon}" HorizontalAlignment="Center">
                 <PathIcon Classes="stroke" Data="{StaticResource Icon.PianoRoll}" Width="{StaticResource Icon.SizeLarge}" Height="{StaticResource Icon.SizeLarge}"
                           Foreground="{StaticResource Line.BorderStrong}" />
               </Viewbox>
@@ -391,9 +350,9 @@
                                IsVisible="{Binding IsEditorVisible}" AutomationProperties.Name="Resize the detail region" />
 
         <!-- Lower pane header: tabs and the active editor's tools -->
-        <Border x:Name="EditorHeader" Grid.Row="2" Classes="header" BorderThickness="0,1,0,1">
-          <Grid ColumnDefinitions="Auto,*,Auto" Height="32">
-            <controls:GutterPanel Classes="tabGutter" Margin="14,0,0,0">
+        <Border x:Name="EditorHeader" Grid.Row="2" Classes="header editorHeader" BorderThickness="0,1,0,1">
+          <Grid ColumnDefinitions="Auto,*,Auto" Classes="editorTabRow">
+            <controls:GutterPanel Classes="tabGutter" Margin="8,0,0,0">
             <StackPanel Orientation="Horizontal">
               <!-- Docked Device Views, each its own tab; "+" opens another that follows the selection. -->
               <ItemsControl x:Name="DeviceTabs" ItemsSource="{Binding Workspace.DetailTabs}">
@@ -414,7 +373,6 @@
                       <RadioButton.ContextMenu>
                         <ContextMenu>
                           <MenuItem Header="Detach to Window" Command="{Binding DetachCommand}" />
-                          <MenuItem Header="Collapse to Rail" Command="{Binding CollapseCommand}" />
                           <MenuItem Header="Close" Command="{Binding CloseCommand}" />
                         </ContextMenu>
                       </RadioButton.ContextMenu>
@@ -617,64 +575,33 @@
         </Panel>
       </Grid>
 
-      <!-- Browser -->
-      <Panel x:Name="BrowserDock" Grid.Column="3" Width="{Binding Workspace.RightExtent}" IsVisible="{Binding Workspace.Browser.IsDocked}" ZIndex="1">
-        <Border Classes="pane" BorderBrush="{StaticResource Line.Divider}" BorderThickness="1,0,0,0">
-          <Grid RowDefinitions="Auto,*">
-            <Border Classes="dockHeader">
-              <Grid ColumnDefinitions="*,Auto,Auto">
-                <TextBlock Classes="dockTitle" Text="BROWSER" />
-                <Button Grid.Column="1" Classes="tool small" Command="{Binding Workspace.Browser.DetachCommand}" ToolTip.Tip="Detach to its own window" AutomationProperties.Name="Detach Browser">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
-                </Button>
-                <Button Grid.Column="2" Classes="tool small" Command="{Binding Workspace.Browser.CollapseCommand}" ToolTip.Tip="Collapse to the rail (Shift+B)" AutomationProperties.Name="Collapse Browser">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronRight}" />
-                </Button>
-              </Grid>
-            </Border>
-            <views:BrowserView x:Name="DockedBrowser" Grid.Row="1" DataContext="{Binding Browser}" />
-          </Grid>
-        </Border>
-        <controls:ResizeHandle Edge="Right" Extent="{Binding Workspace.RightExtent}" Width="6" Margin="-3,0,0,0" HorizontalAlignment="Left"
-                               AutomationProperties.Name="Resize Browser" />
-      </Panel>
-
-      <Border x:Name="RightRail" Grid.Column="4" Classes="rail right" IsVisible="{Binding Workspace.RightRail.Count}">
-        <ItemsControl ItemsSource="{Binding Workspace.RightRail}" ItemTemplate="{StaticResource RailItem}" />
-      </Border>
-    </Grid>
-
-    <!-- Settings sits above the unchanged workspace, anchored to the control bar's Settings button. -->
-    <views:SettingsView x:Name="SettingsHost" Grid.Row="1" IsVisible="False"
-                        Width="{StaticResource Width.SettingsPopover}" MaxHeight="{StaticResource Height.SettingsPopover}"
-                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="{StaticResource Inset.SettingsPopover}" />
-
-    <!--
-      Transport (Machined): the loop in its well at the left; then the time readout in its own inset well, one recessed
-      gutter of plain glyphs (lit aqua when on, record red), and tempo and signature wells; the click and keyboard last.
-    -->
-    <Border x:Name="TransportBar" Grid.Row="2" Classes="bar transportBar">
-      <Grid ColumnDefinitions="Auto,*,Auto,*" Margin="16,0">
-        <controls:RecessedWell Classes="field loop" IsVisible="{Binding #LoopFields.IsVisible}">
-          <StackPanel x:Name="LoopFields" Classes.loopOff="{Binding !Loop.IsEnabled}">
-            <TextBlock Text="LOOP" Classes="fieldLabel" />
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <TextBox x:Name="LoopStartBox" Classes="lcd field" Text="{Binding Loop.StartText, Mode=OneWay}" Width="58" PlaceholderText="–"
-                       ToolTip.Tip="Loop start as bar.beat.tick. Type a position; the length stays." AutomationProperties.Name="Loop start" />
-              <TextBlock Text="+" Classes="fieldValue dim" />
-              <TextBox x:Name="LoopLengthBox" Classes="lcd field" Text="{Binding Loop.LengthText, Mode=OneWay}" Width="58" PlaceholderText="–"
-                       ToolTip.Tip="Loop length as bars.beats.ticks (or ticks with a t suffix). The start stays." AutomationProperties.Name="Loop length" />
+      <!--
+        Transport (Machined), the center column's footer: the side panes run past it down to the status line. It is always one row:
+        what doesn't fit moves, in order, into the More (⋯) flyout at its right end; it never wraps. The loop in its well first; then the time readout in its own inset well, one
+        recessed gutter of plain glyphs (lit aqua when on, record red), and tempo and signature wells; the click, input activity and keyboard last.
+      -->
+      <Border x:Name="TransportBar" Grid.Row="1" Grid.Column="2" Classes="bar transportBar">
+        <Grid x:Name="TransportFooter" ColumnDefinitions="*,Auto" Classes="transportFooter">
+        <StackPanel x:Name="TransportControls" Classes="transportRow">
+          <controls:RecessedWell x:Name="LoopWell" Classes="field loop">
+            <StackPanel x:Name="LoopFields" Classes.loopOff="{Binding !Loop.IsEnabled}">
+              <TextBlock Text="Loop" Classes="fieldLabel" />
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBox x:Name="LoopStartBox" Classes="lcd field" Text="{Binding Loop.StartText, Mode=OneWay}" Width="58" PlaceholderText="–"
+                         ToolTip.Tip="Loop start as bar.beat.tick. Type a position; the length stays." AutomationProperties.Name="Loop start" />
+                <TextBlock Text="+" Classes="fieldValue dim" />
+                <TextBox x:Name="LoopLengthBox" Classes="lcd field" Text="{Binding Loop.LengthText, Mode=OneWay}" Width="58" PlaceholderText="–"
+                         ToolTip.Tip="Loop length as bars.beats.ticks (or ticks with a t suffix). The start stays." AutomationProperties.Name="Loop length" />
+              </StackPanel>
             </StackPanel>
-          </StackPanel>
-        </controls:RecessedWell>
+          </controls:RecessedWell>
 
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
           <!-- The time readout: position large, elapsed time under its label at the right. -->
           <controls:RecessedWell Classes="timeWell" Radius="4">
             <Grid ColumnDefinitions="Auto,Auto" VerticalAlignment="Center">
               <TextBlock Text="{Binding PositionText}" Classes="lcd position" AutomationProperties.Name="Position in bars, beats, and ticks" />
-              <StackPanel Grid.Column="1" Margin="20,0,0,0" VerticalAlignment="Center">
-                <TextBlock Text="BARS" Classes="fieldLabel" HorizontalAlignment="Right" />
+              <StackPanel Grid.Column="1" Margin="{StaticResource Inset.TimeWellGap}" VerticalAlignment="Center">
+                <TextBlock Text="Bars" Classes="fieldLabel" HorizontalAlignment="Right" />
                 <TextBlock Text="{Binding TimeText}" Classes="lcd elapsed" HorizontalAlignment="Right" AutomationProperties.Name="Elapsed time" />
               </StackPanel>
             </Grid>
@@ -718,22 +645,21 @@
             </StackPanel>
           </controls:GutterPanel>
 
+          <!-- Tempo and signature: their values say what they are; the names are their tooltips and accessible names. -->
           <controls:RecessedWell Classes="field">
-            <StackPanel>
-              <TextBlock Text="TEMPO" Classes="fieldLabel" />
+            <StackPanel VerticalAlignment="Center">
               <TextBox x:Name="TempoBox" Classes="lcd field" Text="{Binding TempoText, Mode=OneWay}" Width="56"
                        ToolTip.Tip="Tempo in BPM. Click to type a new tempo." AutomationProperties.Name="Tempo" />
             </StackPanel>
           </controls:RecessedWell>
-          <controls:RecessedWell Classes="field">
-            <StackPanel>
-              <TextBlock Text="SIG" Classes="fieldLabel" />
+          <controls:RecessedWell x:Name="MeterWell" Classes="field">
+            <StackPanel VerticalAlignment="Center">
               <TextBox x:Name="MeterBox" Classes="lcd field" Text="{Binding MeterText, Mode=OneWay}" Width="38"
                        ToolTip.Tip="Time signature. Click to type, e.g. 3/4." AutomationProperties.Name="Time signature" />
             </StackPanel>
           </controls:RecessedWell>
 
-          <controls:GutterPanel Classes="transport">
+          <controls:GutterPanel x:Name="ModeGutter" Classes="transport">
             <StackPanel Orientation="Horizontal">
               <ToggleButton Classes="mode" IsChecked="{Binding IsMetronomeEnabled, Mode=OneWay}" Command="{Binding ToggleMetronomeCommand}" ToolTip.Tip="Metronome click (K)" AutomationProperties.Name="Metronome">
                 <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
@@ -750,17 +676,18 @@
             </StackPanel>
           </controls:GutterPanel>
 
-          <!-- MIDI input activity: the IN glyph lights while notes arrive. -->
-          <StackPanel VerticalAlignment="Center" Spacing="3" ToolTip.Tip="MIDI input activity">
-            <controls:LedFade x:Name="InputActivityLamp" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding HasInputActivity}" HorizontalAlignment="Center">
+          <!-- MIDI input activity: the lamp lights while notes arrive. -->
+          <StackPanel x:Name="InputActivity" VerticalAlignment="Center" ToolTip.Tip="MIDI input activity">
+            <!-- Announced by name with its state (LedFade's peer: "Active" or "Idle"). -->
+            <controls:LedFade x:Name="InputActivityLamp" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding HasInputActivity}" HorizontalAlignment="Center"
+                              AutomationProperties.Name="MIDI input activity">
               <Ellipse Width="7" Height="7" Fill="{StaticResource Transport.InputIdle}" />
               <Ellipse Width="7" Height="7" Fill="{StaticResource Transport.InputActive}" />
             </controls:LedFade>
-            <TextBlock Text="IN" Classes="fieldLabel" HorizontalAlignment="Center" />
           </StackPanel>
 
           <!-- Computer keyboard: play and record notes from the keyboard. -->
-          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+          <StackPanel x:Name="KeysGroup" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                       DataContext="{Binding Keyboard}" x:DataType="vm:ComputerKeyboardViewModel"
                       IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}">
             <controls:GutterPanel Classes="transport">
@@ -775,7 +702,7 @@
                 </ToggleButton>
               </StackPanel>
             </controls:GutterPanel>
-            <Border Classes="keysReadout" Classes.on="{Binding IsEnabled}" AutomationProperties.Name="Computer keyboard octave and velocity">
+            <Border x:Name="KeysReadout" Classes="keysReadout" Classes.on="{Binding IsEnabled}" AutomationProperties.Name="Computer keyboard octave and velocity">
               <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsSounding}" VerticalAlignment="Center">
                   <Ellipse Classes="keysActivity" />
@@ -801,20 +728,86 @@
             </Border>
           </StackPanel>
         </StackPanel>
-      </Grid>
-    </Border>
+
+        <!-- More: what doesn't fit the one row, in its original order, one keyboard-reachable step away. -->
+        <controls:GutterPanel x:Name="TransportMoreGutter" Grid.Column="1" Classes="transport" IsVisible="False">
+          <StackPanel Orientation="Horizontal">
+            <Button x:Name="TransportMore" Classes="more" ToolTip.Tip="More transport controls" AutomationProperties.Name="More transport controls">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" Width="16" Height="16" />
+              <Button.Flyout>
+                <Flyout Placement="TopEdgeAlignedRight" ShowMode="Standard" Opened="OnTransportMoreOpened" Closed="OnTransportMoreClosed">
+                  <StackPanel x:Name="TransportOverflow" Classes="transportRow overflow" />
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+          </StackPanel>
+        </controls:GutterPanel>
+        </Grid>
+      </Border>
+
+      <!-- Settings sits above the unchanged workspace, anchored to the control bar's Settings button and clear of the transport. -->
+      <views:SettingsView x:Name="SettingsHost" Grid.ColumnSpan="5" ZIndex="2" IsVisible="False"
+                          Width="{StaticResource Width.SettingsPopover}" MaxHeight="{StaticResource Height.SettingsPopover}"
+                          HorizontalAlignment="Right" VerticalAlignment="Top" Margin="{StaticResource Inset.SettingsPopover}" />
+
+      <!-- Browser -->
+      <Panel x:Name="BrowserDock" Grid.Column="3" Grid.RowSpan="2" Width="{StaticResource Width.SidePane}" IsVisible="{Binding Workspace.Browser.IsDocked}" ZIndex="1">
+        <Border Classes="pane" BorderBrush="{StaticResource Line.Divider}" BorderThickness="1,0,0,0">
+          <Grid RowDefinitions="Auto,*">
+            <Border Classes="dockHeader">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                <PathIcon Classes="stroke dockGlyph" Data="{StaticResource Icon.Browser}" />
+                <TextBlock Grid.Column="1" Classes="dockTitle" Text="Browser" />
+                <Button Grid.Column="2" Classes="tool small" Command="{Binding Workspace.Browser.DetachCommand}" ToolTip.Tip="Detach to its own window" AutomationProperties.Name="Detach Browser">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+                </Button>
+                <Button Grid.Column="3" Classes="tool small" Command="{Binding Workspace.Browser.CollapseCommand}" ToolTip.Tip="Hide the Browser (Shift+B)" AutomationProperties.Name="Collapse Browser">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronRight}" />
+                </Button>
+              </Grid>
+            </Border>
+            <views:BrowserView x:Name="DockedBrowser" Grid.Row="1" DataContext="{Binding Browser}" />
+          </Grid>
+        </Border>
+      </Panel>
+    </Grid>
 
     <!-- Status bar -->
-    <Border Grid.Row="3" Background="{StaticResource Surface.Chrome}" BorderBrush="{StaticResource Line.Divider}" BorderThickness="0,1,0,0" Height="22">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="10,0">
-        <TextBlock Text="{Binding OutputsText}" Classes="muted" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="1" Classes="muted" VerticalAlignment="Center" Margin="16,0,0,0"
-                   Text="{Binding SelectedInput.Name, StringFormat='MIDI in: {0}', FallbackValue=''}" />
+    <Border x:Name="StatusBar" Grid.Row="2" Classes="statusBar">
+      <ToolTip.Tip>
+        <StackPanel>
+          <TextBlock Text="{Binding OutputsText, StringFormat='MIDI outputs: {0}'}" />
+          <TextBlock Text="{Binding SelectedInput.Name, StringFormat='MIDI input: {0}', FallbackValue='No MIDI input'}" />
+        </StackPanel>
+      </ToolTip.Tip>
+      <!-- The side panes' toggles sit at the ends, under the panes they show and hide; the status line runs between them. -->
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="10,0">
+        <controls:GutterPanel Grid.Column="0" Classes="toolGutter statusToggle" HorizontalAlignment="Left">
+          <ToggleButton x:Name="InspectorButton" Classes="tool glyph" IsChecked="{Binding IsInspectorVisible}" ToolTip.Tip="Show or hide the inspector (I; Enter to toggle)"
+                        AutomationProperties.Name="Inspector" AutomationProperties.HelpText="Press Enter to toggle. Shortcut: I.">
+            <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Inspector}" />
+              <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Inspector}" />
+            </controls:LedFade>
+          </ToggleButton>
+        </controls:GutterPanel>
+        <!-- What is connected. A style hides these in the status bar; the status line's help text says the same, so it is never lost. -->
+        <TextBlock x:Name="OutputsStatus" Grid.Column="1" Text="{Binding OutputsText}" Classes="muted statusOutputs" VerticalAlignment="Center"
+                   AutomationProperties.Name="{Binding OutputsText, StringFormat='MIDI outputs: {0}'}" />
+        <TextBlock x:Name="InputStatus" Grid.Column="2" Classes="muted statusInput" VerticalAlignment="Center" Margin="16,0,0,0"
+                   Text="{Binding SelectedInput.Name, StringFormat='MIDI in: {0}', FallbackValue=''}"
+                   AutomationProperties.Name="{Binding SelectedInput.Name, StringFormat='MIDI input: {0}', FallbackValue='No MIDI input'}" />
         <!-- The status line: what Bluestone is doing now, otherwise the latest message. Opens Messages, which keeps the history. -->
-        <Button x:Name="StatusLine" Grid.Column="2" Classes="ghost" Margin="12,0" Padding="4,0" MinHeight="0" Height="20"
+        <Button x:Name="StatusLine" Grid.Column="3" Classes="ghost" Margin="12,0" Padding="4,0" MinHeight="0" Height="{StaticResource Height.Compact}"
                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalAlignment="Center"
                 Command="{Binding ShowPaneCommand}" CommandParameter="{x:Static vm:LowerPane.Messages}"
                 ToolTip.Tip="Show Messages" AutomationProperties.Name="Status">
+          <AutomationProperties.HelpText>
+            <MultiBinding StringFormat="MIDI outputs: {0}. MIDI input: {1}.">
+              <Binding Path="OutputsText" />
+              <Binding Path="SelectedInput.Name" FallbackValue="none" TargetNullValue="none" />
+            </MultiBinding>
+          </AutomationProperties.HelpText>
           <Grid ColumnDefinitions="Auto,*">
             <ProgressBar x:Name="StatusActivity" IsIndeterminate="True" IsVisible="{Binding IsWorking}" Width="28" MinWidth="0" Height="3" MinHeight="0"
                          VerticalAlignment="Center" Margin="0,0,8,0" AutomationProperties.Name="Working" />
@@ -822,7 +815,17 @@
                        AutomationProperties.LiveSetting="Polite" />
           </Grid>
         </Button>
-        <TextBlock Grid.Column="3" Text="{Binding TimingText}" Classes="muted" VerticalAlignment="Center" AutomationProperties.Name="Playback timing" />
+        <TextBlock Grid.Column="4" Text="{Binding TimingText}" Classes="muted" VerticalAlignment="Center" AutomationProperties.Name="Playback timing" />
+        <controls:GutterPanel Grid.Column="5" Classes="toolGutter statusToggle" HorizontalAlignment="Right">
+          <ToggleButton x:Name="BrowserButton" Classes="tool glyph" IsChecked="{Binding Workspace.Browser.IsDocked, Mode=OneWay}" Command="{Binding Workspace.Browser.ToggleCommand}"
+                        ToolTip.Tip="Show or hide the Browser (Shift+B; Enter to toggle)" AutomationProperties.Name="Browser"
+                        AutomationProperties.HelpText="Press Enter to toggle. Shortcut: Shift+B.">
+            <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Browser}" />
+              <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Browser}" />
+            </controls:LedFade>
+          </ToggleButton>
+        </controls:GutterPanel>
       </Grid>
     </Border>
   </Grid>

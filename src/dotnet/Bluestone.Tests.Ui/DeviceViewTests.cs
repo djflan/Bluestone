@@ -617,7 +617,8 @@ public sealed class DeviceViewTests
         app.ViewModel.Workspace.Inspector.CollapseCommand.Execute(null);
         app.Settle();
         app.SaveFrame($"workspace-{name}-tools-collapsed");
-        Assert.NotEmpty(app.ViewModel.Workspace.RightRail);
+        Assert.False(app.ViewModel.Workspace.Browser.IsDocked);
+        Assert.Equal(0, app.Find<Grid>("WorkspaceGrid").ColumnDefinitions[4].ActualWidth);
     });
 
     /// <summary>Every device panel is wholly inside the Device View's viewport, and every control is wholly inside its panel.</summary>

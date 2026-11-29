@@ -87,7 +87,8 @@ internal sealed class AppUnderTest : IAsyncDisposable
         PluginsViewModel? pluginLibrary = null,
         bool nativeMenuBar = false,
         IUserInteraction? dialogs = null,
-        WorkspaceStore? layoutStore = null)
+        WorkspaceStore? layoutStore = null,
+        ComputerKeyboardViewModel? keyboard = null)
     {
         session ??= new ProjectSession();
         var clock = SystemMonotonicClock.Instance;
@@ -96,7 +97,7 @@ internal sealed class AppUnderTest : IAsyncDisposable
         var endpoints = new EndpointDirectory([provider]);
         var playback = new PlaybackController(session, endpoints, profiles ?? ProfileCatalog.Empty, clock, startThread: false);
         var window = new MainWindow { Width = 1440, Height = 1600, UseNativeMenuBar = nativeMenuBar };
-        var viewModel = new MainViewModel(session, playback, endpoints, dialogs ?? new NoDialogs(), new AvaloniaDispatcher(), plugins: plugins?.Invoke(session))
+        var viewModel = new MainViewModel(session, playback, endpoints, dialogs ?? new NoDialogs(), new AvaloniaDispatcher(), keyboard: keyboard, plugins: plugins?.Invoke(session))
         {
             Plugins = pluginLibrary,
             LayoutStore = layoutStore,

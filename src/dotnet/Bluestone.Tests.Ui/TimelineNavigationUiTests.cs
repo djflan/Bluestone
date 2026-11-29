@@ -47,8 +47,17 @@ public sealed class TimelineNavigationUiTests
     public Task EmptyArrangement_HorizontalScrollbarRespondsToPointer(bool wideDocks) => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await AppUnderTest.OpenAsync(nativeMenuBar: wideDocks);
-        app.Window.Width = wideDocks ? 1040 : 1440;
-        app.Window.Height = wideDocks ? 640 : 900;
+        if (wideDocks)
+        {
+            // A small, highly scaled display (1280x800 at 160% is 800x500) holds the window below its minimum size; with
+            // the fixed side panes open and the detail region raised as far as it goes, the arranger is too small for its empty
+            // state.
+            app.Window.MinWidth = 0;
+            app.Window.MinHeight = 0;
+        }
+
+        app.Window.Width = wideDocks ? 800 : 1440;
+        app.Window.Height = wideDocks ? 500 : 900;
         if (wideDocks)
         {
             app.Window.SetRenderScaling(1.1);
@@ -56,8 +65,6 @@ public sealed class TimelineNavigationUiTests
             app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
             app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
             app.ViewModel.Workspace.Mixer.ShowCommand.Execute(null);
-            app.ViewModel.Workspace.LeftExtent = 300;
-            app.ViewModel.Workspace.RightExtent = 400;
             app.ViewModel.Workspace.DetailExtent = 1000;
         }
 
@@ -67,7 +74,7 @@ public sealed class TimelineNavigationUiTests
         {
             var import = app.Window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && Equals(b.Content, "Import MIDI…"));
             var emptyScroller = import.GetVisualAncestors().OfType<ScrollViewer>().First();
-            Assert.True(emptyScroller.Extent.Height > emptyScroller.Viewport.Height, "The empty state should need vertical scrolling.");
+            Assert.True(emptyScroller.Extent.Height > emptyScroller.Viewport.Height, $"The empty state should need vertical scrolling: extent {emptyScroller.Extent}, viewport {emptyScroller.Viewport}.");
             var vertical = emptyScroller.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
                 .Single(bar => bar.Orientation == Orientation.Vertical && bar.IsEffectivelyVisible);
             Assert.True(vertical.Bounds.Width > 0 && vertical.Bounds.Height > 0, "The empty-state vertical scrollbar should be present.");
@@ -80,8 +87,12 @@ public sealed class TimelineNavigationUiTests
         Assert.True(scrollbar.IsEffectivelyEnabled);
         Assert.Equal(0, scroller.Offset.X);
 
-        // Click inside the visible scrollbar, away from the adjacent dock and detail resize handles.
-        var local = new Point(scrollbar.Bounds.Width * (wideDocks ? 0.75 : 0.8), scrollbar.Bounds.Height * (wideDocks ? 0.35 : 0.5));
+        // Click inside the visible scrollbar, away from the adjacent dock and detail resize handles. In the narrow viewport, click
+        // its right-arrow button, which must still be visible and must scroll.
+        var rightArrow = scrollbar.GetVisualDescendants().OfType<Control>().Single(button => button.Name == "PART_LineDownButton");
+        var local = wideDocks
+            ? rightArrow.TranslatePoint(new Point(rightArrow.Bounds.Width / 2, rightArrow.Bounds.Height * 0.35), scrollbar)!.Value
+            : new Point(scrollbar.Bounds.Width * 0.8, scrollbar.Bounds.Height * 0.5);
         var point = app.InWindow(scrollbar, local);
         if (wideDocks)
         {
@@ -89,13 +100,10 @@ public sealed class TimelineNavigationUiTests
             var handle = app.Find<Control>("DetailHandle");
             Assert.True(point.X < app.InWindow(browser, default).X - 5, "The click must avoid the browser resize handle.");
             Assert.True(point.Y < app.InWindow(handle, default).Y - 2, "The click must avoid the detail resize handle.");
-            // In this narrow viewport the scroll track collapses; its right-arrow button is still visible.
-            var rightArrow = scrollbar.GetVisualDescendants().OfType<Control>()
-                .Single(button => button.Name == "PART_LineDownButton");
             var arrowBounds = new Rect(app.InWindow(rightArrow, default), rightArrow.Bounds.Size);
             Assert.True(point.X > arrowBounds.Left + 1 && point.X < arrowBounds.Right - 1 &&
                         point.Y > arrowBounds.Top + 1 && point.Y < arrowBounds.Bottom - 1,
-                $"The click must be inside the scrollbar's right arrow: click {point}, arrow {arrowBounds}.");
+                $"The click must be inside the scrollbar's right arrow: click {point}, arrow {arrowBounds}, scrollbar {scrollbar.Bounds}.");
         }
 
         app.ClickAt(scrollbar, local);

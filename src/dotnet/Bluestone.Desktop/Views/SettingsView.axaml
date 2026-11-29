@@ -29,7 +29,7 @@
     <Border Classes="settingsNav">
       <Grid RowDefinitions="Auto,Auto,*">
         <Border x:Name="NavHeader" Classes="dockHeader">
-          <TextBlock Classes="dockTitle" Text="SETTINGS" />
+          <TextBlock Classes="dockTitle" Text="Settings" />
         </Border>
         <Border Grid.Row="1" Classes="searchField" Margin="8,8,8,6">
           <Grid ColumnDefinitions="Auto,*,Auto">

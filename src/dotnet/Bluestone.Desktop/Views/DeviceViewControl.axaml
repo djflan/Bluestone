@@ -47,7 +47,6 @@
                 <MenuItem x:Name="FitDeviceViewMenuItem" Header="Fit window to device chain" Click="OnFitWindowClicked"
                           IsVisible="{Binding Host.IsDetached, FallbackValue=False}" IsEnabled="{Binding HasChain}" />
                 <MenuItem Header="Dock" Command="{Binding Host.DockCommand, FallbackValue={x:Null}}" IsVisible="{Binding Host.IsDetached, FallbackValue=False}" />
-                <MenuItem Header="Collapse to Rail" Command="{Binding Host.CollapseCommand, FallbackValue={x:Null}}" />
                 <MenuItem Header="Close" Command="{Binding Host.CloseCommand, FallbackValue={x:Null}}" />
               </MenuFlyout>
             </Button.Flyout>
@@ -77,7 +76,7 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:DevicePanelViewModel">
                 <StackPanel Orientation="Horizontal">
-                  <!-- The junction arriving at the device (ADR 0037): its MIDI port, lit while notes pass, and its level ladder. -->
+                  <!-- The junction arriving at the device (ADR 0037): its level ladder and, at its foot, the round MIDI LED, lit while notes are held. -->
                   <Border Classes="chainLink" Classes.bypassed="{Binding IsBypassed}">
                     <controls:ChainJunction Signal="{Binding Arriving}" IsQuiet="{Binding IsBypassed}"
                                             LevelStyle="{Binding $parent[ItemsControl].((vm:DeviceViewViewModel)DataContext).Display.LevelStyle, FallbackValue=Peak}"
@@ -216,7 +215,7 @@
 
                         <Grid Grid.Row="2" Classes="deviceFooter" ColumnDefinitions="*,Auto">
                           <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" ClipToBounds="True">
-                            <Border Classes="badge" IsVisible="{Binding IsPlugin}" ToolTip.Tip="{Binding Hosting}">
+                            <Border Classes="badge" Classes.plugin="{Binding IsPlugin}" ToolTip.Tip="{Binding Hosting}">
                               <TextBlock Text="{Binding Format}" />
                             </Border>
                             <TextBlock Classes="micro" Text="{Binding MoreParametersText}" IsVisible="{Binding HasMoreParameters}" />
@@ -225,16 +224,16 @@
                             <!-- The open editor window: pinned (when editors follow the selection), and where its keys go. -->
                             <ToggleButton Classes="tool tiny" IsChecked="{Binding IsEditorPinned, Mode=OneWay}" Command="{Binding ToggleEditorPinnedCommand}"
                                           IsVisible="{Binding CanPinEditor}" ToolTip.Tip="{Binding PinTip}" AutomationProperties.Name="Pin plugin editor">
-                              <PathIcon Classes="stroke" Data="{StaticResource Icon.Pin}" />
+                              <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Pin}" /></Border>
                             </ToggleButton>
                             <ToggleButton Classes="tool tiny" IsChecked="{Binding EditorKeysToBluestone, Mode=OneWay}" Command="{Binding ToggleEditorKeysCommand}"
                                           IsVisible="{Binding IsEditorOpen}" IsEnabled="{Binding CanRouteEditorKeys}" ToolTip.Tip="{Binding KeysTip}"
                                           ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Send editor keys to Bluestone">
-                              <PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" />
+                              <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" /></Border>
                             </ToggleButton>
                             <Button Classes="tool tiny" Classes.editorHidden="{Binding IsEditorHidden}" Command="{Binding OpenEditorCommand}" IsVisible="{Binding CanOpenEditor}"
                                     ToolTip.Tip="Open the plugin's editor (or bring it forward)" AutomationProperties.Name="Open plugin editor">
-                              <PathIcon Classes="stroke" Data="{StaticResource Icon.Editor}" />
+                              <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Editor}" /></Border>
                             </Button>
                           </StackPanel>
                         </Grid>
@@ -274,7 +273,9 @@
                 <TextBlock Classes="slotTitle" Text="{Binding EmptyText}" />
                 <TextBlock Classes="caption" Text="Drag one from the Browser, or select it there and press Return." TextWrapping="Wrap" TextAlignment="Center" />
                 <Button x:Name="BrowseInstrumentsButton" Classes="raised compact" Content="Browse Instruments" Command="{Binding BrowseInstrumentsCommand}"
-                        HorizontalAlignment="Center" AutomationProperties.Name="Browse instruments" />
+                        HorizontalAlignment="Center" AutomationProperties.Name="Browse instruments"
+                        ToolTip.Tip="Drag one from the Browser, or select it there and press Return."
+                        AutomationProperties.HelpText="Drag one from the Browser, or select it there and press Return." />
               </StackPanel>
             </Panel>
           </StackPanel>
@@ -283,13 +284,15 @@
           <Border x:Name="TrailLink" Classes="chainLink trail">
             <controls:ChainJunction Signal="{Binding LastJunction}" IsCompact="True" InsertCommand="{Binding InsertAtJunctionCommand}" RouteCommand="{Binding RouteFromJunctionCommand}" />
           </Border>
-          <!-- Output boundary: the Out card, what leaves the chain for the track's destination. -->
+          <!-- Output boundary: the Out card, titled with the track's destination ("Master"), what leaves the chain for it. -->
           <Border Classes="chainNode output" ToolTip.Tip="{Binding OutputDetail, StringFormat='Chain output: everything the chain passes on, to {0}'}" AutomationProperties.Name="Chain output">
             <controls:DeviceCardPanel>
-              <Grid RowDefinitions="32,*,Auto">
-                <TextBlock Text="Out" Classes="outTitle" />
+              <Grid RowDefinitions="Auto,*,Auto">
+                <Border Classes="outHeader">
+                  <TextBlock x:Name="OutputText" Text="{Binding OutputText}" Classes="outTitle" Classes.unrouted="{Binding !IsRouted}" />
+                </Border>
                 <controls:ChainOutMeter Grid.Row="1" Classes="outMeter" Signal="{Binding OutputJunction}" LevelStyle="{Binding Display.LevelStyle}" AutomationProperties.Name="Chain output level" />
-                <TextBlock Grid.Row="2" x:Name="OutputText" Text="{Binding OutputText}" Classes="nodeDetail" Classes.unrouted="{Binding !IsRouted}" />
+                <Border Grid.Row="2" Classes="outFoot" />
               </Grid>
             </controls:DeviceCardPanel>
           </Border>

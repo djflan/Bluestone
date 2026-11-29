@@ -17,7 +17,7 @@ internal static class SignalDescription
 
         if (carriesNotes)
         {
-            parts.Add(notesHeld ? "notes held" : "no notes");
+            parts.Add(notesHeld ? "MIDI notes held" : "no MIDI notes");
         }
 
         if (carriesAudio)

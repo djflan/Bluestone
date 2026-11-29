@@ -469,7 +469,34 @@ public sealed class WorkspaceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ADetachedViewWhoseMonitorIsMissing_ComesBackAsARailIcon_AndKeepsItsWindowForLater()
+    public async Task ADetachedViewWhoseMonitorIsMissing_ComesBackAsATab_AndKeepsItsWindowForLater()
+    {
+        var dual = DisplayConfiguration.Signature([Laptop, SideMonitor]);
+        var view = _vm.Workspace.NewDeviceView();
+        view.RememberBounds(dual, new WindowBounds(1600, 100, 900, 320));
+        view.DetachCommand.Execute(null);
+        await Settle();
+        var state = _vm.CaptureLayout();
+
+        await using var laptopOnly = NewViewModel();
+        await laptopOnly.InitializeAsync();
+        laptopOnly.Screens = () => [Laptop];
+        laptopOnly.ApplyLayout(state);
+
+        // There is no rail any more, so a collapsed Device View could not be reached: it docks as a tab instead.
+        var recovered = laptopOnly.Workspace.Views.Single(v => v.Id == view.Id);
+        Assert.True(recovered.IsDocked);
+        Assert.True(recovered.IsAwaitingDisplay);
+        Assert.Contains(recovered, laptopOnly.Workspace.DetailTabs);
+
+        // Saving while on one display keeps the two-monitor layout.
+        var saved = laptopOnly.CaptureLayout().Views.Single(v => v.Id == view.Id);
+        Assert.Equal(ViewPlacement.Detached, saved.Placement);
+        Assert.Equal(new WindowBounds(1600, 100, 900, 320), saved.DetachedBounds[dual]);
+    }
+
+    [Fact]
+    public async Task ShowingARecoveredDeviceView_KeepsItAwaitingItsMissingDisplay()
     {
         var dual = DisplayConfiguration.Signature([Laptop, SideMonitor]);
         var view = _vm.Workspace.NewDeviceView();
@@ -484,14 +511,63 @@ public sealed class WorkspaceTests : IAsyncLifetime
         laptopOnly.ApplyLayout(state);
 
         var recovered = laptopOnly.Workspace.Views.Single(v => v.Id == view.Id);
-        Assert.True(recovered.IsCollapsed);
-        Assert.True(recovered.IsAwaitingDisplay);
-        Assert.Contains(recovered, laptopOnly.Workspace.LeftRail);
+        recovered.ShowCommand.Execute(null);
 
-        // Saving while on one display keeps the two-monitor layout.
-        var saved = laptopOnly.CaptureLayout().Views.Single(v => v.Id == view.Id);
-        Assert.Equal(ViewPlacement.Detached, saved.Placement);
-        Assert.Equal(new WindowBounds(1600, 100, 900, 320), saved.DetachedBounds[dual]);
+        Assert.True(recovered.IsDocked);
+        Assert.True(recovered.IsAwaitingDisplay);
+        Assert.Equal(ViewPlacement.Detached, laptopOnly.CaptureLayout().Views.Single(v => v.Id == view.Id).Placement);
+
+        laptopOnly.Workspace.ReattachAwaitingViews([Laptop, SideMonitor]);
+
+        Assert.True(recovered.IsDetached);
+        Assert.False(recovered.IsAwaitingDisplay);
+        Assert.Equal(new WindowBounds(1600, 100, 900, 320), LayoutRecovery.Restore(recovered.DetachedBounds, [Laptop, SideMonitor]));
+    }
+
+    [Fact]
+    public async Task ACollapsedDeviceViewFromAnOlderLayout_IsRestoredAsATab_NextToTheDockedOne()
+    {
+        var state = new WorkspaceState
+        {
+            Views =
+            [
+                new ViewState { Id = "device-view-1", Kind = WorkspaceViewKind.DeviceView, Placement = ViewPlacement.Docked },
+                new ViewState { Id = "device-view-2", Kind = WorkspaceViewKind.DeviceView, Placement = ViewPlacement.Collapsed },
+            ],
+            ActiveDeviceView = "device-view-1",
+        };
+
+        // Round-trip through JSON so the old file shape is what is loaded.
+        var loaded = WorkspaceStore.Deserialize(WorkspaceStore.Serialize(state))!;
+        await using var restored = NewViewModel();
+        await restored.InitializeAsync();
+        restored.Screens = () => [Laptop];
+        restored.ApplyLayout(loaded);
+
+        var views = restored.Workspace.Views.Where(v => v.Kind == WorkspaceViewKind.DeviceView).ToList();
+        Assert.Equal(2, views.Count);
+        Assert.All(views, view => Assert.True(view.IsDocked));
+        Assert.All(views, view => Assert.Contains(view, restored.Workspace.DetailTabs));
+        Assert.DoesNotContain(views, view => view.IsCollapsed);
+    }
+
+    [Fact]
+    public async Task ShowingDevices_DocksACollapsedDeviceView_BeforeADetachedOne()
+    {
+        // The detached view comes first in the list, but it is already reachable in its own window.
+        var detached = First.Host!;
+        var collapsed = _vm.Workspace.NewDeviceView();
+        detached.DetachCommand.Execute(null);
+        collapsed.CollapseCommand.Execute(null);
+        await Settle();
+        Assert.Null(_vm.Workspace.DetailDeviceView);
+        _vm.IsEditorVisible = false;
+
+        _vm.ShowPaneCommand.Execute(LowerPane.Devices);
+
+        Assert.True(collapsed.IsDocked);
+        Assert.True(detached.IsDetached);
+        Assert.Same(collapsed, _vm.Workspace.DetailDeviceView);
     }
 
     [Fact]

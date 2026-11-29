@@ -192,9 +192,14 @@ public sealed class TransportFadeTests
         var key = AppUnderTest.Within<ToggleButton>(app.Find<Border>("TransportBar"), b => AutomationProperties.GetName(b) == name);
         if (name == "Computer keyboard")
         {
-            // The app under test has no computer keyboard; give its transport group one, as the app does.
+            // The app under test has no computer keyboard; give its transport group one, as the app does, in a window whose
+            // one-row transport has room for the keyboard (narrower ones move it into More).
+            app.Window.Width = 1440;
+            app.Window.Height = 900;
+            app.ViewModel.Workspace.Inspector.CollapseCommand.Execute(null);
             var group = (Control)key.FindLogicalAncestorOfType<GutterPanel>()!.Parent!;
-            group.DataContext = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
+            // Above the XAML binding, which re-reads the (absent) view-model keyboard if the group moves into the transport's More.
+            group.SetValue(StyledElement.DataContextProperty, new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance)), Avalonia.Data.BindingPriority.Animation);
             app.Settle();
             Assert.True(key.IsEffectivelyVisible);
         }

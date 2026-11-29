@@ -85,18 +85,14 @@ public sealed class IndicatorPreview : Panel
 }
 
 /// <summary>
-/// A device-chain seam as <see cref="ChainJunction"/> draws one, still: the MIDI light (lit in the MIDI color while notes
-/// are held), the level ladder in the chain gradient, and the flow chevron under it.
+/// A device-chain seam as <see cref="ChainJunction"/> draws one, still: the narrow level ladder in the chain gradient and,
+/// at its foot, the round MIDI LED (lit in the MIDI color, with its bloom, while notes are held), drawn by the junction's
+/// own code and at its widths so the preview always matches the Device View.
 /// </summary>
 internal sealed class ChainSeamPreview : Control
 {
-    private const double IconY = 14;
-    private const double IconSize = 15;
-    private const double LadderTop = 44;
-    private const double LadderWidth = 14;
-    private const double FootHeight = 18;
-
-    private static readonly StreamGeometry MidiPort = StreamGeometry.Parse("M8,2 A6,6 0 1 1 7.99,2 Z M4.8,8.3 H4.9 M5.8,5.6 H5.9 M8,4.6 H8.1 M10.2,5.6 H10.3 M11.2,8.3 H11.3 M7,12 H9");
+    // No header band or routed tap here, so the ladder starts near the top of the preview.
+    private const double LadderTop = 6;
 
     private readonly LedLadderMeter _ladder;
     private readonly bool _notesHeld;
@@ -107,8 +103,9 @@ internal sealed class ChainSeamPreview : Control
         _ladder = new LedLadderMeter
         {
             Mode = MixerMeterMode.PeakRms,
-            MeterWidth = LadderWidth,
-            ColumnWidth = 4,
+            MeterWidth = ChainJunction.LadderWidth,
+            ColumnWidth = ChainJunction.LadderColumnWidth,
+            RimWidth = ChainJunction.LadderRim,
             GradientTarget = MeterGradientTarget.Chain,
             LeftValue = left,
             RightValue = right,
@@ -119,8 +116,17 @@ internal sealed class ChainSeamPreview : Control
         };
         VisualChildren.Add(_ladder);
         LogicalChildren.Add(_ladder);
-        Width = 30;
+        Width = ChainJunction.SeamWidth;
     }
+
+    /// <summary>Whether this seam shows notes held (its MIDI LED lit); for tests.</summary>
+    internal bool NotesHeld => _notesHeld;
+
+    /// <summary>The ladder it shows; for tests.</summary>
+    internal LedLadderMeter Ladder => _ladder;
+
+    /// <summary>The MIDI LED's centre, at the junction's foot.</summary>
+    internal Point LampCentre => new(Math.Round(Bounds.Width / 2), Math.Round(Bounds.Height - (ChainJunction.FootHeight / 2)));
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -139,48 +145,18 @@ internal sealed class ChainSeamPreview : Control
     protected override Size MeasureOverride(Size availableSize)
     {
         _ladder.Measure(Size.Infinity);
-        return new Size(30, 0);
+        return new Size(ChainJunction.SeamWidth, 0);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        _ladder.Arrange(new Rect(Math.Round((finalSize.Width - LadderWidth) / 2), LadderTop - ConsoleRail.MeterInset, LadderWidth,
-            Math.Max(0, finalSize.Height - LadderTop - FootHeight + (2 * ConsoleRail.MeterInset))));
+        _ladder.Arrange(new Rect(Math.Round((finalSize.Width - ChainJunction.LadderWidth) / 2), LadderTop - ConsoleRail.MeterInset, ChainJunction.LadderWidth,
+            Math.Max(0, finalSize.Height - LadderTop - ChainJunction.FootHeight + (2 * ConsoleRail.MeterInset))));
         return finalSize;
     }
 
-    public override void Render(DrawingContext context)
-    {
-        var center = Bounds.Width / 2;
-        var icon = new Point(center, IconY);
-        var midi = LedColours.Midi;
-        if (_notesHeld)
-        {
-            if (Glow.Bloom(midi, Palette.GlowAlpha * 1.1) is { } bloom)
-            {
-                context.DrawEllipse(bloom, null, icon, IconSize * 1.1, IconSize * 1.1);
-            }
-        }
-
-        var pen = _notesHeld
-            ? LedColours.MidiPen(LedLevels.Steps)
-            : ConsolePaint.Pen(ConsolePaint.Alpha(Palette.TextMuted, 0.75), 1.3, PenLineCap.Round);
-        var k = IconSize / 16;
-        using (context.PushTransform(Matrix.CreateScale(k, k) * Matrix.CreateTranslation(icon.X - (8 * k), icon.Y - (7.5 * k))))
-        {
-            context.DrawGeometry(null, pen, MidiPort);
-        }
-
-        var caption = new FormattedText("MIDI", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            ConsolePaint.Typeface("Font.Ui", FontWeight.SemiBold), 7.5,
-            _notesHeld ? LedColours.MidiCaptionBrush : ConsolePaint.Brush(Palette.TextMuted));
-        context.DrawText(caption, new Point(center - Math.Round(caption.Width / 2), IconY + 10));
-
-        var cy = Bounds.Height - FootHeight + 9;
-        var chevron = ConsolePaint.Pen(Palette.TextMuted, 1.2, PenLineCap.Round);
-        context.DrawLine(chevron, new Point(center - 3, cy - 4), new Point(center + 2, cy));
-        context.DrawLine(chevron, new Point(center + 2, cy), new Point(center - 3, cy + 4));
-    }
+    public override void Render(DrawingContext context) =>
+        ChainJunction.DrawMidiLamp(context, LampCentre, _notesHeld ? LedLevels.Steps : 0, canCarryNotes: true, new Rect(Bounds.Size));
 
     private void OnMidiChanged(object? sender, EventArgs e) => InvalidateVisual();
 }

@@ -128,7 +128,7 @@ public sealed class SettingsTests : IDisposable
             var header = app.Find<Border>("SettingsHeader");
             var nav = app.Find<Border>("NavHeader");
             Assert.Equal(nav.Bounds.Height, header.Bounds.Height);
-            Assert.Equal(30, header.Bounds.Height);
+            Assert.Equal((double)Avalonia.Application.Current!.FindResource("Height.Header")!, header.Bounds.Height);
             Assert.Equal(nav.TranslatePoint(new Point(0, nav.Bounds.Height), app.Window)!.Value.Y, header.TranslatePoint(new Point(0, header.Bounds.Height), app.Window)!.Value.Y);
             Assert.DoesNotContain(header.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == app.Window.Settings.SelectedCategory?.Description);
             Assert.Contains(header.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Done");
@@ -435,15 +435,14 @@ public sealed class SettingsTests : IDisposable
         app.Window.Settings.SelectedCategory = shown;
         app.Settle();
 
-        Assert.Equal(Math.Min(host.MaxHeight, workspaceBounds.Bottom - hostBounds.Top - host.Margin.Bottom), hostBounds.Height, 1);
+        // It stops above the transport, the center column's footer, so the transport stays in reach.
+        var transportTop = app.InWindow(app.Find<Border>("TransportBar"), default).Y;
+        Assert.Equal(Math.Min(host.MaxHeight, transportTop - hostBounds.Top - host.Margin.Bottom), hostBounds.Height, 1);
         Assert.True(hostBounds.Left > workspaceBounds.Left + 100);
-        // The popover stops clear of the right rail, so the rotated Browser label is never covered.
-        var rail = app.Find<Border>("RightRail");
-        Assert.True(rail.IsEffectivelyVisible);
-        var railBounds = new Rect(app.InWindow(rail, default), rail.Bounds.Size);
-        Assert.InRange(railBounds.Left - hostBounds.Right, 6, 12);
+        // The popover stops just in from the window's right edge (its pointer then sits under the gear).
+        Assert.InRange(workspaceBounds.Right - hostBounds.Right, 36, 42);
         Assert.InRange(hostBounds.Top - workspaceBounds.Top, 4, 12);
-        Assert.True(hostBounds.Bottom <= workspaceBounds.Bottom - 8);
+        Assert.True(hostBounds.Bottom <= transportTop - 8);
         var pointer = AppUnderTest.Within<Avalonia.Controls.Shapes.Path>(host, p => p.Name == "SettingsPointer");
         var pointerBounds = new Rect(app.InWindow(pointer, default), pointer.Bounds.Size);
         var gear = app.Find<Avalonia.Controls.Primitives.ToggleButton>("SettingsButton");

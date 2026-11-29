@@ -20,9 +20,6 @@ public partial class MainWindow : Window
     private bool _keyboardToggleHeld;
     private ClipId? _renamingClip;
     private bool _closeConfirmed;
-
-    // Below this window width the transport display drops the loop's start and length fields.
-    private const double NarrowTransportWidth = 1400;
     private bool _syncingScroll;
     private readonly Dictionary<WorkspaceView, ViewWindow> _detached = [];
 
@@ -118,10 +115,9 @@ public partial class MainWindow : Window
 
         TempoBox.LostFocus += (_, _) => viewModel.CommitTempo(TempoBox.Text ?? string.Empty);
         MeterBox.LostFocus += (_, _) => viewModel.CommitMeter(MeterBox.Text ?? string.Empty);
-        // The transport's loop fields need room; in a narrow window the loop button's tooltip and the ruler give the range.
-        SizeChanged += (_, e) => LoopFields.IsVisible = e.NewSize.Width >= NarrowTransportWidth;
         LoopStartBox.LostFocus += (_, _) => CommitLoopField(LoopStartBox, viewModel.Loop.StartText, viewModel.Loop.CommitStart);
         LoopLengthBox.LostFocus += (_, _) => CommitLoopField(LoopLengthBox, viewModel.Loop.LengthText, viewModel.Loop.CommitLength);
+        AttachTransportOverflow(viewModel);
 
         var command = CommandModifier;
         var nativeMenuBar = UseNativeMenuBar;
@@ -133,6 +129,160 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DragLeaveEvent, (_, _) => HideDropFeedback());
         AddHandler(DragDrop.DropEvent, OnDrop);
+    }
+
+    private readonly Dictionary<Control, double> _transportWidths = [];
+    private bool _transportMoreFromKeyboard;
+    private Control[] _transportItems = [];
+    private Control[] _transportOverflowOrder = [];
+    private double _minimumSupportedWindowWidth;
+    private bool _transportPaneCollapsePending;
+
+    /// <summary>
+    /// Keeps the transport one row: what doesn't fit moves, least needed first, into the More flyout and comes back, in its
+    /// original order, when there is room again. Position, the transport keys and tempo never move.
+    /// </summary>
+    private void AttachTransportOverflow(MainViewModel viewModel)
+    {
+        TransportOverflow.DataContext = viewModel;
+        _minimumSupportedWindowWidth = MinWidth;
+        _transportItems = [.. TransportControls.Children];
+        _transportOverflowOrder = [KeysGroup, LoopWell, InputActivity, ModeGutter, MeterWell];
+        SizeChanged += (_, _) => FitTransport();
+        TransportFooter.SizeChanged += (_, _) => FitTransport();
+        TransportControls.SizeChanged += (_, _) => FitTransport();
+    }
+
+    private void FitTransport()
+    {
+        var spacing = TransportControls.Spacing;
+        foreach (var item in TransportControls.Children)
+        {
+            if (item.IsVisible && item.Bounds.Width > 0)
+            {
+                _transportWidths[item] = item.Bounds.Width;
+            }
+        }
+
+        if (TransportMoreGutter.IsVisible && TransportMoreGutter.Bounds.Width > 0)
+        {
+            _transportWidths[TransportMoreGutter] = TransportMoreGutter.Bounds.Width;
+        }
+
+        double WidthOf(Control c) => _transportWidths.TryGetValue(c, out var w) ? w : c.DesiredSize.Width;
+        var available = TransportFooter.Bounds.Width;
+        var overflow = new HashSet<Control>();
+        bool Fits()
+        {
+            var shown = _transportItems.Where(i => i.IsVisible && !overflow.Contains(i)).ToList();
+            var width = shown.Sum(WidthOf) + (spacing * Math.Max(0, shown.Count - 1));
+            return width + (overflow.Count > 0 ? WidthOf(TransportMoreGutter) + spacing : 0) <= available;
+        }
+
+        foreach (var candidate in _transportOverflowOrder)
+        {
+            if (Fits())
+            {
+                break;
+            }
+
+            if (candidate.IsVisible)
+            {
+                overflow.Add(candidate);
+            }
+        }
+
+        if (!Fits() && Bounds.Width < _minimumSupportedWindowWidth && !_transportPaneCollapsePending && _viewModel is { } viewModel)
+        {
+            var collapsedPane = false;
+            if (viewModel.IsInspectorVisible)
+            {
+                viewModel.Workspace.Inspector.CollapseCommand.Execute(null);
+                collapsedPane = true;
+            }
+            else if (viewModel.Workspace.Browser.IsDocked)
+            {
+                viewModel.Workspace.Browser.CollapseCommand.Execute(null);
+                collapsedPane = true;
+            }
+
+            if (collapsedPane)
+            {
+                _transportPaneCollapsePending = true;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _transportPaneCollapsePending = false;
+                    FitTransport();
+                }, DispatcherPriority.Background);
+                return;
+            }
+        }
+
+        var inRow = _transportItems.Where(i => !overflow.Contains(i)).ToList();
+        var inMore = _transportItems.Where(overflow.Contains).ToList();
+        if (inRow.SequenceEqual(TransportControls.Children) && inMore.SequenceEqual(TransportOverflow.Children))
+        {
+            return;
+        }
+
+        // Move only what changes places, so a control that stays (a Tempo box being typed in) is never detached and keeps focus.
+        foreach (var item in TransportControls.Children.Where(overflow.Contains).ToList())
+        {
+            TransportControls.Children.Remove(item);
+        }
+
+        foreach (var item in TransportOverflow.Children.Where(c => !overflow.Contains(c)).ToList())
+        {
+            TransportOverflow.Children.Remove(item);
+        }
+
+        PlaceInOrder(TransportControls.Children, inRow);
+        PlaceInOrder(TransportOverflow.Children, inMore);
+
+        TransportMoreGutter.IsVisible = overflow.Count > 0;
+        if (overflow.Count == 0)
+        {
+            TransportMore.Flyout?.Hide();
+        }
+    }
+
+    /// <summary>Opened from the keyboard, More takes focus at its first control (the loop start), so Tab moves through it.</summary>
+    private void OnTransportMoreOpened(object? sender, EventArgs e)
+    {
+        _transportMoreFromKeyboard = TransportMore.Classes.Contains(":focus-visible");
+        if (_transportMoreFromKeyboard)
+        {
+            TransportOverflow.GetVisualDescendants().OfType<InputElement>()
+                .FirstOrDefault(c => c.Focusable && c.IsEffectivelyVisible && c.IsEffectivelyEnabled)?.Focus(NavigationMethod.Tab);
+        }
+    }
+
+    /// <summary>Closing More opened from the keyboard (Escape) hands focus back to More, not to the window.</summary>
+    private void OnTransportMoreClosed(object? sender, EventArgs e)
+    {
+        if (_transportMoreFromKeyboard)
+        {
+            _transportMoreFromKeyboard = false;
+            if (TransportMore.IsEffectivelyVisible)
+            {
+                TransportMore.Focus(NavigationMethod.Tab);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Inserts each wanted control missing from <paramref name="children"/> at its index. What is already there is a subsequence
+    /// of <paramref name="wanted"/> in the same order, so nothing already in place moves.
+    /// </summary>
+    private static void PlaceInOrder(Avalonia.Controls.Controls children, List<Control> wanted)
+    {
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            if (i >= children.Count || !ReferenceEquals(children[i], wanted[i]))
+            {
+                children.Insert(i, wanted[i]);
+            }
+        }
     }
 
     /// <summary>
@@ -1028,11 +1178,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Enter activates these toolbar toggles rather than starting a track rename. Space remains the play shortcut.
+        // Enter activates these toolbar toggles and the transport's More rather than starting a track rename. Space remains the play shortcut.
         if (e.Key is Key.Return or Key.Enter && modifiers == KeyModifiers.None
             && FocusManager?.GetFocusedElement() is { } focused
             && (ReferenceEquals(focused, InspectorButton) || ReferenceEquals(focused, BrowserButton)
-                || ReferenceEquals(focused, MixerButton) || ReferenceEquals(focused, EditorsButton) || ReferenceEquals(focused, SettingsButton)))
+                || ReferenceEquals(focused, MixerButton) || ReferenceEquals(focused, EditorsButton) || ReferenceEquals(focused, SettingsButton)
+                || ReferenceEquals(focused, TransportMore)))
         {
             return;
         }

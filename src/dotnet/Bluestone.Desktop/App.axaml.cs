@@ -95,7 +95,7 @@ public partial class App : Avalonia.Application
     private void MatchTitleBar(Window window)
     {
         if (window.TryGetPlatformHandle() is { HandleDescriptor: "HWND" } handle
-            && this.TryGetResource("Surface.ChromeColor", ActualThemeVariant, out var background) && background is Color chrome
+            && this.TryGetResource("Surface.BaseColor", ActualThemeVariant, out var background) && background is Color chrome
             && this.TryGetResource("Text.PrimaryColor", ActualThemeVariant, out var foreground) && foreground is Color text)
         {
             WindowFrame.SetTitleBarColors(handle.Handle, chrome.ToUInt32() & 0xFFFFFF, text.ToUInt32() & 0xFFFFFF);

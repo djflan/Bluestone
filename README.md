@@ -20,9 +20,9 @@ Bluestone combines deep, flexible signal flow with clear, approachable workflows
 
 New builds on the [Releases](https://github.com/djflan/Bluestone/releases) page include categorized notes and the complete pull-request and commit history since the previous published release.
 
-![Bluestone's workspace with an arranged MIDI performance and a selected four-device chain](docs/images/readme/workspace.png)
+![Bluestone's workspace: the Inspector, an arranged MIDI performance, a selected three-device chain, and the Browser](docs/images/readme/workspace.png)
 
-![A playing device chain with built-in and reference devices, MIDI indicators, and active audio levels](docs/images/readme/device-chain.png)
+![A playing four-device chain with built-in and reference devices, MIDI LEDs, and active audio levels](docs/images/readme/device-chain.png)
 
 The mixer at normal and compact sizes:
 

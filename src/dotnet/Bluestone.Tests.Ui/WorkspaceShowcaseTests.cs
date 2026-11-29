@@ -1,17 +1,26 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
 using Bluestone.Application.Sessions;
+using Bluestone.Desktop.Controls;
+using Bluestone.Desktop.Theme;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
+using Bluestone.Domain.Projects;
 using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
 using Bluestone.Midi.Endpoints;
+using Bluestone.Midi.Timing;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
+using Bluestone.Presentation;
 
 namespace Bluestone.Tests.Ui;
 
@@ -23,7 +32,6 @@ namespace Bluestone.Tests.Ui;
 public sealed class WorkspaceShowcaseTests
 {
     private const int Beat = 480;
-    private static readonly string[] RailNames = ["LeftRail", "RightRail"];
 
     private static readonly PluginIdentity Sine = new("bluestone-reference", "bluestone.reference", "reference.sine", "Reference Sine", "Bluestone", PluginKind.Instrument, "1.0.0");
 
@@ -43,9 +51,9 @@ public sealed class WorkspaceShowcaseTests
     }
 
     /// <summary>Opens the song with Bass played by external hardware (the loopback port "Synth" on channel 2) and Lead selected.</summary>
-    private static async Task<AppUnderTest> OpenSongAsync(Func<ProjectSession, PluginDeviceHost>? plugins = null)
+    private static async Task<AppUnderTest> OpenSongAsync(Func<ProjectSession, PluginDeviceHost>? plugins = null, ComputerKeyboardViewModel? keyboard = null)
     {
-        var app = await AppUnderTest.OpenAsync(Song(), plugins);
+        var app = await AppUnderTest.OpenAsync(Song(), plugins, keyboard: keyboard);
         var bass = app.Session.Project.Sequence.Tracks[1].Id;
         app.Session.Execute(ProjectCommands.SetTrackOutput(bass, new TrackOutput
         {
@@ -82,36 +90,456 @@ public sealed class WorkspaceShowcaseTests
         var inspectorHeaderOrigin = app.InWindow(inspectorHeader, new Point(0, 0));
         var browserHeaderOrigin = app.InWindow(browserHeader, new Point(0, 0));
 
-        Assert.Equal(30, trackHeader.Bounds.Height);
+        Assert.Equal((double)Avalonia.Application.Current!.FindResource("Height.Header")!, trackHeader.Bounds.Height);
         Assert.Equal(trackHeader.Bounds.Height, inspectorHeader.Bounds.Height);
         Assert.Equal(trackHeader.Bounds.Height, browserHeader.Bounds.Height);
         Assert.Equal(trackHeaderOrigin.Y, inspectorHeaderOrigin.Y);
         Assert.Equal(trackHeaderOrigin.Y, browserHeaderOrigin.Y);
+
+        // Inspector, Tracks, and Browser each end in a 1 px rule, at the same y, so the three read as one continuous line.
+        var headers = new[] { inspectorHeader, trackHeader, browserHeader };
+        var ruleBottoms = headers.Select(h => app.InWindow(h, new Point(0, h.Bounds.Height)).Y).ToArray();
+        Assert.All(headers, h => Assert.Equal(1, h.BorderThickness.Bottom));
+        Assert.All(headers, h => Assert.Same(Avalonia.Application.Current!.FindResource("Line.Divider"), h.BorderBrush));
+        Assert.All(ruleBottoms, y => Assert.InRange(Math.Abs(y - ruleBottoms[0]), 0, 0.5));
+
+        // And it is drawn: the rule's row is one colour across the three, and not the colour of the headers above it.
+        var ruleY = ruleBottoms[0] - 0.5;
+        var rule = headers.Select(h => PixelAt(app.Window, new Point(app.InWindow(h, new Point(h.Bounds.Width / 2, 0)).X, ruleY))).ToArray();
+        var above = PixelAt(app.Window, new Point(app.InWindow(inspectorHeader, new Point(inspectorHeader.Bounds.Width / 2, 0)).X, ruleY - 2));
+        Assert.All(rule, pixel => Assert.Equal(rule[0], pixel));
+        Assert.NotEqual(above, rule[0]);
         Assert.True(File.Exists(app.SaveFrame($"showcase-headers-{(int)width}")));
     });
 
+    private static readonly string[] TransportKeys = ["Loop start", "Loop length", "Stop", "Play", "Record", "Loop", "Tempo", "Time signature", "Metronome", "Pre (count-in)", "Computer keyboard"];
+    private static readonly string[] TransportEssentials = ["Stop", "Play", "Record", "Loop", "Tempo"];
+
+    [Theory]
+    [InlineData(1040, 640, "minimum", "both")]
+    [InlineData(1040, 640, "minimum", "inspector")]
+    [InlineData(1040, 640, "minimum", "browser")]
+    [InlineData(1040, 640, "minimum", "none")]
+    [InlineData(1100, 720, "compact", "both")]
+    [InlineData(1100, 720, "compact", "none")]
+    [InlineData(1440, 900, "normal", "both")]
+    [InlineData(1440, 900, "normal", "none")]
+    public Task TheTransport_IsOneRowCenterFooter_AndTheFixedSidePanesRunDownToTheStatusLine(double width, double height, string size, string panes) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        app.Window.Width = width;
+        app.Window.Height = height;
+
+        // Widths saved by older layouts are ignored: both docked panes are the same fixed width.
+        app.ViewModel.Workspace.LeftExtent = 400;
+        app.ViewModel.Workspace.RightExtent = 320;
+        var workspace = app.ViewModel.Workspace;
+        (panes is "both" or "inspector" ? workspace.Inspector.ShowCommand : workspace.Inspector.CollapseCommand).Execute(null);
+        (panes is "both" or "browser" ? workspace.Browser.ShowCommand : workspace.Browser.CollapseCommand).Execute(null);
+
+        // The app under test has no computer keyboard; give the transport one, as the app does. Above the XAML binding, which
+        // re-reads the (absent) view-model keyboard whenever the group moves between the row and More.
+        var readout = app.Find<Border>("KeysReadout");
+        var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
+        app.Find<StackPanel>("KeysGroup").SetValue(StyledElement.DataContextProperty, keyboard, Avalonia.Data.BindingPriority.Animation);
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        app.Settle();
+        Assert.True(File.Exists(app.SaveFrame($"transport-footer-{size}-{panes}")));
+
+        Rect InWindow(Control c) => new(app.InWindow(c, default), c.Bounds.Size);
+        var bar = app.Find<Border>("TransportBar");
+        var row = app.Find<StackPanel>("TransportControls");
+        var overflow = app.Find<StackPanel>("TransportOverflow");
+        var transport = InWindow(bar);
+        var status = InWindow(app.Find<Border>("StatusBar"));
+        var grid = InWindow(app.Find<Grid>("WorkspaceGrid"));
+        var paneWidth = (double)Avalonia.Application.Current!.FindResource("Width.SidePane")!;
+        var inspector = app.Find<Panel>("InspectorDock");
+        var browser = app.Find<Panel>("BrowserDock");
+        Assert.Equal(panes is "both" or "inspector", inspector.IsEffectivelyVisible);
+        Assert.Equal(panes is "both" or "browser", browser.IsEffectivelyVisible);
+        foreach (var dock in new[] { inspector, browser }.Where(d => d.IsEffectivelyVisible))
+        {
+            Assert.Equal(paneWidth, dock.Bounds.Width, 0.5);
+            Assert.Equal(status.Top, InWindow(dock).Bottom, 0.5);
+            Assert.Empty(dock.GetVisualDescendants().OfType<ResizeHandle>());
+        }
+
+        // The transport is the center's footer, on the status line, exactly one bar high.
+        Assert.Equal(status.Top, transport.Bottom, 0.5);
+        Assert.Equal(inspector.IsEffectivelyVisible ? InWindow(inspector).Right : grid.Left, transport.Left, 0.5);
+        Assert.Equal(browser.IsEffectivelyVisible ? InWindow(browser).Left : grid.Right, transport.Right, 0.5);
+        var rowHeight = (double)Avalonia.Application.Current!.FindResource("Height.TransportBar")!;
+        Assert.Equal(rowHeight, transport.Height, 0.5);
+
+        // Every control is either in the one row or in More; position, the transport keys and tempo are always in the row.
+        List<(string? Name, Rect At, bool Field)> Shown() => bar.GetVisualDescendants().OfType<Control>()
+            .Where(c => c is Button or Avalonia.Controls.Primitives.ToggleButton or TextBox && c.IsEffectivelyVisible)
+            .Select(c => (Name: AutomationProperties.GetName(c), At: InWindow(c), Field: c is TextBox))
+            .ToList();
+        var shown = Shown();
+        var more = overflow.GetLogicalDescendants().OfType<Control>().Select(AutomationProperties.GetName).ToList();
+        foreach (var name in TransportKeys)
+        {
+            Assert.True(shown.Any(k => k.Name == name) ^ more.Contains(name), $"{name} should be in the row or in More, once. Row: {string.Join(", ", shown.Select(k => k.Name))}; More: {string.Join(", ", more)}; overflow: {string.Join(", ", overflow.Children.Select(c => c.Name))}.");
+        }
+
+        foreach (var name in TransportEssentials)
+        {
+            Assert.Contains(shown, k => k.Name == name);
+        }
+
+        Assert.Contains(row.GetVisualDescendants().OfType<TextBlock>(), t => t.Classes.Contains("position") && t.IsEffectivelyVisible);
+        Assert.Equal(more.Count > 0, app.Find<Button>("TransportMore").IsEffectivelyVisible);
+        if (size == "normal" && panes == "none")
+        {
+            Assert.Empty(overflow.Children);
+        }
+
+        AssertFits(shown);
+
+        // Turning the computer keyboard on or off never moves the row.
+        var children = row.Children.ToList();
+        keyboard.IsEnabled = true;
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        app.Settle();
+        Assert.Equal(transport, InWindow(bar));
+        Assert.Equal(children, row.Children.ToList());
+        AssertFits(Shown());
+        if (row.GetLogicalDescendants().Contains(readout))
+        {
+            Assert.True(readout.IsHitTestVisible);
+            var r = InWindow(readout);
+            Assert.True(r.Left >= transport.Left - 0.5 && r.Right <= transport.Right + 0.5 && r.Top >= transport.Top - 0.5 && r.Bottom <= transport.Bottom + 0.5);
+            Assert.All(Shown(), k => Assert.True(k.At.Intersect(r).Width < 0.5, $"{k.Name} overlaps the keyboard readout."));
+        }
+
+        keyboard.IsEnabled = false;
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        Assert.Equal(transport, InWindow(bar));
+        Assert.Equal(children, row.Children.ToList());
+
+        void AssertFits(List<(string? Name, Rect At, bool Field)> controls)
+        {
+            foreach (var (name, at, field) in controls)
+            {
+                Assert.True(at.Left >= transport.Left - 0.5 && at.Right <= transport.Right + 0.5 && at.Top >= transport.Top - 0.5 && at.Bottom <= transport.Bottom + 0.5,
+                    $"{name} ({at}) should fit inside the transport ({transport}).");
+                Assert.True(field || (at.Height >= 24 && at.Width >= 24), $"{name} is {at.Size}.");
+                foreach (var (other, otherAt, _) in controls)
+                {
+                    Assert.True(other == name || at.Intersect(otherAt).Width < 0.5, $"{name} ({at}) overlaps {other} ({otherAt}).");
+                }
+            }
+        }
+    });
+
     [Fact]
-    public Task TheWorkspace_RailIconsAlignWithTheHeaderBand() => HeadlessApp.RunAsync(async () =>
+    public Task TheTransportMoreFlyout_OpensByKeyboard_EditsTheLoop_AndClosesOnEscape() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        app.Window.Width = 1040;
+        app.Window.Height = 640;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.Settle();
+        var bar = 4L * app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote;
+        app.Session.Execute(LoopCommands.LoopRegion(new TickRange(new Tick(bar), new Tick(3 * bar))));
+        app.Settle();
+
+        var more = app.Find<Button>("TransportMore");
+        Assert.True(more.IsEffectivelyVisible);
+        var start = app.Find<TextBox>("LoopStartBox");
+        Assert.Contains(start, app.Find<StackPanel>("TransportOverflow").GetLogicalDescendants());
+
+        more.Focus(NavigationMethod.Tab);
+        app.Press(Key.Enter);
+        app.Settle();
+        Assert.True(more.Flyout!.IsOpen);
+        Assert.True(start.IsEffectivelyVisible);
+        Assert.Equal("2.1.000", start.Text);
+        Assert.True(File.Exists(app.SaveFrame("transport-footer-minimum-more")));
+
+        // Opened from the keyboard, More hands focus to its first field; Tab moves on to the next, committing the start.
+        Assert.True(start.IsFocused, "More opened by Return should put focus on the loop start");
+        start.SelectAll();
+        app.Type("5.1.000");
+        app.Press(Key.Tab);
+        app.Settle();
+        var length = app.Find<TextBox>("LoopLengthBox");
+        Assert.True(length.IsFocused, "Tab should move from the loop start to the loop length inside More");
+        Assert.Equal(new TickRange(new Tick(4 * bar), new Tick(6 * bar)), app.Session.Project.Loop.Range);
+
+        app.Press(Key.Escape);
+        app.Settle();
+        if (more.Flyout!.IsOpen)
+        {
+            // The first Escape leaves the field; the next closes More.
+            app.Press(Key.Escape);
+            app.Settle();
+        }
+
+        Assert.False(more.Flyout!.IsOpen);
+        Assert.True(more.IsFocused, "closing More from the keyboard should hand focus back to More");
+    });
+
+    [Fact]
+    public Task TheTransport_RemainsReachable_WhenTheWindowIsConstrainedTo800Dip() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        var configuredMinWidth = app.Window.MinWidth;
+        app.Window.MinWidth = 0;
+        app.Window.MinHeight = 0;
+        app.Window.Width = 800;
+        app.Window.Height = 640;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
+        app.Find<StackPanel>("KeysGroup").SetValue(StyledElement.DataContextProperty, keyboard, Avalonia.Data.BindingPriority.Animation);
+        app.Settle();
+        await app.SettleTransitionsAsync();
+
+        var bar = app.Find<Border>("TransportBar");
+        var footer = app.Find<Grid>("TransportFooter");
+        var inspector = app.Find<Panel>("InspectorDock");
+        var browser = app.Find<Panel>("BrowserDock");
+        var controls = app.Find<StackPanel>("TransportControls");
+        Assert.False(inspector.IsEffectivelyVisible && browser.IsEffectivelyVisible,
+            $"At 800 DIP, collapse side panes rather than obscuring transport controls. Window={app.Window.Bounds.Width}; min={configuredMinWidth}; footer={footer.Bounds.Width}; panes={inspector.IsEffectivelyVisible}/{browser.IsEffectivelyVisible}.");
+
+        Rect InWindow(Control control) => new(app.InWindow(control, default), control.Bounds.Size);
+        var footerBounds = InWindow(footer);
+        var shown = bar.GetVisualDescendants().OfType<Control>()
+            .Where(control => control is Button or Avalonia.Controls.Primitives.ToggleButton or TextBox && control.IsEffectivelyVisible)
+            .Select(control => (Name: AutomationProperties.GetName(control), Bounds: InWindow(control), Field: control is TextBox))
+            .ToList();
+        var more = app.Find<StackPanel>("TransportOverflow").GetLogicalDescendants().OfType<Control>()
+            .Select(AutomationProperties.GetName).ToList();
+        foreach (var name in TransportKeys)
+        {
+            Assert.True(shown.Any(control => control.Name == name) ^ more.Contains(name),
+                $"{name} should remain reachable in the row or More. Row: {string.Join(", ", shown.Select(control => control.Name))}; More: {string.Join(", ", more)}.");
+        }
+
+        foreach (var name in TransportEssentials)
+        {
+            Assert.Contains(shown, control => control.Name == name);
+        }
+
+        Assert.Contains(controls.GetVisualDescendants().OfType<TextBlock>(), text => text.Classes.Contains("position") && text.IsEffectivelyVisible);
+        foreach (var (name, bounds, field) in shown)
+        {
+            Assert.True(bounds.Left >= footerBounds.Left - 0.5 && bounds.Right <= footerBounds.Right + 0.5,
+                $"{name} at {bounds} must remain within the 800-DIP transport footer {footerBounds}.");
+            Assert.True(field || (bounds.Width >= 24 && bounds.Height >= 24), $"{name} is {bounds.Size}.");
+        }
+
+        Assert.True(controls.Bounds.Height > 0);
+    });
+
+    [Fact]
+    public Task ResizingTheTransport_KeepsAFocusedTempoBox_FocusedAndItsText() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        app.Window.Width = 1920;
+        app.Window.Height = 900;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.Settle();
+        var overflow = app.Find<StackPanel>("TransportOverflow");
+        var before = overflow.Children.Count;
+
+        var tempo = app.Find<TextBox>("TempoBox");
+        app.Click(tempo);
+        Assert.True(tempo.IsFocused);
+        tempo.SelectAll();
+        app.Type("97");
+
+        app.Window.Width = 1040;
+        app.Settle();
+        Assert.NotEqual(before, overflow.Children.Count);
+        Assert.True(tempo.IsFocused, "a resize that moves other controls into More should not detach the Tempo box being typed in");
+        Assert.Equal("97", tempo.Text);
+    });
+
+    [Fact]
+    public Task TheComputerKeyboard_RemainsBoundWhenMovingIntoAndOutOfMore() => HeadlessApp.RunAsync(async () =>
+    {
+        var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
+        await using var app = await OpenSongAsync(keyboard: keyboard);
+        app.Window.Width = 1920;
+        app.Window.Height = 900;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.Settle();
+
+        var keysGroup = app.Find<StackPanel>("KeysGroup");
+        var toggle = AppUnderTest.Within<Avalonia.Controls.Primitives.ToggleButton>(keysGroup, button => AutomationProperties.GetName(button) == "Computer keyboard");
+        var readout = app.Find<Border>("KeysReadout");
+        Assert.Same(keyboard, keysGroup.DataContext);
+        Assert.True(keysGroup.IsEffectivelyVisible);
+
+        void PressPhysical(Key key, PhysicalKey physicalKey)
+        {
+            app.Window.KeyPress(key, RawInputModifiers.None, physicalKey, null);
+            app.Window.KeyRelease(key, RawInputModifiers.None, physicalKey, null);
+            app.Settle();
+        }
+
+        void AssertReadout()
+        {
+            Assert.Contains(readout.GetVisualDescendants().OfType<TextBlock>(), text => text.Classes.Contains("keysValue") && text.Text == keyboard.OctaveText);
+            Assert.Contains(readout.GetVisualDescendants().OfType<TextBlock>(), text => text.Classes.Contains("keysValue") && text.Text == keyboard.VelocityText);
+        }
+
+        app.Click(toggle);
+        Assert.True(keyboard.IsEnabled);
+        PressPhysical(Key.X, PhysicalKey.X);
+        PressPhysical(Key.V, PhysicalKey.V);
+        Assert.Equal(4, keyboard.Octave);
+        Assert.Equal(110, keyboard.Velocity);
+        AssertReadout();
+
+        app.Window.Width = 1040;
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        Assert.Contains(keysGroup, app.Find<StackPanel>("TransportOverflow").Children);
+        var more = app.Find<Button>("TransportMore");
+        Assert.True(more.IsEffectivelyVisible);
+        app.Click(more);
+        Assert.True(more.Flyout!.IsOpen);
+        Assert.Same(keyboard, keysGroup.DataContext);
+
+        app.Click(toggle);
+        Assert.False(keyboard.IsEnabled);
+        app.Click(toggle);
+        Assert.True(keyboard.IsEnabled);
+        app.Click(more);
+        Assert.False(more.Flyout!.IsOpen);
+        PressPhysical(Key.X, PhysicalKey.X);
+        PressPhysical(Key.V, PhysicalKey.V);
+        Assert.Equal(5, keyboard.Octave);
+        Assert.Equal(120, keyboard.Velocity);
+        app.Click(more);
+        Assert.True(more.Flyout!.IsOpen);
+        AssertReadout();
+
+        app.Window.Width = 1920;
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        Assert.Contains(keysGroup, app.Find<StackPanel>("TransportControls").Children);
+        Assert.Same(keyboard, keysGroup.DataContext);
+        AssertReadout();
+    });
+
+    [Fact]
+    public Task TheLoopFields_StayUsable_BetweenOpenPanes_At1440() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await OpenSongAsync();
         app.Window.Width = 1440;
         app.Window.Height = 900;
-        app.ViewModel.Workspace.Inspector.CollapseCommand.Execute(null);
-        app.ViewModel.Workspace.Browser.CollapseCommand.Execute(null);
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
         app.Settle();
 
-        var header = app.Find<Border>("TrackViewHeader");
-        var headerCenterY = app.InWindow(header, new Point(0, header.Bounds.Height / 2)).Y;
-        foreach (var railName in RailNames)
+        var bar = 4L * app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote;
+        app.Session.Execute(LoopCommands.LoopRegion(new TickRange(new Tick(bar), new Tick(3 * bar))));
+        app.Settle();
+        var start = app.Find<TextBox>("LoopStartBox");
+        var length = app.Find<TextBox>("LoopLengthBox");
+        Assert.True(start.IsEffectivelyVisible);
+        Assert.True(length.IsEffectivelyVisible);
+
+        // Typed into from the pointer, as a musician would, between the open panes.
+        app.Click(start);
+        Assert.True(start.IsFocused);
+        start.Text = "5.1.000";
+        app.Click(length);
+        Assert.True(length.IsFocused);
+        Assert.Equal(new TickRange(new Tick(4 * bar), new Tick(6 * bar)), app.Session.Project.Loop.Range);
+        length.Text = "1.2.000";
+        app.Click(start);
+        Assert.Equal(bar * 3 / 2, app.Session.Project.Loop.Range!.Length.Value);
+    });
+
+    [Theory]
+    [InlineData(1100, 720, "compact")]
+    [InlineData(1440, 900, "normal")]
+    public Task TheSidePanes_LeaveNoRail_OpenOrHidden_AndTheirHeadersCarryTheirIcons(double width, double height, string size) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        app.Window.Width = width;
+        app.Window.Height = height;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.Settle();
+        await app.SettleTransitionsAsync();
+
+        // No border rails at all: no strip, no reserved column.
+        var grid = app.Find<Grid>("WorkspaceGrid");
+        Assert.DoesNotContain(app.Window.GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("rail"));
+        Assert.DoesNotContain(app.Window.GetVisualDescendants().OfType<Button>(), b => b.Classes.Contains("railItem"));
+
+        // Open: the panes reach the window's edges, and each header leads with its own icon before its title.
+        var inspector = app.Find<Panel>("InspectorDock");
+        var browser = app.Find<Panel>("BrowserDock");
+        Assert.Equal(0, app.InWindow(inspector, default).X, 0.5);
+        Assert.Equal(grid.Bounds.Width, app.InWindow(browser, new Point(browser.Bounds.Width, 0)).X, 0.5);
+        foreach (var (dock, title) in new[] { (inspector, "Inspector"), (browser, "Browser") })
         {
-            var rail = app.Find<Border>(railName);
-            var button = AppUnderTest.Within<Button>(rail, b => b.Classes.Contains("railItem"));
-            var icon = AppUnderTest.Within<PathIcon>(button, _ => true);
-            var iconCenterY = app.InWindow(icon, new Point(0, icon.Bounds.Height / 2)).Y;
-            Assert.InRange(Math.Abs(headerCenterY - iconCenterY), 0, 1);
+            var glyph = AppUnderTest.Within<PathIcon>(dock, i => i.Classes.Contains("dockGlyph"));
+            var text = AppUnderTest.Within<TextBlock>(dock, t => t.Classes.Contains("dockTitle") && t.Text == title);
+            Assert.True(glyph.IsEffectivelyVisible);
+            Assert.Equal((double)Avalonia.Application.Current!.FindResource("Icon.SizeSmall")!, glyph.Bounds.Width);
+            Assert.True(app.InWindow(glyph, new Point(glyph.Bounds.Width, 0)).X < app.InWindow(text, default).X, $"{title}'s icon should lead its title");
         }
 
-        Assert.True(File.Exists(app.SaveFrame("showcase-rails-header-alignment")));
+        Assert.True(File.Exists(app.SaveFrame($"rails-gone-{size}-open")));
+
+        // The side panes' toggles live at the status bar's ends, under their panes, not in the top bar.
+        var statusBar = app.Find<Border>("StatusBar");
+        var inspectorToggle = app.Find<Avalonia.Controls.Primitives.ToggleButton>("InspectorButton");
+        var browserToggle = app.Find<Avalonia.Controls.Primitives.ToggleButton>("BrowserButton");
+        Assert.Contains(statusBar, inspectorToggle.GetVisualAncestors());
+        Assert.Contains(statusBar, browserToggle.GetVisualAncestors());
+        Assert.DoesNotContain(inspectorToggle.GetVisualAncestors(), a => a.Name == "WorkspaceTools");
+        Assert.DoesNotContain(browserToggle.GetVisualAncestors(), a => a.Name == "WorkspaceTools");
+        var inspectorAt = new Rect(app.InWindow(inspectorToggle, default), inspectorToggle.Bounds.Size);
+        var browserAt = new Rect(app.InWindow(browserToggle, default), browserToggle.Bounds.Size);
+        Assert.True(inspectorAt.Right <= inspector.Bounds.Width, $"The Inspector toggle ({inspectorAt}) should sit under the Inspector.");
+        Assert.True(browserAt.Left >= app.InWindow(browser, default).X, $"The Browser toggle ({browserAt}) should sit under the Browser.");
+        Assert.True(inspectorAt.Width >= 24 && inspectorAt.Height >= 24 && browserAt.Width >= 24 && browserAt.Height >= 24, $"Toggle targets: {inspectorAt.Size}, {browserAt.Size}.");
+
+        // Hidden from the control bar: nothing is left at either edge; the arranger runs the full width.
+        app.Click(app.Find<Avalonia.Controls.Primitives.ToggleButton>("InspectorButton"));
+        app.Click(app.Find<Avalonia.Controls.Primitives.ToggleButton>("BrowserButton"));
+        app.Settle();
+        Assert.False(app.ViewModel.IsInspectorVisible);
+        Assert.False(app.ViewModel.Workspace.Browser.IsDocked);
+        Assert.Equal(0, grid.ColumnDefinitions[0].ActualWidth);
+        Assert.Equal(0, grid.ColumnDefinitions[4].ActualWidth);
+        var tracks = app.Find<Border>("TrackViewHeader");
+        Assert.Equal(0, app.InWindow(tracks, default).X, 0.5);
+        Assert.Equal(grid.Bounds.Width, grid.ColumnDefinitions[2].ActualWidth, 0.5);
+        // The toggles stay put while their panes are hidden.
+        Assert.Equal(inspectorAt.X, app.InWindow(inspectorToggle, default).X, 0.5);
+        Assert.Equal(inspectorAt.Y, app.InWindow(inspectorToggle, default).Y, 0.5);
+        Assert.Equal(browserAt.X, app.InWindow(browserToggle, default).X, 0.5);
+        Assert.Equal(browserAt.Y, app.InWindow(browserToggle, default).Y, 0.5);
+        Assert.True(File.Exists(app.SaveFrame($"rails-gone-{size}-hidden")));
+
+        // And they come back from the same toggles, and the inspector from the View menu too.
+        app.Click(app.Find<Avalonia.Controls.Primitives.ToggleButton>("BrowserButton"));
+        Assert.True(app.ViewModel.Workspace.Browser.IsDocked);
+        var view = NativeMenu.GetMenu(app.Window)!.Items.OfType<NativeMenuItem>().Single(i => i.Header?.Replace("_", "") == "View").Menu!.Items.OfType<NativeMenuItem>();
+        view.Single(i => i.Header?.StartsWith("Inspector", StringComparison.Ordinal) == true).Command!.Execute(null);
+        app.Settle();
+        Assert.True(app.ViewModel.IsInspectorVisible);
+        Assert.True(inspector.IsEffectivelyVisible);
+        Assert.True(browser.IsEffectivelyVisible);
     });
 
     [Theory]
@@ -185,18 +613,40 @@ public sealed class WorkspaceShowcaseTests
         Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-playing")));
         Assert.True(File.Exists(SaveDeviceView(app, $"showcase-{size}-junctions-playing-closeup")));
 
-        // An over lights the top of the level while it lasts; it does not stay lit as the mixer's clip light does.
-        var seam = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<Desktop.Controls.ChainJunction>().Single(s => s.Signal == view.Devices[2].Output);
-        levels[view.Devices[2].Output.Key] = new(1.1f, 0.9f, 0.6f, 0.5f);
+        // At the LED glow's full strength the MIDI LEDs' bloom still fades out inside their seams.
+        var (glowOn, glowStrength) = (Glow.IsOn, Glow.Strength);
+        Glow.Use(true, 2);
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-glow2")));
+        Glow.Use(glowOn, glowStrength);
+        await app.SettleTransitionsAsync();
+
+        // An over lights the top of the level while it lasts; it does not stay lit as the mixer's clip light does. This is
+        // a seam between two devices (the synth into the effect), so the clip lamp sits in the narrow ladder.
+        var seams = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<Desktop.Controls.ChainJunction>().ToList();
+        var seam = seams.Single(s => s.Signal == view.Devices[1].Output);
+        levels[view.Devices[1].Output.Key] = new(1.1f, 0.9f, 0.6f, 0.5f);
         app.ViewModel.OnFrame();
         Assert.Contains("clipping", seam.Describe(), StringComparison.Ordinal);
-        levels[view.Devices[2].Output.Key] = new(0.5f, 0.5f, 0.3f, 0.3f);
+        levels[view.Devices[1].Output.Key] = new(0.5f, 0.5f, 0.3f, 0.3f);
         app.ViewModel.OnFrame();
-        Assert.True(view.Devices[2].Output.Levels.Clipped);
+        Assert.True(view.Devices[1].Output.Levels.Clipped);
         Assert.DoesNotContain("clipping", seam.Describe(), StringComparison.Ordinal);
 
         // The latched clip lamp is said, with how to clear it from the keyboard.
         Assert.Contains("clip latched", seam.Describe(), StringComparison.Ordinal);
+        Assert.True(seam.Ladder.IsClipped);
+        Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-clip")));
+
+        // Hovered with notes held, the + floats over the ladder's lower end and the lit MIDI LED stays at the foot.
+        var notes = seams.Single(s => s.Signal == view.Devices[1].Arriving);
+        Assert.True(notes.Signal!.NotesHeld);
+        app.Window.MouseMove(app.InWindow(notes, notes.Targets.Plus.Center));
+        app.Settle();
+        Assert.True(notes.ShowsPlus);
+        Assert.Equal(notes.LampCentre, notes.DrawnLamp);
+        Assert.True(notes.LampGlow > 0.99);
+        Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-hover")));
     });
 
     /// <summary>
@@ -228,7 +678,7 @@ public sealed class WorkspaceShowcaseTests
         app.Settle();
         Assert.True(view.Devices[0].Output.IsRouted);
 
-        // Playing: notes held light the MIDI icons; the synth sounds and the gain after it lifts it towards the top.
+        // Playing: notes held light the MIDI LEDs; the synth sounds and the gain after it lifts it towards the top.
         var levels = new Dictionary<Guid, Bluestone.Audio.MeterReading>
         {
             [view.Devices[2].Output.Key] = new(0.42f, 0.36f, 0.22f, 0.19f),
@@ -412,4 +862,23 @@ public sealed class WorkspaceShowcaseTests
 
         Assert.True(File.Exists(app.SaveFrame("showcase-normal-multiple")));
     });
+
+    private static uint PixelAt(Window window, Point point)
+    {
+        window.UpdateLayout();
+        using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("Nothing was rendered.");
+        var scale = frame.Size.Width / window.Bounds.Width;
+        var pixels = new byte[4];
+        var handle = System.Runtime.InteropServices.GCHandle.Alloc(pixels, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            frame.CopyPixels(new PixelRect((int)(point.X * scale), (int)(point.Y * scale), 1, 1), handle.AddrOfPinnedObject(), pixels.Length, 4);
+        }
+        finally
+        {
+            handle.Free();
+        }
+
+        return BitConverter.ToUInt32(pixels);
+    }
 }

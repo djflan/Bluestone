@@ -311,6 +311,8 @@
               </ItemsControl>
             </WrapPanel>
           </Grid>
+          <TextBlock Classes="settingHint" TextWrapping="Wrap"
+                     Text="The round light under each level meter between devices; it lights while notes are held there." />
         </StackPanel>
 
       </StackPanel>
@@ -346,7 +348,7 @@
                     HorizontalAlignment="Stretch" AutomationProperties.Name="Signal level style" />
         </Grid>
         <TextBlock Classes="settingHint" TextWrapping="Wrap"
-                   Text="Between devices, each point in a chain shows its audio level and, above it, a MIDI icon that glows while notes are held there. Choose whether a level follows the average loudness (with the peak held above it) or the peaks." />
+                   Text="Between devices, each point in a chain shows its audio level and, below it, a round MIDI light that glows while notes are held there. Choose whether a level follows the average loudness (with the peak held above it) or the peaks." />
       </StackPanel>
     </StackPanel>
   </Panel>

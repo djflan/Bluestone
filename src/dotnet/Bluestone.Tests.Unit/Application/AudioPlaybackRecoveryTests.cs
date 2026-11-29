@@ -39,14 +39,17 @@ public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
         var gate = (Lock)typeof(AudioPlayback).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_audio)!;
         using var rebuildEntered = new ManualResetEventSlim();
         using var finishRebuild = new ManualResetEventSlim();
-        var rebuild = Task.Run(() =>
-        {
-            lock (gate)
+        var rebuild = Task.Factory.StartNew(() =>
             {
-                rebuildEntered.Set();
-                finishRebuild.Wait(TestContext.Current.CancellationToken);
-            }
-        }, TestContext.Current.CancellationToken);
+                lock (gate)
+                {
+                    rebuildEntered.Set();
+                    finishRebuild.Wait(TestContext.Current.CancellationToken);
+                }
+            },
+            TestContext.Current.CancellationToken,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
         var returnedWhileRebuildHeldTheGate = false;
         var first = new MixerMeterSettings(MixerMeterMode.Vu, -20);
@@ -54,11 +57,15 @@ public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
         try
         {
             Assert.True(rebuildEntered.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-            var updates = Task.Run(() =>
-            {
-                _audio.SetMixerMeterSettings(first);
-                _audio.SetMixerMeterSettings(latest);
-            }, TestContext.Current.CancellationToken);
+            var updates = Task.Factory.StartNew(
+                () =>
+                {
+                    _audio.SetMixerMeterSettings(first);
+                    _audio.SetMixerMeterSettings(latest);
+                },
+                TestContext.Current.CancellationToken,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
 
             returnedWhileRebuildHeldTheGate =
                 await Task.WhenAny(updates, Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken)) == updates;

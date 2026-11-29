@@ -126,7 +126,7 @@ lamp is a fixed red outside the gradient.
 ## Amendment: separate indicator colors and LED motion
 
 Junction and Out meters use `DisplaySettings.ChainGradient` through `MeterGradient.Chain`, independently of the
-mixer meters and gain LEDs. The junction's MIDI port glyph uses one saved `MidiColour` (default `#3CCBF4`), not a
+mixer meters and gain LEDs. The junction's MIDI light (the port glyph then; the round MIDI LED since the 2026-11-29 note below) uses one saved `MidiColour` (default `#3CCBF4`), not a
 gradient. Clip lamps remain fixed red. Settings ▸ Display edits these application-local preferences; an older
 `signalGradient` is loaded into both chain and mixer gradients, while gain uses its own default. New saves omit
 the legacy key; an older build reopening those settings uses its default gradient.
@@ -137,3 +137,20 @@ note activity, or the clip latch. `LedFade` and `LedWarmup` default on and can b
 system reduced-motion preference overrides both on macOS and Windows. Linux uses only the application switches.
 The UI-thread `LedMotion` clock requests frames per window only while LEDs are changing and stops once they
 settle. The allocation evidence and its limits are recorded in ADR 0043; this is not a hardware timing claim.
+
+## Note (2026-11-29): "Pip Foot" junction layout
+
+The junction's MIDI port glyph at the top of the seam and its "MIDI" caption are removed. A single round MIDI LED
+(a 7 DIP lens in an 8 DIP socket) now sits centred in the seam's foot, where the flow chevron was, level with the
+cards' footer row (20 DIP foot). The LED is always drawn: hovered, or focused from the keyboard, the insertion + (a
+24 × 24 target) appears as an opaque disc over the lower end of the ladder well, above the LED, without moving
+anything; a click's focus does not hold it. On the bare last gap the + sits on the same foot row. The stereo ladder's
+well starts about 2 DIP under the cards' header divider and narrows to 10 DIP (a 1.5 rim around two 3 DIP columns a
+pixel apart), and the seam (`DevicePanel.Gap`) is 18 DIP (it was 34 before the minimal-UI work). The routed tap stays, centred on the cards'
+header midline above the well. Nothing else changes: the MIDI LED keeps the saved `MidiColour`, the LED glow and
+strength (its bloom falls off inside the seam's half-width and is clipped to the seam, so it never lies over a card),
+the 140 ms lamp release, and the reduced-motion override; idle it is the well with a trace of the MIDI colour, and
+where notes cannot pass its socket holds an empty lens inside a muted ring. The ladder keeps warm-up, fade, peak hold,
+the latched clip lamp (Delete clears it), and the level style. Tooltips and screen-reader text now say "MIDI notes
+held" or "no MIDI notes", since no caption names the light. `ChainJunction.Caption` and `ShowCaptions` remain, but no
+product view sets a caption, so the Device View currently shows none.

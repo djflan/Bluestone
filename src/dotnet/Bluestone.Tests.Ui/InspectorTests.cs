@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
@@ -50,6 +51,59 @@ public sealed class InspectorTests
         Assert.Contains(app.Window.GetLogicalDescendants().OfType<ToggleButton>(), button =>
             button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "Mixer");
         Assert.True(File.Exists(app.SaveFrame("inspector")));
+    });
+
+    [Fact]
+    public Task TheInspectorsExplanatoryLines_Show_AndFitTheSidePane() => HeadlessApp.RunAsync(async () =>
+    {
+        var notes = new[] { new NoteEvent(Tick.Zero, new TickSpan(240), MidiChannel.FromNumber(1), new NoteNumber(60), new Velocity(100)) };
+        var hardware = Track.FromEvents(TrackId.New(), "Hardware Polysynth With A Long Name", notes);
+        var audio = Track.Create("Lead Vocal Double", TrackRole.Audio);
+        var effect = Track.Create("Plate Reverb", TrackRole.Effect);
+        var session = new ProjectSession();
+        session.Execute(new ProjectCommand("Set up tracks", project => project with
+        {
+            Sequence = new Sequence(project.Sequence.TempoMap, project.Sequence.MeterMap, [hardware, audio, effect], project.Sequence.Markers),
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(audio.Id), SignalNode.Master),
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(effect.Id), SignalNode.Master),
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(audio.Id), SignalNode.Track(effect.Id)) with { AudioPurpose = AudioRoutePurpose.Send },
+            ],
+        }));
+        await using var app = await AppUnderTest.OpenAsync(session);
+        app.Window.Width = 1440;
+        app.Window.Height = 900;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.Settle();
+        var inspector = app.Find<Control>("InspectorDock");
+        Assert.InRange(inspector.Bounds.Width, 239.5, 240.5);
+
+        // The sends summary under the track's sound.
+        app.ViewModel.Select(app.ViewModel.Tracks[1]);
+        app.Settle();
+        AssertShownAndInside(text => text.Text?.Contains("send", StringComparison.Ordinal) == true && text.Text.StartsWith('+'));
+        Assert.True(File.Exists(app.SaveFrame("inspector-240-sends")));
+
+        // The voice hint of a hardware track, with External MIDI open.
+        app.ViewModel.Select(app.ViewModel.Tracks[0]);
+        app.Settle();
+        var hardwareSection = app.Find<Expander>("HardwareSection");
+        hardwareSection.IsExpanded = true;
+        app.Settle();
+        app.Choose(AppUnderTest.ComboNamed(hardwareSection, "MIDI output"), o => o is Bluestone.Presentation.OutputOption { Name: "Synth" });
+        AssertShownAndInside(text => !string.IsNullOrEmpty(text.Text) && text.Text == app.ViewModel.Selection.VoiceHint);
+        Assert.True(File.Exists(app.SaveFrame("inspector-240-voice-hint")));
+
+        void AssertShownAndInside(Func<TextBlock, bool> match)
+        {
+            var text = inspector.GetVisualDescendants().OfType<TextBlock>().First(match);
+            Assert.True(text.IsEffectivelyVisible, $"'{text.Text}' should show in the inspector");
+            var at = new Rect(app.InWindow(text, new Point(0, 0)), text.Bounds.Size);
+            var pane = new Rect(app.InWindow(inspector, new Point(0, 0)), inspector.Bounds.Size);
+            Assert.True(at.Left >= pane.Left && at.Right <= pane.Right + 0.5, $"'{text.Text}' ({at}) should fit the inspector ({pane})");
+            Assert.True(text.DesiredSize.Width - text.Margin.Left - text.Margin.Right <= text.Bounds.Width + 0.5, $"'{text.Text}' should not be clipped ({text.DesiredSize} in {text.Bounds.Size})");
+        }
     });
 
     [Fact]

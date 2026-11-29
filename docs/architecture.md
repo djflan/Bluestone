@@ -439,8 +439,8 @@ become strip outputs or sends. The Master sums ungrouped track and top-level Gro
 Master devices in chain order, then applies Master fader and pan before final output. Routing validation
 checks output, send, and internal audio edges together for cycles.
 
-The mixer console can be docked in the main window, collapsed to its workspace rail, or detached to a
-window. Selecting a track strip follows track selection in the arranger and Inspector. Master is
+The mixer console can be docked in the main window, hidden (the top bar's **Mixer** toggle brings it back), or
+detached to a window. Selecting a track strip follows track selection in the arranger and Inspector. Master is
 independently selectable; selecting it leaves no arrangement track selected and puts Master gain, pan,
 mute, solo, and chain in the Inspector. Selecting a track restores that track's Inspector scope. The
 strip controls edit the same saved state and route graph as the Inspector.
@@ -575,10 +575,13 @@ connections do.
 
 ### Workspace and Device Views
 
-The window is a semantic workspace (ADR 0036): fixed transport chrome and arranger, a detail region of tabs
-below (Device Views, piano roll, event list, MIDI monitor, messages), a left and a right side region (inspector,
-Browser), and border rails with icons for collapsed views. `WorkspaceViewModel` owns the views and their
-placement (docked, collapsed, detached); the desktop layer reflects it and opens a `ViewWindow` per detached view.
+The window is a semantic workspace (ADR 0036): a top bar; the arranger over a detail region of tabs (Device
+Views, mixer, piano roll, event list, MIDI monitor, messages), with the transport as that center column's footer;
+a left and a right side region (inspector, Browser) of one fixed, equal width (`Width.SidePane`) running down to
+the status line; and the status line, whose ends hold the inspector and Browser toggles. There are no border rails
+(ADR 0036, 2026-11-29 note). `WorkspaceViewModel` owns the views and their placement (docked, collapsed,
+detached); the desktop layer reflects it and opens a `ViewWindow` per detached view. The transport stays one row:
+`MainWindow.FitTransport` moves the groups that don't fit, in a fixed order, into a **More** flyout and back.
 
 ADR 0051 specifies Settings as a bounded, right-anchored, non-dockable popover over the visible workspace, not a
 `WorkspaceViewKind`. `SettingsViewModel` remains independent of its desktop host; the existing Audio, Plugins, and
@@ -598,8 +601,10 @@ Device View picks the chain and gap, or, over the middle of a device's panel, th
 (`DeviceCommands.ReplaceDevice`: one undo step, a new device identity, a plugin started in its worker before the
 project changes); Return inserts into the most recently active Device View that shows a chain, or nowhere.
 
-Between panels, each junction is a `ChainJunction` drawn from a `JunctionSignal` (ADR 0037): a MIDI port glyph lit
-while notes are held, and a stereo `LedLadderMeter` with its clip lamp that follows Settings ▸ Display's **Levels
+Between panels, each junction is a `ChainJunction` drawn from a `JunctionSignal` (ADR 0037): one round MIDI LED
+at the seam's foot, lit while notes are held, under a narrow stereo `LedLadderMeter` with its clip lamp (the "Pip Foot"
+layout, 18 DIP wide; ADR 0037). The LED is always drawn; the insertion + floats over the ladder's lower end while the
+seam is hovered or keyboard-focused. The ladder follows Settings ▸ Display's **Levels
 show** (`LadderLevels`): the peak alone (the default) or the average with the held peak above it. They update each
 frame and redraw only when what they show changes. The update does not allocate, except that while a junction is
 hovered its tooltip text is rebuilt when its signal changes. The Out card's `ChainOutMeter` shows the chain's last junction
@@ -610,7 +615,7 @@ on. Receivers and plugin sidechains show their source and change it through one 
 only points the routing validator accepts. `Theme/MeterGradient` has independent Mixer, Chain, and Gain instances,
 each with its own version, change event, and brush caches. Mixer ladders use `MixerGradient`; Device View junction
 and Out ladders use `ChainGradient`; fader gain LEDs use `GainGradient`. Each gradient has 2 to 8 color stops.
-The MIDI port glyph uses one `MidiColour`; clip lamps stay fixed red outside the gradients. These and the level
+The junction's MIDI LED uses one `MidiColour`; clip lamps stay fixed red outside the gradients. These and the level
 style are application preferences (`DisplayViewModel`, `display-settings.json`), not project data. Older
 `signalGradient` settings load into both mixer and chain; gain starts with its own default. The former junction
 size, LED shape, and position settings were removed, and older settings files still load.
@@ -633,8 +638,9 @@ arranger's loop strip is reserved for loop editing (`LoopStripDrag`, committed o
 
 Layout is local state, never project state: `WorkspaceStore` keeps user defaults and per-project state as small
 versioned JSON in the settings folder, with window bounds per display configuration. `LayoutRecovery` never
-restores a window off-screen and shows a detached view whose monitor is missing as a rail icon while keeping its
-saved window. Colors, type, spacing, and device-panel geometry are design tokens in `Theme/Tokens.axaml`, following
+restores a window off-screen; a detached Device View whose monitor is missing is docked as a detail tab
+(`IsAwaitingDisplay`) while keeping its saved window, and is detached again when that monitor returns. A Device
+View saved as collapsed by an older layout is also docked as a tab on restore. Colors, type, spacing, and device-panel geometry are design tokens in `Theme/Tokens.axaml`, following
 the "Machined & Precision Milled" design language ([guide](design-language.md), ADR 0052). Colors, the meter
 gradients, and the MIDI and peak marker colors form a theme (ADR 0053): Dark Sodalite, the default, ships with the token values; the
 user's copy is `themes/dark-sodalite.json` in the settings folder, applied at startup by `Theme/ThemeApplier`. Shared custom controls (`SquareKey`, `TextKey`, `PowerGlyph`,

@@ -161,38 +161,34 @@ public sealed class MidiColourCacheTests
         try
         {
             LedColours.UseMidi("#123456");
-            var pens = new IPen[LedLevels.Steps];
-            for (var step = 1; step <= LedLevels.Steps; step++)
+            var lamps = new IBrush[LedLevels.Steps + 1];
+            var lit = Palette.Blend(LedColours.Midi, Colors.White, 0.1);
+
+            // Idle (step 0) reads off: the well with only IdleMidiShare (at most 15%) of the MIDI colour.
+            Assert.True(LedColours.IdleMidiShare <= 0.15);
+            var unlit = Palette.Blend(Palette.Well, LedColours.Midi, LedColours.IdleMidiShare);
+            for (var step = 0; step <= LedLevels.Steps; step++)
             {
-                var pen = LedColours.MidiPen(step);
-                var ink = ConsolePaint.Mix(ConsolePaint.Alpha(Palette.TextMuted, 0.75), ConsolePaint.Lighter(LedColours.Midi, 0.1), step / (double)LedLevels.Steps);
-                Assert.Equal(ink, Assert.IsAssignableFrom<ISolidColorBrush>(pen.Brush).Color);
-                Assert.Equal(1.3, pen.Thickness);
-                Assert.Equal(PenLineCap.Round, pen.LineCap);
-                pens[step - 1] = pen;
+                var lamp = LedColours.MidiLamp(step);
+                Assert.Equal(Palette.Blend(unlit, lit, step / (double)LedLevels.Steps), lamp.Color);
+                lamps[step] = lamp;
             }
 
-            var caption = LedColours.MidiCaptionBrush;
-            Assert.Equal(ConsolePaint.Alpha(LedColours.Midi, 0.85), caption.Color);
             LedColours.UseMidi("#123456");
-            Assert.Same(pens[0], LedColours.MidiPen(1));
-            Assert.Same(caption, LedColours.MidiCaptionBrush);
+            Assert.Same(lamps[1], LedColours.MidiLamp(1));
 
             var allocated = ChainMeterCostTests.InSteadyState(() =>
             {
-                for (var step = 1; step <= LedLevels.Steps; step++)
+                for (var step = 0; step <= LedLevels.Steps; step++)
                 {
-                    _ = LedColours.MidiPen(step);
+                    _ = LedColours.MidiLamp(step);
                 }
-
-                _ = LedColours.MidiCaptionBrush;
             }, 1000);
             Assert.Equal(0, allocated);
 
             LedColours.UseMidi("#ABCDEF");
             LedColours.UseMidi("#123456");
-            Assert.NotSame(pens[0], LedColours.MidiPen(1));
-            Assert.NotSame(caption, LedColours.MidiCaptionBrush);
+            Assert.NotSame(lamps[1], LedColours.MidiLamp(1));
         }
         finally
         {

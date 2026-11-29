@@ -650,8 +650,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         if (pane == LowerPane.Devices && Workspace.DetailDeviceView is null)
         {
-            // Every Device View is collapsed, detached, or closed: bring one back as a tab.
-            var view = Workspace.Views.FirstOrDefault(v => v.Kind == WorkspaceViewKind.DeviceView);
+            // Every Device View is collapsed, detached, or closed: dock one here, a collapsed one before one in its own window.
+            var view = Workspace.Views.Where(v => v.Kind == WorkspaceViewKind.DeviceView).OrderBy(v => v.IsDetached).FirstOrDefault();
             if (view is null)
             {
                 Workspace.NewDeviceView();
