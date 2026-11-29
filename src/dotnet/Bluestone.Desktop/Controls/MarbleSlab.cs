@@ -127,13 +127,13 @@ internal sealed partial class MarbleSlab : Control
         // Returns the height, how far up its terrace the point is, and how strongly it has a lip.
         float3 height(float2 q) {
             float2 w = float2(fbm(q * float2(0.8, 2.4) + 1.7), fbm(q * float2(0.8, 2.4) + 9.2)) - 0.5;
-            float2 s = q + w * float2(0.22, 0.06);
+            float2 s = q + w * float2(0.3, 0.12);
             float t = s.y * terraces + fbm(s * float2(1.0, 3.0) + 4.0) * 2.2 + fbm(s * float2(6.0, 18.0) + 2.0) * 0.35;
             float band = floor(t);
-            float along = s.x * 6.0 + hash(float2(band, 3.0)) * 3.0;
+            float along = s.x * 11.0 + hash(float2(band, 3.0)) * 3.0;
             float segment = floor(along);
             float phase = mix(hash(float2(band, segment)), hash(float2(band, segment + 1.0)), smoothstep(0.65, 1.0, fract(along)));
-            t += (phase - 0.5) * 0.45;
+            t += (phase - 0.5) * 0.8;
             float f = fract(t);
             float lipless = step(0.75, hash(float2(floor(t), segment + 17.0)));
             float cliff = 0.06;
@@ -146,7 +146,7 @@ internal sealed partial class MarbleSlab : Control
         // Flakes: cells about 0.015 of the slab across, stretched along the strata. x: how near a cell edge (F2 - F1);
         // y: the cell's own random value; zw: where the point lies from the cell's centre, in strata coordinates.
         float4 flakes(float2 q) {
-            float2 p = q * float2(26.0, 66.0);
+            float2 p = q * float2(13.0, 30.0);
             float2 i = floor(p);
             float2 fr = fract(p);
             float f1 = 8.0;
@@ -168,7 +168,7 @@ internal sealed partial class MarbleSlab : Control
                     }
                 }
             }
-            return float4(sqrt(f2) - sqrt(f1), id, from / float2(26.0, 66.0));
+            return float4(sqrt(f2) - sqrt(f1), id, from / float2(13.0, 30.0));
         }
 
         // Fine grain, two octaves in the strata's frame, so it has no lattice on screen.
@@ -193,16 +193,17 @@ internal sealed partial class MarbleSlab : Control
             float4 fl = flakes(q);
 
             // Each flake tilts a little its own way; the fine grain textures the light without changing the form.
+            // Each chip of rock is its own flat face, tilted its own way, so the light breaks up chip by chip.
             float2 tilt = turn((float2(hash(float2(fl.y, 1.0)), hash(float2(fl.y, 2.0))) - 0.5) * 0.5, -strata);
-            float3 n = normalize(float3((h0.x - hx) / e + (g0 - grain(qx)) * 0.8 + tilt.x * 0.5,
-                                        (h0.x - hy) / e + (g0 - grain(qy)) * 0.8 + tilt.y * 0.5, 1.0));
+            float3 n = normalize(float3((h0.x - hx) / e + (g0 - grain(qx)) * 2.0 + tilt.x * 0.95,
+                                        (h0.x - hy) / e + (g0 - grain(qy)) * 2.0 + tilt.y * 0.95, 1.0));
 
             float3 l = normalize(keyLight);
             float lambert = max(dot(n, l), 0.0);
 
             // The terrace climbs out of the shadow of the cliff above it to its lit lip, then breaks off.
             float terrace = mix(0.55, smoothstep(0.0, 0.85, h0.y) * (1.0 - smoothstep(0.92, 1.0, h0.y)), clamp(h0.z * 1.5, 0.0, 1.0));
-            float shade = lambert * (0.25 + 0.75 * terrace) * (0.75 + 0.5 * hash(float2(fl.y, 9.0)));
+            float shade = lambert * (0.45 + 0.55 * terrace) * (0.7 + 0.6 * hash(float2(fl.y, 9.0)));
 
             // A flake catches the light only along its edge on the light's side, so flakes overlap like scales.
             float2 side = turn(fl.zw, -strata);
@@ -221,9 +222,10 @@ internal sealed partial class MarbleSlab : Control
             float facing = max(dot(n, normalize(float3(lightFrom * 0.85, 0.5))), 0.0);
             float warmth = smoothstep(0.42, 0.58, f.x);
 
-            // Cyan light catches only the lips; the amber quarter is rock lit orange, so warm light fills the faces too.
-            float lit = here * facing * mix(0.05 + 0.95 * pow(terrace, 4.0), 1.1 * (0.1 + 0.9 * terrace * terrace), warmth)
-                      + here * flakeEdge * 0.6;
+            // A fracture lights the broken rock round it: faces turned toward it most, lips and chips brightest, so the
+            // rock's own relief shows in its light. Amber light fills the faces a little more than cyan.
+            float relief = facing * facing * mix(0.1 + 0.9 * terrace * terrace, 0.2 + 0.8 * terrace * terrace, warmth);
+            float lit = here * here * relief + here * flakeEdge * 0.6;
             float halo = clamp(float(cracks.eval(xy).b), 0.0, 1.0);
 
             // The gem lights the stone round it: cyan to its left, amber to its right.
@@ -244,18 +246,19 @@ internal sealed partial class MarbleSlab : Control
             float warmLight = clamp(here * warmth * 2.5, 0.0, 1.0);
             float swathe = (0.2 + 1.2 * smoothstep(0.4, 0.78, fbm(float2(q.x * 0.8, q.y * 2.6) + 21.0)) + band * (1.0 - warmLight)) * (1.0 - 0.6 * quiet);
 
-            // The rock is rough: a granular texture breaks every lit face into specks and pits.
+            // The rock is gritty: fine mineral speckle breaks every face, lit or not, into grains and pits.
             float rough = 0.72 + 0.55 * smoothstep(0.25, 0.75, fbm(q * float2(70.0, 140.0) + 5.0));
+            float grit = 0.55 + 0.9 * noise(uv * 260.0 + seed * 3.0) * noise(uv * 120.0 + seed * 5.0 + 4.0) * 2.0;
             float3 edgeColor = mix(edge, cyanLip, 0.45 * (1.0 - smoothstep(0.45, 0.7, f.x)));
             edgeColor = mix(edgeColor, mix(cyanLip, amberLip, warmth), clamp(halo * 1.6, 0.0, 1.0));
             edgeColor = mix(edgeColor, amberLip, warmLight);
 
             float cloud = fbm(q * float2(1.1, 3.3) + 6.0);
-            float3 col = mix(deep, body, smoothstep(0.2, 0.8, cloud)) * (0.55 + 1.4 * shade * rough * (0.55 + 0.45 * min(swathe, 1.5)));
-            col += edgeColor * pow(shade, 3.0) * 0.4 * swathe * rough;
-            col += lip * pow(shade, 6.0) * 0.3 * swathe * rough;
+            float3 col = mix(deep, body, smoothstep(0.2, 0.8, cloud)) * (0.55 + 1.4 * shade * rough * (0.55 + 0.45 * min(swathe, 1.5))) * mix(1.0, grit, 0.6);
+            col += edgeColor * pow(shade, 3.0) * 0.4 * swathe * rough * grit;
+            col += lip * pow(shade, 6.0) * 0.3 * swathe * rough * grit;
             col += edgeColor * flakeEdge * 0.15 * swathe * (1.0 - 0.7 * quiet);
-            col += mix(cyanLip, amberLip, warmth) * lit * 0.7;
+            col += mix(cyanLip, amberLip, warmth) * lit * 1.5 * mix(1.0, grit, 0.5);
             col += mix(cyanLip, amberLip, gemWarm) * gemLight * (0.3 + 0.7 * terrace) * 0.35 * (1.0 - 0.6 * quiet);
             return half4(half3(col), 1.0);
         }
@@ -312,8 +315,10 @@ internal sealed partial class MarbleSlab : Control
             float breathe = 0.9 + 0.1 * sin(time * 0.4 + warm * 2.4);
             float flow = (0.7 + 0.3 * pulse) * breathe;
 
-            col += mix(cyanHalo, amberHalo, warm) * halo * gains.x * flow;
-            col += mix(cyanSheath, amberSheath, warm) * sheath * gains.y * flow;
+            // The fractures' light is broken up by the rock it shines through: grains of brighter and darker light.
+            float grain = 0.6 + 0.8 * hash(floor(xy * 0.75) + floor(seed * 31.0));
+            col += mix(cyanHalo, amberHalo, warm) * halo * gains.x * flow * mix(1.0, grain, 0.5);
+            col += mix(cyanSheath, amberSheath, warm) * sheath * gains.y * flow * mix(1.0, grain, 0.35);
             col = mix(col, mix(cyanCore, amberCore, warm), clamp(core * gains.z * mix(1.0, gains.w, warm) * (0.75 + 0.25 * pulse), 0.0, 1.0));
 
             // Flecks of mineral beside the fractures catch the light and twinkle.
@@ -598,13 +603,13 @@ internal sealed partial class MarbleSlab : Control
                 Fractures.Draw(surface.Canvas, glowSurface.Canvas, size, seed, about);
                 surface.Canvas.Restore();
                 glowSurface.Canvas.Restore();
-                var cracks = surface.Snapshot();
                 using var glow = glowSurface.Snapshot();
-
                 var local = SKMatrix.CreateScale(1 / scale, 1 / scale);
                 var sampling = new SKSamplingOptions(SKFilterMode.Linear);
-                using var cracksShader = cracks.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, local);
                 using var glowShader = glow.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, local);
+
+                var cracks = surface.Snapshot();
+                using var cracksShader = cracks.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, local);
                 var m = F7Art.Marble.KeyLight;
                 using var uniforms = new SKRuntimeEffectUniforms(bake)
                 {

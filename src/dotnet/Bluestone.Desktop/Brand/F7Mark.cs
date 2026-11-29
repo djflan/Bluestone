@@ -84,8 +84,8 @@ internal sealed class F7Paints : IDisposable
 
     /// <summary>
     /// The facets for drawing at <paramref name="scale"/> device pixels per gem unit: each grown about 0.75 of a device
-    /// pixel across its two spokes, so its anti-aliased edge falls over its neighbour's fill rather than the ground. Kept
-    /// until the scale changes.
+    /// pixel under the neighbour drawn after it, so every anti-aliased seam falls over a facet's fill rather than the
+    /// ground. Kept until the scale changes.
     /// </summary>
     public SKPath[] Facets(float scale)
     {
@@ -205,8 +205,8 @@ internal static class F7Mark
         }
 
         // At icon sizes (up to 32 device pixels a radius, a 64-pixel icon) the facets are drawn exactly, without
-        // anti-aliasing, so each seam lands on the pixel grid as one crisp step; larger, each is grown a little across its
-        // spokes and drawn anti-aliased over its neighbour. Either way they sit inside one anti-aliased silhouette.
+        // anti-aliasing, so each seam lands on the pixel grid as one crisp step; larger, each is grown a little under the
+        // facet drawn after it and drawn anti-aliased. Either way they sit inside one anti-aliased silhouette.
         var scale = DeviceScale(canvas);
         var exact = style.Small || scale <= 32;
         var facets = exact ? FacetPaths : paints.Facets(scale);
@@ -375,8 +375,10 @@ internal static class F7Mark
     }
 
     /// <summary>
-    /// The six facets, each grown by <paramref name="by"/> gem units across its two spokes (its outer corners pushed past
-    /// the silhouette, which clips them), for drawing each anti-aliased over its neighbour.
+    /// The six facets, each grown by <paramref name="by"/> gem units under the neighbour drawn after it (its outer corners
+    /// pushed past the silhouette, which clips them). Facets are drawn in order, so each seam's anti-aliased edge is the
+    /// later facet's own exact edge, lying on the spoke and blending over the earlier facet's fill: the seams stay on the
+    /// spokes, so each diagonal through the centre stays one straight line.
     /// </summary>
     internal static SKPath[] GrownFacets(float by)
     {
@@ -385,14 +387,23 @@ internal static class F7Mark
         {
             var a = Corners[k];
             var b = Corners[(k + 1) % 6];
+
+            // Facet k + 1 is drawn after facet k, except that facet 0, drawn first, lies under facet 5 too.
+            var growA = k == 0 ? by : 0;
+            var growB = k < 5 ? by : 0;
             var awayFromB = Away(a, b);
             var awayFromA = Away(b, a);
-            var centre = new SKPoint(2 * by * (awayFromB.X + awayFromA.X), 2 * by * (awayFromB.Y + awayFromA.Y));
+
+            // The centre moves to where the two (possibly) shifted spokes cross.
+            var det = (awayFromB.X * awayFromA.Y) - (awayFromB.Y * awayFromA.X);
+            var centre = new SKPoint(
+                ((growA * awayFromA.Y) - (growB * awayFromB.Y)) / det,
+                ((awayFromB.X * growB) - (awayFromA.X * growA)) / det);
             facets[k] = Polygon(
             [
                 centre,
-                new((1.1f * a.X) + (by * awayFromB.X), (1.1f * a.Y) + (by * awayFromB.Y)),
-                new((1.1f * b.X) + (by * awayFromA.X), (1.1f * b.Y) + (by * awayFromA.Y)),
+                new((1.1f * a.X) + (growA * awayFromB.X), (1.1f * a.Y) + (growA * awayFromB.Y)),
+                new((1.1f * b.X) + (growB * awayFromA.X), (1.1f * b.Y) + (growB * awayFromA.Y)),
             ]);
         }
 

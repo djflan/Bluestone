@@ -248,8 +248,8 @@ internal static class F7Art
     /// <summary>The corona: how far it reaches past the perimeter (gem units) and how strong it is at full light.</summary>
     public static class Corona
     {
-        public const float Reach = 0.62f;
-        public const float Strength = 0.85f;
+        public const float Reach = 0.72f;
+        public const float Strength = 1f;
     }
 
     /// <summary>At or below this size in pixels the mark drops its gradients' finer stops and highlights.</summary>
