@@ -4,6 +4,13 @@ updates:
     directory: /src/dotnet
     schedule:
       interval: weekly
+    ignore:
+      # Update SkiaSharp manually to match the version used by Avalonia.Skia.
+      - dependency-name: "SkiaSharp"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
     groups:
       avalonia:
         patterns:
