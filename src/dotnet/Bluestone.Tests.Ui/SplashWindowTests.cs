@@ -454,6 +454,18 @@ public sealed class SplashWindowTests
             select ((y * 256) + x) * 4;
     });
 
+    /// <summary>The small-icon SVG draws each face in its one flat color, as the small PNG does, with no gradients.</summary>
+    [Fact]
+    public void SmallSvg_UsesTheFlatFacetColors()
+    {
+        var svg = Bluestone.Desktop.Brand.F7Svg.Write(32, new Bluestone.Desktop.Brand.F7Style(Small: true));
+        Assert.DoesNotContain("linearGradient", svg, StringComparison.Ordinal);
+        foreach (var facet in Bluestone.Desktop.Brand.F7Art.Facets)
+        {
+            Assert.Contains($"fill=\"#{facet.Flat.Red:X2}{facet.Flat.Green:X2}{facet.Flat.Blue:X2}\"", svg, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void MarbleBakeShader_Compiles()
     {

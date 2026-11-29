@@ -37,15 +37,18 @@ internal static class F7Svg
                 continue;
             }
 
+            // At icon sizes each face is its single flat color, as the renderer draws it.
+            if (style.Small)
+            {
+                body.Append(Invariant($"<polygon points=\"{triangle}\" fill=\"{Hex(facet.Flat)}\" stroke=\"{Hex(facet.Flat)}\" stroke-width=\"0.006\" stroke-linejoin=\"round\"/>"));
+                continue;
+            }
+
             defs.Append(Linear($"f{k}", facet.From, facet.To, facet.Stops));
             defs.Append(Invariant($"<clipPath id=\"c{k}\"><polygon points=\"{triangle}\"/></clipPath>"));
 
             // The face, stroked hairline-thin in its own gradient so neighbouring faces meet without a seam.
             body.Append(Invariant($"<polygon points=\"{triangle}\" fill=\"url(#f{k})\" stroke=\"url(#f{k})\" stroke-width=\"0.006\" stroke-linejoin=\"round\"/>"));
-            if (style.Small)
-            {
-                continue;
-            }
 
             body.Append(Invariant($"<g clip-path=\"url(#c{k})\">"));
             if (facet.Band is { } band)
