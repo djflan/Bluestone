@@ -238,7 +238,7 @@ surfaces: the mixer, device panels, and transport. A new control needs a reason 
 | `ColourPicker`, `ColourPickerPopup`, `ColourWheel`, `BrightnessFader` | Editing one theme color | Choosing among fixed options |
 | `TimelineView`, `RulerView`, `PlayheadOverlay`, `PianoRollView` | The arrangement and editors | Other views |
 | `ResizeHandle` | Resizing the detail region by its top edge | The fixed side panes; splitters inside a panel |
-| `StoneMark`, `MarbleSlab` | The brand: splash and About only | Any working surface |
+| `StoneMark`, `MarbleSlab` | The brand: splash and About only. Both draw from the F7 brand definition in `Brand/` (`F7Art` for every brand color and art parameter, `F7Mark` for the mark, `F7Svg` for vector export); brand colors are fixed artwork, not tokens | Any working surface |
 
 Painting and support types, used by the controls above and not placed directly: `ArcKnobPaint`, `ConsolePaint`,
 `ConsoleRail`, `MixerRail`, `MixerValueControl`, `LedLevels`, `LedMotion`, `LadderLevels`, `SignalLevelMetrics`,

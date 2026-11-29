@@ -420,3 +420,19 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       decided, so the transport stays at the foot of the center column.
     - **User-adjustable side-pane widths:** removed in favor of the fixed, equal `Width.SidePane` (240 DIP); saved
       `LeftExtent` and `RightExtent` values are still read and written but ignored.
+19. **F7 brand identity and animated splash (branch `agents/bluestone-f7-identity-redesign`), deferred or not built:**
+    - **Final visual approval is pending.** The owner asked for the PR before signing off on the look; the splash
+      is still being refined against the approved F7 reference. Remaining visible gaps: the stone is flatter and
+      greyer in the middle than the reference, the cyan crack network is more concentrated and less hazy, and the
+      amber cracks are more clustered.
+    - **Asset propagation (held until approval):** the README banner (`docs/images/bluestone-banner.png`),
+      `docs/images/bluestone-mark.png`, `docs/images/about-bluestone.png`, and any website or marketing assets are
+      not regenerated. The app's window, taskbar, and Dock icons already draw the new mark at run time.
+    - **No ADR yet** for the shared brand definition (`Brand/F7Art.cs`, `Brand/F7Mark.cs`, `Brand/F7Svg.cs`).
+    - **Software renderer start-up:** without a GPU, the marble's one-time bake runs on the render thread and holds
+      the first splash frame about 2.4 s at 2x (about 0.8 s later than `main`); afterwards frames are about 15×
+      cheaper than `main`. Fix: bake at reduced resolution or on a worker thread on the raster path.
+    - **Thin white perimeter** (`F7Perimeter.Thin`) is a comparison style only; it is not used anywhere.
+    - **Not verified:** Windows (ANGLE) and Linux rendering of the shaders; non-Retina displays; re-bake when the
+      splash moves between displays. The raw-color lint cannot see SkSL or `SKColor` literals, so keeping brand
+      colors in `Brand/F7Art.cs` relies on review.
