@@ -930,6 +930,111 @@ public sealed class WorkspaceShowcaseTests
         Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-master")));
     });
 
+    /// <summary>
+    /// The way into an empty Master chain: the Mixer's Master well offers its next row (as a track strip does). It opens the
+    /// Master chain in the Device View, whose seam before the Master strip meters its input (and says why it cannot start a
+    /// connection), and a first device dropped there creates the chain.
+    /// </summary>
+    [Theory]
+    [InlineData(1100, 720, "compact")]
+    [InlineData(1440, 900, "normal")]
+    public Task AnEmptyMasterChain_OpensFromTheMixer_AndTakesItsFirstDevice(double width, double height, string size) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var plugins = Plugins();
+        await using var app = await OpenSongAsync(s => new PluginDeviceHost(plugins, s, [Sine, Gain]));
+        app.Window.Width = width;
+        app.Window.Height = height;
+        Assert.Empty(app.ViewModel.MixerConsole.Master.Inserts);
+
+        // Each step waits for what it needs on screen, not for a fixed time: a busy runner lays out and renders later.
+        Bluestone.Desktop.Views.MixerConsoleView? VisibleMixer() =>
+            app.Window.GetVisualDescendants().OfType<Bluestone.Desktop.Views.MixerConsoleView>().FirstOrDefault(m => m.IsEffectivelyVisible);
+        Button? AddToMaster() => VisibleMixer()?.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(b => AutomationProperties.GetName(b) == "Add a device to Master" && b.IsEffectivelyVisible && b.Bounds.Height > 0);
+        Bluestone.Desktop.Views.DeviceViewControl? MasterView() => app.Window.GetVisualDescendants().OfType<Bluestone.Desktop.Views.DeviceViewControl>()
+            .FirstOrDefault(c => c.IsEffectivelyVisible && c.DataContext is DeviceViewViewModel { ShowsMaster: true } && c.Bounds.Width > 0);
+        ChainJunction? Trail() => MasterView()?.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Name == "TrailLink")?
+            .GetVisualDescendants().OfType<ChainJunction>().SingleOrDefault();
+
+        // The Master well's next row: the same + a track strip offers, at both sizes.
+        app.ViewModel.Workspace.Mixer.ShowCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(() => { app.Settle(); return AddToMaster() is not null; }, "the Master well's + row");
+        await app.SettleTransitionsAsync();
+        var add = AddToMaster()!;
+        Assert.Equal("No devices on Master · open its chain in the Device View to add a device", ToolTip.GetTip(add));
+        Assert.True(File.Exists(app.SaveFrame($"master-empty-well-{size}")));
+        app.Click(add);
+
+        await AppUnderTest.WaitUntilAsync(() => { app.Settle(); return app.ViewModel.DeviceView is { ShowsMaster: true } && Trail() is not null; }, "the Master chain in the Device View");
+        await app.SettleTransitionsAsync();
+        var view = app.ViewModel.DeviceView!;
+        var deviceView = MasterView()!;
+        Assert.Same(view, deviceView.DataContext);
+        Assert.True(view.IsEmpty);
+        Assert.NotNull(view.OutMasterStrip);
+        // The empty Master's browse button opens the Browser on audio effects, aimed at the Master chain.
+        var browse = AppUnderTest.Within<Button>(deviceView, b => b.Name == "BrowseEmptyChainButton");
+        Assert.True(browse.IsEffectivelyVisible);
+        Assert.Equal("Browse Audio FX", browse.Content);
+        Assert.Equal("Browse Audio FX", AutomationProperties.GetName(browse));
+        app.Click(browse);
+        await AppUnderTest.WaitUntilAsync(
+            () => { app.Settle(); return app.ViewModel.Workspace.Browser.IsDocked && app.ViewModel.Browser.SelectedCategory.Category == BrowserCategory.AudioEffects; },
+            "the Browser on Audio FX");
+        Assert.Same(view, app.ViewModel.Workspace.ActiveDeviceView);
+        Assert.True(app.ViewModel.Browser.HasTarget);
+        Assert.Equal("Into Master, as its first device", app.ViewModel.Browser.TargetText);
+        Assert.True(File.Exists(app.SaveFrame($"master-empty-browse-{size}")));
+
+        // Empty, the seam before the Master strip is the chain's input, metered; it cannot start a connection, and says why.
+        await AppUnderTest.WaitUntilAsync(() => { app.Settle(); return Trail()?.Signal == view.Input; }, "the seam before Master on the chain's input");
+        var trail = Trail()!;
+        var seam = app.InWindow(trail, new Point(trail.Bounds.Width / 2, trail.Bounds.Height / 2));
+        app.Window.MouseDown(seam, MouseButton.Right);
+        app.Window.MouseUp(seam, MouseButton.Right);
+        await AppUnderTest.WaitUntilAsync(() => { app.Settle(); return trail.ContextMenu!.IsOpen; }, "the seam's menu");
+        var route = trail.ContextMenu!.Items.OfType<MenuItem>().Single(m => m.Header as string == "Route from Here…");
+        Assert.False(route.IsEnabled);
+        Assert.Equal(ChainJunction.MasterRouteReason, ToolTip.GetTip(route));
+        Assert.True(ToolTip.GetShowOnDisabled(route));
+        trail.ContextMenu.Close();
+        ToolTip.SetIsOpen(trail, false);
+        app.Window.MouseMove(app.InWindow(deviceView, new Point(deviceView.Bounds.Width - 8, deviceView.Bounds.Height - 8)));
+        var levels = new Dictionary<Guid, Bluestone.Audio.MeterReading> { [view.Input.Key] = new(0.55f, 0.5f, 0.3f, 0.27f) };
+        app.ViewModel.JunctionLevelSource = key => levels.TryGetValue(key, out var reading) ? reading : null;
+        app.ViewModel.MixerConsole.MeterSource = _ => new Bluestone.Audio.MeterReading(0.5f, 0.46f, 0.3f, 0.27f);
+        var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        app.ViewModel.MixerConsole.RefreshMeters(timestamp);
+        app.ViewModel.MixerConsole.RefreshMeters(timestamp + 1);
+        app.ViewModel.OnFrame();
+        app.ViewModel.OnFrame();
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"master-empty-chain-{size}")));
+
+        // A first device dropped into the empty chain creates it.
+        var slot = AppUnderTest.Within<Panel>(deviceView, p => p.Name == "EmptySlot");
+        await AppUnderTest.WaitUntilAsync(() => { app.Settle(); return slot.IsEffectivelyVisible && slot.Bounds.Width > 0; }, "the empty chain's slot");
+        var point = app.InWindow(slot, new Point(slot.Bounds.Width / 2, slot.Bounds.Height / 2));
+        var transfer = Bluestone.Desktop.Views.ChainDrag.Insert(PluginDeviceHost.DefinitionOf(Gain)).ToTransfer();
+        app.Window.DragDrop(point, Avalonia.Input.Raw.RawDragEventType.DragEnter, transfer, DragDropEffects.Copy | DragDropEffects.Move, RawInputModifiers.None);
+        app.Window.DragDrop(point, Avalonia.Input.Raw.RawDragEventType.Drop, transfer, DragDropEffects.Copy | DragDropEffects.Move, RawInputModifiers.None);
+        await AppUnderTest.WaitUntilAsync(() => { app.Settle(); return app.ViewModel.MixerConsole.Master.Inserts.Count == 1; }, "the Master's first insert");
+        await AppUnderTest.WaitUntilAsync(
+            () => { app.Settle(); return app.ViewModel.DeviceView is { ShowsMaster: true, Devices.Count: 1 } shown && Trail()?.Signal == shown.Devices[^1].Output; },
+            "the seam before Master on the new device's output");
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"master-first-device-{size}")));
+
+        // Back in the Mixer, the Master well lists it, its name the way back into the Device View.
+        var insert = Assert.Single(app.ViewModel.MixerConsole.Master.Inserts);
+        app.ViewModel.Workspace.Mixer.ShowCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(
+            () => { app.Settle(); return VisibleMixer()?.GetLogicalDescendants().OfType<Button>().Any(b => AutomationProperties.GetName(b) == $"Show {insert.Name} in the Device View") == true; },
+            "the Master insert's row in the Mixer");
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"master-first-device-mixer-{size}")));
+    });
+
     // The docked Device View alone, at twice the size, for looking at the seams closely.
     private static string SaveDeviceView(AppUnderTest app, string name)
     {

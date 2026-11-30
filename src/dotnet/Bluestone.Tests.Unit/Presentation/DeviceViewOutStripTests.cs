@@ -2,6 +2,7 @@ using Bluestone.Application.Editing;
 using Bluestone.Application.Sessions;
 using Bluestone.Audio;
 using Bluestone.Domain.Devices;
+using Bluestone.Domain.Midi;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
@@ -145,6 +146,148 @@ public sealed class DeviceViewOutStripTests : IAsyncLifetime
         _session.Execute(ProjectCommands.AddTrack(Track.Create("Bass", TrackRole.Audio)));
         Assert.All(_vm.MixerConsole.Tracks, row => Assert.False(row.ShowZeroDbNotch));
     }
+
+    [Fact]
+    public async Task ClearAllClips_ClearsEveryViewOfTheSameChain_AndTheSharedStrip_ButNotOtherChains()
+    {
+        var vocal = _vm.Tracks[0].Id;
+        _session.Execute(DeviceCommands.InsertDevice(vocal, Effect("Comp"), _vm.Devices.Lookup));
+        _session.Execute(ProjectCommands.AddTrack(Track.Create("Bass", TrackRole.Audio)));
+        await Settle();
+        var bass = _vm.Tracks[1].Id;
+        _session.Execute(DeviceCommands.InsertDevice(bass, Effect("Amp"), _vm.Devices.Lookup));
+        await Settle();
+
+        var first = First;
+        var second = _vm.Workspace.NewDeviceView().DeviceView!;
+        second.LockToTrack(vocal);
+        var other = _vm.Workspace.NewDeviceView().DeviceView!;
+        other.LockToTrack(bass);
+        await Settle();
+        Assert.Equal("Vocal", first.Heading);
+        Assert.Equal("Vocal", second.Heading);
+        Assert.Equal("Bass", other.Heading);
+
+        // Every lamp latches until cleared, in all three views and on the Vocal strip.
+        _vm.MixerConsole.ClipHold = ClipIndicatorHold.UntilCleared;
+        _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f);
+        var strip = first.OutStrip!;
+        _vm.MixerConsole.RefreshMeter(strip, 1);
+        _vm.MixerConsole.RefreshMeter(other.OutStrip!, 1);
+        var views = new[] { first, second, other };
+        foreach (var junction in views.SelectMany(v => v.Junctions))
+        {
+            junction.Levels.ClipHold = ClipIndicatorHold.UntilCleared;
+            junction.Levels.Update(new MeterReading(2f, 2f, 1f, 1f), 1);
+        }
+
+        Assert.Equal(2, second.Junctions.Count());
+        Assert.All(views.SelectMany(v => v.Junctions), j => Assert.True(j.Levels.Clipped));
+        Assert.True(strip.IsClipped);
+        Assert.True(other.OutStrip!.IsClipped);
+
+        first.ClearAllClipsCommand.Execute(null);
+
+        Assert.All(first.Junctions.Concat(second.Junctions), j => Assert.False(j.Levels.Clipped));
+        Assert.False(strip.IsClipped);
+        Assert.All(other.Junctions, j => Assert.True(j.Levels.Clipped));
+        Assert.True(other.OutStrip.IsClipped);
+    }
+
+    [Fact]
+    public async Task ClearAllClips_OnAnEmptyMasterView_ClearsTheOtherMasterView()
+    {
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        var second = _vm.Workspace.NewDeviceView().DeviceView!;
+        second.LockToMaster();
+        await Settle();
+        var first = First;
+        Assert.True(first.ShowsMaster);
+        Assert.True(second.ShowsMaster);
+        foreach (var junction in new[] { first.Input, second.Input })
+        {
+            junction.Levels.ClipHold = ClipIndicatorHold.UntilCleared;
+            junction.Levels.Update(new MeterReading(2f, 2f, 1f, 1f), 1);
+        }
+
+        second.ClearAllClipsCommand.Execute(null);
+
+        Assert.False(first.Input.Levels.Clipped);
+        Assert.False(second.Input.Levels.Clipped);
+    }
+
+    [Fact]
+    public async Task TheOutStripsClip_IsForgotten_WhenTheFinalDeviceIsReplacedOrRemoved_ButNotOnOtherEdits()
+    {
+        var vocal = _vm.Tracks[0].Id;
+        var early = Effect("EQ");
+        var final = Effect("Fuzz");
+        _session.Execute(DeviceCommands.InsertDevice(vocal, early, _vm.Devices.Lookup));
+        _session.Execute(DeviceCommands.InsertDevice(vocal, final, _vm.Devices.Lookup));
+        await Settle();
+        var strip = First.OutStrip!;
+        Assert.Same(_vm.MixerConsole.Tracks[0], strip);
+        _vm.MixerConsole.ClipHold = ClipIndicatorHold.UntilCleared;
+        void Clip()
+        {
+            _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f);
+            _vm.MixerConsole.RefreshMeter(strip, 1);
+            _vm.MixerConsole.MeterSource = _ => new MeterReading(0.5f, 0.5f, 0.25f, 0.25f);
+            _vm.MixerConsole.RefreshMeter(strip, 2);
+            Assert.True(strip.IsClipped);
+        }
+
+        Clip();
+
+        // Edits that leave the final device as it was keep the lamp: a parameter, a name, a device earlier in the chain.
+        _session.Execute(DeviceCommands.SetParameter(final.Id, new ParameterId(1), ControlValue.Max));
+        _session.Execute(DeviceCommands.RenameDevice(final.Id, "Dirt"));
+        _session.Execute(DeviceCommands.SetBypassed(early.Id, true, _vm.Devices.Lookup));
+        _session.Execute(DeviceCommands.RemoveDevice(early.Id, _vm.Devices.Lookup));
+        await Settle();
+        Assert.True(strip.IsClipped);
+
+        // Replacing the final device clears it.
+        var replacement = Effect("Clean");
+        _session.Execute(DeviceCommands.ReplaceDevice(final.Id, replacement, _vm.Devices.Lookup));
+        await Settle();
+        Assert.False(strip.IsClipped);
+
+        // So does bypassing it.
+        Clip();
+        _session.Execute(DeviceCommands.SetBypassed(replacement.Id, true, _vm.Devices.Lookup));
+        await Settle();
+        Assert.False(strip.IsClipped);
+
+        // And removing it.
+        Clip();
+        _session.Execute(DeviceCommands.RemoveDevice(replacement.Id, _vm.Devices.Lookup));
+        await Settle();
+        Assert.False(strip.IsClipped);
+        Assert.Empty(First.Devices);
+    }
+
+    [Fact]
+    public async Task TheMasterOutStripsClip_IsForgotten_WhenItsFinalDeviceIsRemoved()
+    {
+        var master = _vm.MixerConsole.Master;
+        var limiter = Effect("Limiter");
+        _session.Execute(new ProjectCommand("Add Master chain", project =>
+            project.WithChain(DeviceChain.Create(ChainOwner.Master) with { Devices = [limiter] })));
+        await Settle();
+        _vm.MixerConsole.ClipHold = ClipIndicatorHold.UntilCleared;
+        _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f);
+        _vm.MixerConsole.RefreshMeter(master, 1);
+        Assert.True(master.IsClipped);
+
+        _session.Execute(DeviceCommands.RemoveDevice(limiter.Id, _vm.Devices.Lookup));
+        await Settle();
+
+        Assert.False(master.IsClipped);
+    }
+
+    private static DeviceInstance Effect(string name) =>
+        DeviceInstance.Create(new DeviceReference(new DeviceDefinitionId($"plugin:vst3:test/{name}"), name));
 
     private sealed class ImmediateDispatcher : IUiDispatcher
     {

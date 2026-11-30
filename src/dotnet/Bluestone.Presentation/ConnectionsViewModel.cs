@@ -119,12 +119,14 @@ public sealed partial class ConnectionsViewModel : ObservableObject
                     : connection.Source.Kind == SignalNodeKind.ChainInput ? "Input: "
                     : $"After {SignalRoutingValidator.Describe(project, connection.Source)}: ";
                 var tap = IsTrackInputTap(connection) ? " input" : string.Empty;
-                Outgoing.Add(new ConnectionRow(connection.Id, $"{from}{Kind(connection)} → {SignalRoutingValidator.Describe(project, connection.Destination)}{tap}", Mapping(connection), false));
+                var pre = IsPreFader(connection) ? " (pre-fader)" : string.Empty;
+                Outgoing.Add(new ConnectionRow(connection.Id, $"{from}{Kind(connection)}{pre} → {SignalRoutingValidator.Describe(project, connection.Destination)}{tap}", Mapping(connection), false));
             }
             else if (connection.Destination == node || (chain is not null && connection.Destination.IsInside(chain)))
             {
                 var into = connection.Destination == node ? string.Empty : $" (into {SignalRoutingValidator.Describe(project, connection.Destination)})";
-                Incoming.Add(new ConnectionRow(connection.Id, $"{Kind(connection)} ← {SignalRoutingValidator.Describe(project, connection.Source)}{into}", Mapping(connection), true));
+                var pre = IsPreFader(connection) ? " (pre-fader)" : string.Empty;
+                Incoming.Add(new ConnectionRow(connection.Id, $"{Kind(connection)} ← {SignalRoutingValidator.Describe(project, connection.Source)}{pre}{into}", Mapping(connection), true));
             }
         }
 
@@ -160,7 +162,10 @@ public sealed partial class ConnectionsViewModel : ObservableObject
             Sources.Add(new SourceOption(SignalNode.Device(device.Id), $"After {device.DisplayName}"));
         }
 
-        var output = new SourceOption(node, $"{name} output");
+        // A track's output into an audio input (an internal route) is taken at the end of its chain, before its fader;
+        // only its routed output to the Master or a bus goes through the fader.
+        var stripped = node.Kind == SignalNodeKind.Track && project.Sequence.FindTrack(node.AsTrack())?.AudioStrip is not null;
+        var output = new SourceOption(node, stripped ? $"{name} output (pre-fader into audio inputs)" : $"{name} output");
         Sources.Add(output);
         Source = Sources.FirstOrDefault(s => s.Node == source) ?? output;
 
@@ -273,6 +278,10 @@ public sealed partial class ConnectionsViewModel : ObservableObject
             _owner.Execute(RoutingCommands.Disconnect(row.Id));
         }
     }
+
+    // An internal audio route from a track takes the end of its chain, before the track's strip.
+    private static bool IsPreFader(SignalConnection connection) =>
+        connection is { Kind: SignalKind.Audio, AudioPurpose: AudioRoutePurpose.Internal, Source.Kind: SignalNodeKind.Track };
 
     private static bool IsTrackInputTap(SignalConnection connection) =>
         connection is { Kind: SignalKind.Audio, AudioPurpose: AudioRoutePurpose.Internal, Destination.Kind: SignalNodeKind.Track };

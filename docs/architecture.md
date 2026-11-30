@@ -610,7 +610,7 @@ frame and redraw only when what they show changes. The update does not allocate,
 hovered its tooltip text is rebuilt when its signal changes. Under the approved Out boundary contract (ADR 0055), the
 full seam immediately before Out represents the final chain junction, before the owning Mixer strip's fader; Out
 represents that strip's post-fader output using its existing state. The Master chain uses the Master strip. Out is a
-terminal boundary concept, not an arbitrary movable chain node. The approved mini-strip is not yet implemented. Where
+terminal boundary concept, not an arbitrary movable chain node. Where
 there is no corresponding audio Mixer strip, including rack or MIDI-only chains, the existing `ChainOutMeter` remains
 the fallback and shows the chain's last junction with a dB scale and peak readout. A junction is metered only while
 a visible Device View watches it (`IAudioPlayback.WatchJunctions`). A junction also aims the Browser at its gap

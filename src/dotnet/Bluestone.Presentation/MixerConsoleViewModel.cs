@@ -506,6 +506,7 @@ public abstract partial class MixerMeterStripViewModel : ObservableObject
     private protected void SyncInserts(MixerConsoleViewModel console, DeviceChain? chain)
     {
         var devices = chain?.Devices ?? [];
+        ForgetClipWhenTheFinalDeviceChanges(devices.Length == 0 ? null : devices[^1]);
         var countChanged = Inserts.Count != devices.Length;
 
         // Rows follow their device, so a focused or bound row keeps its device when others are added, removed, or moved.
@@ -592,6 +593,25 @@ public abstract partial class MixerMeterStripViewModel : ObservableObject
                 : LouderOf(MeterLeftValue, MeterRightValue);
         PeakText = PeakTextOf(HasMeterReading, MeterPeakHold);
         IsClipped = Meter.Clipped;
+    }
+
+    private bool _finalKnown;
+    private DeviceId? _finalDevice;
+    private bool _finalBypassed;
+
+    // A latched clip belongs to what the chain played into the strip: once its last device is replaced, removed, added
+    // after, or bypassed (or brought back), the lamp no longer describes this output and is cleared. Other edits, such as a
+    // parameter change or a device earlier in the chain, leave it.
+    private void ForgetClipWhenTheFinalDeviceChanges(DeviceInstance? final)
+    {
+        if (_finalKnown && (final?.Id != _finalDevice || (final?.IsBypassed ?? false) != _finalBypassed))
+        {
+            ResetClip();
+        }
+
+        _finalKnown = true;
+        _finalDevice = final?.Id;
+        _finalBypassed = final?.IsBypassed ?? false;
     }
 
     /// <summary>A peak passed 0 dBFS since the last <see cref="ResetClipCommand"/>, in every meter mode.</summary>
@@ -1194,6 +1214,13 @@ public sealed partial class MixerMasterStripViewModel : MixerMeterStripViewModel
 
     /// <summary>Selects the Master and reveals its chain in a Device View at <paramref name="device"/>.</summary>
     internal override void OpenInsert(DeviceId device) => _owner.OpenMasterChain(device);
+
+    /// <summary>
+    /// Selects the Master and reveals its chain in a Device View, as a track strip's does. The Master always exists, so this
+    /// works with no inserts yet: the view shows the empty chain, and the first device added there creates it.
+    /// </summary>
+    [RelayCommand]
+    private void OpenChain() => _owner.OpenMasterChain();
 
     /// <summary>Returns the Master fader to unity as its own undo step.</summary>
     [RelayCommand]

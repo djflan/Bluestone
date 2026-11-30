@@ -147,6 +147,9 @@ public sealed class ConnectionsTests
         Assert.Equal(["Track: Vox · audio input"], audioInputs);
         Assert.Contains(app.ViewModel.Connections.Destinations, d => d is { Name: "Track: Vox", Kind: SignalKind.Events });
 
+        // What an audio input receives from a track is the end of its chain, before its fader, and the source says so.
+        Assert.Equal("Lead output (pre-fader into audio inputs)", app.ViewModel.Connections.Source?.Name);
+
         app.Choose(AppUnderTest.ComboNamed(section, "Connection destination"), d => d is DestinationOption { Name: "Track: Vox · audio input" });
         app.Click(AppUnderTest.Within<Button>(section, b => Equals(b.Content, "Connect")));
 
@@ -155,7 +158,7 @@ public sealed class ConnectionsTests
         Assert.Equal(SignalKind.Audio, connection.Kind);
         Assert.Equal(AudioRoutePurpose.Internal, connection.AudioPurpose);
         Assert.DoesNotContain(SignalRoutingValidator.Validate(project, DeviceCatalog.BuiltIn.Lookup), i => i.Severity == RoutingSeverity.Error);
-        Assert.Contains(app.ViewModel.Connections.Outgoing, r => r.Text == "Audio → track \"Vox\" input");
+        Assert.Contains(app.ViewModel.Connections.Outgoing, r => r.Text == "Audio (pre-fader) → track \"Vox\" input");
 
         // The playback graph feeds Lead's audio into Vox's input, ahead of Vox's devices and strip.
         using var graphs = new ProjectAudioGraph(48_000, 256, _ => null);
@@ -167,7 +170,7 @@ public sealed class ConnectionsTests
 
         TrackInspectorTests.SelectTrack(app, 1);
 
-        Assert.Contains(app.ViewModel.Connections.Incoming, r => r.Text == "Audio ← track \"Lead\"");
+        Assert.Contains(app.ViewModel.Connections.Incoming, r => r.Text == "Audio ← track \"Lead\" (pre-fader)");
     });
 
     [Fact]

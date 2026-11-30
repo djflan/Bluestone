@@ -249,7 +249,8 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
    and presets in the Browser once there is an index; drag from the Browser onto a track or the arranger;
    keyboard reordering of devices; and verifying detached windows and monitor recovery on real multi-monitor setups.
    Nested effect chains with their own pre-fader and post-fader sections are also a deferred direction, not part of the
-   current chain contract or the Out boundary recorded in ADR 0055.
+   current chain contract or the Out boundary recorded in ADR 0055. The metronome currently joins after the Master
+   chain and its input meter, so neither includes the click; deciding whether to route it through the chain is deferred.
 7. **Professional mixer (ADR 0050, PR #95), deferred or not built:** per-strip width and spectrum analysis views
    (they need analysis DSP; collapsed must mean no analysis runs and no reserved space);
    Ctrl+Left/Right jumps between strips; arming MIDI-only tracks from the mixer and reviewing MIDI-only mute and solo

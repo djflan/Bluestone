@@ -38,7 +38,7 @@
                 AutomationProperties.Name="Clipped – click to reset" AutomationProperties.HelpText="A peak passed 0 dBFS on this channel">
           <Button.ContextMenu>
             <ContextMenu Opening="OnClipMenuOpening">
-              <MenuItem Header="Clear Clip" Command="{Binding ResetClipCommand}" />
+              <MenuItem Header="Clear Clip" Command="{Binding ResetClipCommand}" InputGesture="Delete" />
               <MenuItem Classes="clearAllClips" Header="Clear All Clips in Chain" InputGesture="Alt+Delete" />
             </ContextMenu>
           </Button.ContextMenu>
@@ -163,6 +163,25 @@
       </Grid>
     </DataTemplate>
   </UserControl.Resources>
+
+  <UserControl.Styles>
+    <!-- Every seam's greyed Route from Here says why, in the Master's chain. -->
+    <Style Selector="controls|ChainJunction">
+      <Setter Property="RouteUnavailableReason" x:DataType="vm:DeviceViewViewModel"
+              Value="{Binding $parent[UserControl].((vm:DeviceViewViewModel)DataContext).ShowsMaster, Converter={x:Static controls:ChainJunction.MasterRouteReasonOf}, FallbackValue={x:Null}}" />
+    </Style>
+    <!--
+      The seam before Out. Before a channel strip it is the chain's pre-fader output: the last device's, or (empty) its input,
+      so an empty audio or Master chain still shows its level there. Before the meter-only Out card it is the last device's
+      output; empty, it is only drawing, as the input seam and the card already show that signal.
+    -->
+    <Style Selector="Border#TrailLink > controls|ChainJunction">
+      <Setter Property="Signal" Value="{Binding OutputJunction}" x:DataType="vm:DeviceViewViewModel" />
+    </Style>
+    <Style Selector="Border#TrailLink.trail > controls|ChainJunction">
+      <Setter Property="Signal" Value="{Binding LastJunction}" x:DataType="vm:DeviceViewViewModel" />
+    </Style>
+  </UserControl.Styles>
   <Grid RowDefinitions="Auto,*">
     <Border Classes="viewHeader">
       <Grid ColumnDefinitions="Auto,Auto,*,Auto">
@@ -425,8 +444,9 @@
                 <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" />
                 <TextBlock Classes="slotTitle" Text="{Binding EmptyText}" />
                 <TextBlock Classes="caption" Text="Drag one from the Browser, or select it there and press Return." TextWrapping="Wrap" TextAlignment="Center" />
-                <Button x:Name="BrowseInstrumentsButton" Classes="raised compact" Content="Browse Instruments" Command="{Binding BrowseInstrumentsCommand}"
-                        HorizontalAlignment="Center" AutomationProperties.Name="Browse instruments"
+                <!-- What an empty chain starts with: audio effects on Master, instruments on a track or rack. -->
+                <Button x:Name="BrowseEmptyChainButton" Classes="raised compact" Content="{Binding EmptyBrowseLabel}" Command="{Binding BrowseEmptyChainCommand}"
+                        HorizontalAlignment="Center" AutomationProperties.Name="{Binding EmptyBrowseLabel}"
                         ToolTip.Tip="Drag one from the Browser, or select it there and press Return."
                         AutomationProperties.HelpText="Drag one from the Browser, or select it there and press Return." />
               </StackPanel>
@@ -438,7 +458,7 @@
             fader. Before the meter-only Out card it is a bare gap (its level is the card's), with the insertion + and tap.
           -->
           <Border x:Name="TrailLink" Classes="chainLink" Classes.trail="{Binding #OutMeterCard.IsVisible}">
-            <controls:ChainJunction Signal="{Binding LastJunction}" LevelStyle="{Binding Display.LevelStyle}"
+            <controls:ChainJunction LevelStyle="{Binding Display.LevelStyle}"
                                     InsertCommand="{Binding InsertAtJunctionCommand}" RouteCommand="{Binding RouteFromJunctionCommand}"
                                     IsCompact="{Binding #OutMeterCard.IsVisible}" ClearAllClipsCommand="{Binding ClearAllClipsCommand}" />
           </Border>

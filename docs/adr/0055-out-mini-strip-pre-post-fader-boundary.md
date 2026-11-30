@@ -13,8 +13,7 @@ Master chain similarly feeds the project-owned Master strip.
 
 The approved Out mini-strip clarifies this transition in the Device View. It must remain a view of
 the existing chain-to-strip boundary, not imply that the Out is another device or a freely movable
-processing point. This ADR records the presentation and ownership contract; it does not claim that
-the mini-strip is implemented.
+processing point. This ADR records the presentation and ownership contract.
 
 ## Decision
 

@@ -6,6 +6,7 @@ using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Rendering;
@@ -38,6 +39,15 @@ public sealed class ChainJunction : Control, ICustomHitTest
 
     /// <summary>Clears every clip lamp in the chain: Alt-click on a lit ladder, Alt+Delete, or the context menu.</summary>
     public static readonly StyledProperty<ICommand?> ClearAllClipsCommandProperty = AvaloniaProperty.Register<ChainJunction, ICommand?>(nameof(ClearAllClipsCommand));
+
+    /// <summary>Why Route from Here does not apply here, shown on its greyed menu item; null when it applies or has no reason.</summary>
+    public static readonly StyledProperty<string?> RouteUnavailableReasonProperty = AvaloniaProperty.Register<ChainJunction, string?>(nameof(RouteUnavailableReason));
+
+    /// <summary>Why a Master chain's seams cannot start a connection (the Connections inspector has no Master scope yet).</summary>
+    public const string MasterRouteReason = "Connections can't start in the Master chain yet. Route from a track's or rack's chain instead.";
+
+    /// <summary>The reason for a view showing the Master's chain (true), or none.</summary>
+    public static IValueConverter MasterRouteReasonOf { get; } = new FuncValueConverter<bool, string?>(master => master ? MasterRouteReason : null);
 
     /// <summary>
     /// A caption on the cards' header midline above the ladder, drawn only while <see cref="ShowCaptions"/> is on and no
@@ -148,6 +158,7 @@ public sealed class ChainJunction : Control, ICustomHitTest
         var insert = new MenuItem { Header = "Insert Device Here" };
         insert.Click += (_, _) => Run(InsertCommand);
         var route = new MenuItem { Header = "Route from Here…" };
+        ToolTip.SetShowOnDisabled(route, true);
         route.Click += (_, _) => Run(RouteCommand);
         var clear = new MenuItem { Header = "Clear Clip", InputGesture = new KeyGesture(Key.Delete) };
         clear.Click += (_, _) => ClearClip();
@@ -158,6 +169,7 @@ public sealed class ChainJunction : Control, ICustomHitTest
         {
             insert.IsEnabled = InsertCommand?.CanExecute(Signal) == true;
             route.IsEnabled = RouteCommand?.CanExecute(Signal) == true;
+            ToolTip.SetTip(route, route.IsEnabled ? null : RouteUnavailableReason);
             clear.IsEnabled = Signal?.Levels.Clipped == true;
             clearAll.IsVisible = ClearAllClipsCommand is not null;
             clearAll.IsEnabled = ClearAllClipsCommand?.CanExecute(null) == true;
@@ -179,6 +191,8 @@ public sealed class ChainJunction : Control, ICustomHitTest
     public ICommand? InsertCommand { get => GetValue(InsertCommandProperty); set => SetValue(InsertCommandProperty, value); }
 
     public ICommand? RouteCommand { get => GetValue(RouteCommandProperty); set => SetValue(RouteCommandProperty, value); }
+
+    public string? RouteUnavailableReason { get => GetValue(RouteUnavailableReasonProperty); set => SetValue(RouteUnavailableReasonProperty, value); }
 
     public ICommand? ClearAllClipsCommand { get => GetValue(ClearAllClipsCommandProperty); set => SetValue(ClearAllClipsCommandProperty, value); }
 

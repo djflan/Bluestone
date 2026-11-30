@@ -764,6 +764,135 @@ public sealed class ProjectAudioGraphTests : IDisposable
         Assert.Equal(before, after);
     }
 
+    [Fact]
+    public void ATracksAudioInput_ListeningToAnotherTrack_ReceivesItsAudio_BeforeThatTracksFader()
+    {
+        var (project, vocal) = ProjectWithClip(start: 0, length: 480, offset: 0);
+        vocal = vocal.WithAudioStrip(new AudioStrip { GainDecibels = AudioStrip.MinGainDecibels });
+        var bus = Track.Create("Bus", TrackRole.Audio).WithAudioStrip(new AudioStrip { GainDecibels = -6.0206 });
+        var listen = SignalConnection.Create(SignalKind.Audio, SignalNode.Track(vocal.Id), SignalNode.Track(bus.Id)) with
+        {
+            AudioPurpose = AudioRoutePurpose.Internal,
+        };
+        var unheard = project with
+        {
+            Sequence = project.Sequence.WithTrack(vocal).WithTrack(bus),
+            Connections = [.. project.Connections, SignalConnection.Create(SignalKind.Audio, SignalNode.Track(bus.Id), SignalNode.Master)],
+        };
+        var listening = unheard with { Connections = unheard.Connections.Add(listen) };
+
+        // The Vocal's own fader is all the way down, so only the Bus can be heard, and only through the connection.
+        Assert.All(Render(unheard, Rate / 4, out var silent), s => Assert.Equal(0f, s));
+        Assert.Empty(silent.Problems);
+        var output = Render(listening, Rate / 4, out var result);
+
+        Assert.Empty(result.Problems);
+        for (var n = 0; n < Rate / 4; n += 101)
+        {
+            Assert.Equal(0.5 * _tone[n], Left(output)[n], 4);
+            Assert.Equal(0.5 * _tone[n], Right(output)[n], 4);
+        }
+    }
+
+    [Fact]
+    public void TwoTracksListeningToEachOther_AreRejected_AndNeitherConnectionPlays()
+    {
+        var (project, vocal) = ProjectWithClip(start: 0, length: 480, offset: 0);
+        vocal = vocal.WithAudioStrip(new AudioStrip { GainDecibels = AudioStrip.MinGainDecibels });
+        var bus = Track.Create("Bus", TrackRole.Audio).WithAudioStrip(new AudioStrip());
+        project = project with
+        {
+            Sequence = project.Sequence.WithTrack(vocal).WithTrack(bus),
+            Connections =
+            [
+                .. project.Connections,
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(bus.Id), SignalNode.Master),
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(vocal.Id), SignalNode.Track(bus.Id)) with { AudioPurpose = AudioRoutePurpose.Internal },
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(bus.Id), SignalNode.Track(vocal.Id)) with { AudioPurpose = AudioRoutePurpose.Internal },
+            ],
+        };
+
+        var output = Render(project, Rate / 4, out var result);
+
+        Assert.Contains(result.Problems, p => p.Contains("Vocal", StringComparison.Ordinal) && p.Contains("Bus", StringComparison.Ordinal));
+        Assert.All(output, s => Assert.Equal(0f, s));
+    }
+
+    [Fact]
+    public void TheMastersInput_IsMetered_WithNoStoredChain_AndSoundsTheSameOnceTheChainExists()
+    {
+        var (bare, _) = ProjectWithClip(start: 0, length: 480, offset: 0);
+        var chain = DeviceChain.Create(ChainOwner.Master);
+        var withChain = bare.WithChain(chain);
+        var peak = _tone.Take(Rate / 10).Max();
+
+        float[] RenderMetered(Project project, Guid junction, out AudioMeter? meter)
+        {
+            using var graphs = new ProjectAudioGraph(Rate, Block, _ => null);
+            graphs.WatchJunctions([junction]);
+            var result = graphs.Build(project, SignalGraph.Evaluate(project, DeviceCatalog.BuiltIn), DeviceCatalog.BuiltIn, _directory);
+            Assert.Empty(result.Problems);
+            using var engine = new AudioEngine(Rate, Block, streamFromDisk: false);
+            engine.Publish(result.Graph);
+            engine.Transport.Play(0);
+            var output = new OfflineAudioDriver(engine).Render(Rate / 10, Block);
+            meter = graphs.JunctionMeterOf(junction);
+            Assert.Equal(peak, meter!.Read().PeakLeft, 3);
+            return output;
+        }
+
+        var before = RenderMetered(bare, ProjectAudioGraph.MasterInputJunction, out _);
+        var after = RenderMetered(withChain, chain.Id.Value, out _);
+
+        Assert.Equal(before, after);
+        Assert.Equal(_tone[1000], Left(before)[1000], 4);
+    }
+
+    [Fact]
+    public void AnAudioTracksInput_IsMetered_WithNoStoredChain_AndSoundsTheSameWithAnEmptyChain()
+    {
+        var (bare, track) = ProjectWithClip(start: 0, length: 480, offset: 0);
+        bare = bare with { Sequence = bare.Sequence.WithTrack(track.WithAudioStrip(new AudioStrip { GainDecibels = -6.0206 })) };
+        var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id));
+        var withChain = bare.WithChain(chain);
+        var peak = _tone.Take(Rate / 10).Max();
+
+        float[] RenderMetered(Project project, Guid junction)
+        {
+            using var graphs = new ProjectAudioGraph(Rate, Block, _ => null);
+            graphs.WatchJunctions([junction]);
+            var result = graphs.Build(project, SignalGraph.Evaluate(project, DeviceCatalog.BuiltIn), DeviceCatalog.BuiltIn, _directory);
+            Assert.Empty(result.Problems);
+            using var engine = new AudioEngine(Rate, Block, streamFromDisk: false);
+            engine.Publish(result.Graph);
+            engine.Transport.Play(0);
+            var output = new OfflineAudioDriver(engine).Render(Rate / 10, Block);
+
+            // The input is measured before the track's fader: the full tone, though the strip halves what is heard.
+            var meter = graphs.JunctionMeterOf(junction);
+            Assert.NotNull(meter);
+            Assert.Equal(peak, meter.Read().PeakLeft, 3);
+            return output;
+        }
+
+        var before = RenderMetered(bare, track.Id.Value);
+        var after = RenderMetered(withChain, chain.Id.Value);
+
+        Assert.Equal(before, after);
+        Assert.Equal(0.5 * _tone[1000], Left(before)[1000], 4);
+    }
+
+    [Fact]
+    public void AddingTheFirstMasterDevice_KeepsTheMastersInputNode()
+    {
+        var (bare, _) = ProjectWithClip(start: 0, length: 480, offset: 0);
+        using var graphs = new ProjectAudioGraph(Rate, Block, _ => null);
+        Guid MasterInputKey(Project p) =>
+            graphs.Describe(p, SignalGraph.Evaluate(p, DeviceCatalog.BuiltIn), DeviceCatalog.BuiltIn, _directory).Description.Nodes.Single(n => n.Name == "Master input").Key;
+
+        Assert.Equal(MasterInputKey(bare), MasterInputKey(bare.WithChain(DeviceChain.Create(ChainOwner.Master))));
+    }
+
     private static float[] Left(float[] interleaved) => [.. interleaved.Where((_, i) => i % 2 == 0)];
 
     private static float[] Right(float[] interleaved) => [.. interleaved.Where((_, i) => i % 2 != 0)];

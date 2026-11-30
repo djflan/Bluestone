@@ -25,15 +25,15 @@
       </Grid>
     </DataTemplate>
 
-    <!-- A Master insert: the same row, but its name shows the device in the Master Inspector. -->
+    <!-- A Master insert: the same row; its name opens the Master chain in the Device View at that device. -->
     <DataTemplate x:Key="MixerMasterInsertRow" x:DataType="vm:MixerInsertViewModel">
       <Grid Classes="mixerInsertRow" Classes.bypassed="{Binding !IsEnabled}" ColumnDefinitions="11,*">
         <controls:PowerGlyph Classes="mixerInsertPower" IsChecked="{Binding IsEnabled}" IsTabStop="False"
                              AutomationProperties.Name="{Binding PowerAutomationName}"
                              ToolTip.Tip="Turn this device on or off (off bypasses it)" />
         <Button Grid.Column="1" Classes="mixerRow insertName" Command="{Binding OpenCommand}"
-                AutomationProperties.Name="{Binding Name, StringFormat='Show {0} in Master Inspector'}"
-                ToolTip.Tip="{Binding Name, StringFormat='Show {0} in Master Inspector · Space turns it on or off'}">
+                AutomationProperties.Name="{Binding Name, StringFormat='Show {0} in the Device View'}"
+                ToolTip.Tip="{Binding Name, StringFormat='Show {0} in the Device View · Space turns it on or off'}">
           <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
         </Button>
       </Grid>
@@ -392,11 +392,17 @@
             <Border Classes="mixerBand processing">
               <StackPanel>
                 <controls:RecessedWell Classes="mixerInsertWell">
-                  <Panel>
+                  <StackPanel>
                     <ItemsControl ItemsSource="{Binding Master.VisibleInserts}" ItemTemplate="{StaticResource MixerMasterInsertRow}" />
-                    <TextBlock Text="No devices" Classes="mixerNote" Height="{StaticResource Mixer.InsertRowHeight}" VerticalAlignment="Top"
-                               IsVisible="{Binding Master.HasNoInserts}" />
-                  </Panel>
+                    <!-- The well's next free row opens the Master chain to add a device, as on a track strip; empty, it is the way in. -->
+                    <Button Classes="mixerRow micro add" Height="{StaticResource Mixer.InsertRowHeight}" HorizontalAlignment="Stretch"
+                            IsVisible="{Binding Master.Inserts.Count, Converter={x:Static theme:InsertWellHasRoomConverter.Instance}}"
+                            Command="{Binding Master.OpenChainCommand}"
+                            ToolTip.Tip="{Binding Master.ChainSummary, StringFormat='{}{0} on Master · open its chain in the Device View to add a device'}"
+                            AutomationProperties.Name="Add a device to Master">
+                      <TextBlock Text="+" />
+                    </Button>
+                  </StackPanel>
                 </controls:RecessedWell>
                 <Grid Height="{StaticResource Mixer.CountLineHeight}" ColumnDefinitions="*,Auto">
                   <Button Classes="mixerRow micro" IsVisible="{Binding Master.HasOverflow}"
@@ -409,6 +415,9 @@
                           <Border Classes="mixerInsertStack list">
                             <ItemsControl ItemsSource="{Binding Master.Inserts}" ItemTemplate="{StaticResource MixerMasterInsertRow}" />
                           </Border>
+                          <Button Classes="link" Command="{Binding Master.OpenChainCommand}" HorizontalAlignment="Left">
+                            <TextBlock Text="Open Master chain" />
+                          </Button>
                         </StackPanel>
                       </Flyout>
                     </Button.Flyout>
@@ -435,6 +444,9 @@
                         <ItemsControl ItemsSource="{Binding Master.Inserts}" ItemTemplate="{StaticResource MixerMasterInsertRow}" />
                       </Border>
                       <TextBlock Text="No devices on Master" Classes="muted" IsVisible="{Binding Master.HasNoInserts}" />
+                      <Button Classes="link" Command="{Binding Master.OpenChainCommand}" HorizontalAlignment="Left">
+                        <TextBlock Text="Open Master chain" />
+                      </Button>
                     </StackPanel>
                   </Flyout>
                 </Button.Flyout>

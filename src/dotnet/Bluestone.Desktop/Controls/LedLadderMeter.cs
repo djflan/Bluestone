@@ -64,7 +64,7 @@ public sealed class LedLadderMeter : Control
         AvaloniaProperty.Register<LedLadderMeter, MeterGradientTarget>(nameof(GradientTarget), MeterGradientTarget.Mixer);
 
     /// <summary>
-    /// Whether a quiet tick either side of the well marks 0 dBFS (Settings ▸ Display). Bound per meter: mixer strips bind
+    /// Whether a quiet tick either side of the well marks 0 dBFS (Settings ▸ Display), in Peak + RMS only. Bound per meter: mixer strips bind
     /// their strip's <c>ShowZeroDbNotch</c>; the device chain's code-built ladders follow <see cref="LedColours.ShowZeroDbNotch"/>.
     /// </summary>
     public static readonly StyledProperty<bool> ShowZeroDbNotchProperty = AvaloniaProperty.Register<LedLadderMeter, bool>(nameof(ShowZeroDbNotch), true);
@@ -313,9 +313,17 @@ public sealed class LedLadderMeter : Control
     /// <summary>How far the 0 dB notch reaches out from each side of the well.</summary>
     internal const double NotchLength = 3;
 
-    /// <summary>Where the 0 dB notch is drawn on a column (the gap above the top cell a 0 dBFS peak lights); null if no cell does.</summary>
+    /// <summary>
+    /// Where the 0 dB notch is drawn on a column (the gap above the top cell a 0 dBFS peak lights); null if no cell does, and
+    /// null outside Peak + RMS: VU, K-System, and LUFS scales put their own zero elsewhere than 0 dBFS, so no notch is true there.
+    /// </summary>
     internal static double? ZeroDbY(Rect column, MixerMeterMode mode = MixerMeterMode.PeakRms)
     {
+        if (mode != MixerMeterMode.PeakRms)
+        {
+            return null;
+        }
+
         var count = CountFor(column);
         var lit = (int)Math.Floor(ConsoleRail.Fraction(mode, 0) * count);
         return lit <= 0 || lit > count ? null : CellRect(column, lit - 1).Y - 0.5;

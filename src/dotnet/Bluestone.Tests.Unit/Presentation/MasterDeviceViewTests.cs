@@ -1,5 +1,7 @@
+using Bluestone.Application.Audio;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Sessions;
+using Bluestone.Audio;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Midi.Endpoints;
@@ -102,6 +104,131 @@ public sealed class MasterDeviceViewTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheEmptyMastersInput_IsWatchedAndShowsLevels_ThenFollowsTheChainOnceItExists()
+    {
+        var watched = new List<HashSet<Guid>>();
+        _vm.WatchJunctions = keys => watched.Add([.. keys]);
+        _vm.JunctionLevelSource = key => key == ProjectAudioGraph.MasterInputJunction ? new MeterReading(0.5f, 0.5f, 0.25f, 0.25f) : null;
+
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        var view = First;
+        Assert.True(view.ShowsMaster);
+        Assert.Null(DeviceViewViewModel.MasterChainOf(_session.Project));
+        Assert.Equal(ProjectAudioGraph.MasterInputJunction, view.Input.Key);
+        Assert.Contains(ProjectAudioGraph.MasterInputJunction, watched[^1]);
+
+        _vm.OnFrame();
+        Assert.True(view.Input.Levels.IsActive);
+
+        // Opening the view stored nothing; the first device creates the chain, whose input is then keyed by the chain.
+        Assert.True(view.InsertAt(0, DeviceCatalog.BuiltIn.Definitions.Single(d => d.Name == "Audio Source")));
+        await Settle();
+        var chain = DeviceViewViewModel.MasterChainOf(_session.Project)!;
+        Assert.Equal(chain.Id.Value, view.Input.Key);
+        Assert.Contains(chain.Id.Value, watched[^1]);
+    }
+
+    [Fact]
+    public async Task AnEmptyAudioTracksInput_IsWatchedByTheTrack_AndShowsLevels_WithoutStoringAChain()
+    {
+        var watched = new List<HashSet<Guid>>();
+        _vm.WatchJunctions = keys => watched.Add([.. keys]);
+        var track = _vm.Tracks[0].Id;
+        _vm.JunctionLevelSource = key => key == track.Value ? new MeterReading(0.5f, 0.5f, 0.25f, 0.25f) : null;
+        _vm.Select(_vm.Tracks[0]);
+        await Settle();
+        var view = First;
+        Assert.Contains(track.Value, watched[^1]);
+        Assert.Null(_session.Project.ChainOf(track));
+        Assert.Empty(view.Devices);
+        Assert.Equal(track.Value, view.Input.Key);
+        Assert.Same(view.Input, view.OutputJunction);
+
+        _vm.OnFrame();
+
+        Assert.True(view.Input.Levels.IsActive);
+        Assert.Null(_session.Project.ChainOf(track));
+    }
+
+    [Fact]
+    public async Task RouteFromHere_IsUnavailableInTheMastersChain_AndAvailableInATracks()
+    {
+        var view = First;
+        Assert.True(view.RouteFromJunctionCommand.CanExecute(view.Input));
+
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        Assert.True(view.ShowsMaster);
+        Assert.False(view.CanRouteFromJunction(view.Input));
+        Assert.False(view.RouteFromJunctionCommand.CanExecute(view.Input));
+
+        view.BackToTrackCommand.Execute(null);
+        await Settle();
+        Assert.True(view.RouteFromJunctionCommand.CanExecute(view.Input));
+    }
+
+    [Fact]
+    public async Task BackToTrack_RightAfterOpeningTheMaster_ReturnsToTheTrackSelectedBefore()
+    {
+        _session.Execute(ProjectCommands.AddTrack(Track.Create("Bass", TrackRole.Audio)));
+        await Settle();
+        _vm.Select(_vm.Tracks[1]);
+        await Settle();
+        var view = First;
+        Assert.Equal("Bass", view.Heading);
+
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        Assert.True(view.ShowsMaster);
+        Assert.Empty(_vm.SelectedTracks);
+
+        // Nothing was selected while the Master was shown, so going back returns to the track it came from.
+        view.BackToTrackCommand.Execute(null);
+        await Settle();
+        Assert.False(view.ShowsMaster);
+        Assert.False(view.IsLocked);
+        Assert.Equal("Bass", view.Heading);
+        Assert.Same(_vm.MixerConsole.Tracks[1], view.OutStrip);
+        Assert.Same(_vm.Tracks[1], Assert.Single(_vm.SelectedTracks));
+        Assert.False(_vm.Selection.IsMasterSelected);
+    }
+
+    [Fact]
+    public async Task BackToTrack_AfterSelectingAnotherTrackInTheMaster_FollowsThatSelection()
+    {
+        _session.Execute(ProjectCommands.AddTrack(Track.Create("Bass", TrackRole.Audio)));
+        await Settle();
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        var view = First;
+        Assert.True(view.ShowsMaster);
+
+        _vm.Select(_vm.Tracks[1]);
+        await Settle();
+        view.BackToTrackCommand.Execute(null);
+        await Settle();
+        Assert.Equal("Bass", view.Heading);
+        Assert.Same(_vm.Tracks[1], Assert.Single(_vm.SelectedTracks));
+    }
+
+    [Fact]
+    public async Task BackToTrack_WhenTheTrackItCameFromWasDeleted_ShowsNothing()
+    {
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        var view = First;
+        _session.Execute(ProjectCommands.RemoveTrack(_vm.Tracks[0].Id));
+        await Settle();
+
+        view.BackToTrackCommand.Execute(null);
+        await Settle();
+        Assert.False(view.ShowsMaster);
+        Assert.False(view.HasChain);
+        Assert.Empty(_vm.SelectedTracks);
+    }
+
+    [Fact]
     public async Task OpeningAMasterInsert_LeavesAViewLockedToATrackAlone()
     {
         var chain = await SeedMasterAsync("Limiter");
@@ -123,6 +250,42 @@ public sealed class MasterDeviceViewTests : IAsyncLifetime
         _vm.MixerConsole.Master.Inserts[0].OpenCommand.Execute(null);
         await Settle();
         Assert.Equal(2, _vm.Workspace.DeviceViews.Count());
+    }
+
+    [Fact]
+    public async Task TheEmptyChainsBrowse_OffersAudioFxForTheMaster_AndInstrumentsForATrack_AimedAtItsOwnView()
+    {
+        var track = _vm.Tracks[0].Id;
+        First.LockToTrack(track);
+        await Settle();
+        var trackView = First;
+        Assert.Equal("Browse Instruments", trackView.EmptyBrowseLabel);
+
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        var master = Assert.Single(_vm.Workspace.DeviceViews, v => v.ShowsMaster);
+        Assert.NotSame(trackView, master);
+        Assert.Equal("Browse Audio FX", master.EmptyBrowseLabel);
+
+        // The track view's browse aims the Browser at the track, on instruments.
+        trackView.BrowseEmptyChainCommand.Execute(null);
+        Assert.Same(trackView, _vm.Workspace.ActiveDeviceView);
+        Assert.Equal(BrowserCategory.Instruments, _vm.Browser.SelectedCategory.Category);
+
+        // The empty Master's browse aims it back at the Master, on audio effects, without storing a chain.
+        master.BrowseEmptyChainCommand.Execute(null);
+        Assert.Same(master, _vm.Workspace.ActiveDeviceView);
+        Assert.Equal(BrowserCategory.AudioEffects, _vm.Browser.SelectedCategory.Category);
+        Assert.Contains("Master", _vm.Browser.TargetText, StringComparison.Ordinal);
+        Assert.Null(DeviceViewViewModel.MasterChainOf(_session.Project));
+
+        // The label follows the view when it stops showing the Master.
+        var changed = new List<string?>();
+        master.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        master.LockToTrack(track);
+        await Settle();
+        Assert.Contains(nameof(DeviceViewViewModel.EmptyBrowseLabel), changed);
+        Assert.Equal("Browse Instruments", master.EmptyBrowseLabel);
     }
 
     [Fact]
@@ -170,7 +333,7 @@ public sealed class MasterDeviceViewTests : IAsyncLifetime
         Assert.Empty(view.Devices);
         Assert.True(view.ShowsMaster);
         Assert.Same(view.Input, view.OutputJunction);
-        Assert.Equal(Guid.Empty, view.Input.Key);
+        Assert.Equal(ProjectAudioGraph.MasterInputJunction, view.Input.Key);
     }
 
     [Fact]
@@ -248,10 +411,46 @@ public sealed class MasterDeviceViewTests : IAsyncLifetime
         Assert.Equal(12, First.ScrollOffset);
     }
 
-    private MainViewModel NewViewModel()
+    [Fact]
+    public async Task TheMasterStripsOpenChain_OnAFreshEmptyProject_ShowsTheEmptyMasterChain_WhereTheFirstDeviceGoes()
     {
-        var playback = new PlaybackController(_session, _endpoints, ProfileCatalog.Empty, _clock, startThread: false);
-        return new MainViewModel(_session, playback, _endpoints, new NoUi(), new ImmediateDispatcher());
+        var session = new ProjectSession();
+        await using var vm = NewViewModel(session);
+        await vm.InitializeAsync();
+        await Settle();
+        Assert.Empty(session.Project.Sequence.Tracks);
+        Assert.Null(DeviceViewViewModel.MasterChainOf(session.Project));
+        var master = vm.MixerConsole.Master;
+        Assert.Empty(master.Inserts);
+
+        Assert.True(master.OpenChainCommand.CanExecute(null));
+        master.OpenChainCommand.Execute(null);
+        await Settle();
+
+        var view = vm.Workspace.ActiveDeviceView!;
+        Assert.True(view.ShowsMaster);
+        Assert.True(view.HasChain);
+        Assert.Empty(view.Devices);
+        Assert.Same(master, view.OutMasterStrip);
+        Assert.Equal(LowerPane.Devices, vm.LowerPane);
+        Assert.True(vm.Selection.IsMasterSelected);
+        Assert.True(master.IsSelected);
+
+        var definition = DeviceCatalog.BuiltIn.Definitions.Single(d => d.Name == "Audio Source");
+        Assert.True(view.InsertAt(0, definition));
+        await Settle();
+
+        var chain = DeviceViewViewModel.MasterChainOf(session.Project)!;
+        Assert.Equal(chain.Devices[0].Id, Assert.Single(view.Devices).Id);
+        Assert.Equal("Audio Source", Assert.Single(master.Inserts).Name);
+    }
+
+    private MainViewModel NewViewModel() => NewViewModel(_session);
+
+    private MainViewModel NewViewModel(ProjectSession session)
+    {
+        var playback = new PlaybackController(session, _endpoints, ProfileCatalog.Empty, _clock, startThread: false);
+        return new MainViewModel(session, playback, _endpoints, new NoUi(), new ImmediateDispatcher());
     }
 
     private sealed class ImmediateDispatcher : IUiDispatcher
