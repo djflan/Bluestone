@@ -652,26 +652,6 @@
   <Style Selector="StackPanel.transportRow > :is(Control)">
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
-  <Style Selector="TextBlock.projectTitle">
-    <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-  <Style Selector="TextBlock.projectState">
-    <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
-    <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-    <Setter Property="IsVisible" Value="False" />
-  </Style>
-  <!-- Shown by a style, not a local binding, so a later style can still hide it. -->
-  <Style Selector="TextBlock.projectState.dirty">
-    <Setter Property="IsVisible" Value="True" />
-  </Style>
-  <!-- The top bar stays quiet: the window's title says "edited" (and macOS marks its close button), so the bar does not. -->
-  <Style Selector="Border.topBar TextBlock.projectState.dirty">
-    <Setter Property="IsVisible" Value="False" />
-  </Style>
   <!-- The status bar: what is connected, what Bluestone is doing, and how playback is keeping time. -->
   <Style Selector="Border.statusBar">
     <Setter Property="Height" Value="{StaticResource Height.StatusBar}" />

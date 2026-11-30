@@ -24,14 +24,10 @@
   <NativeMenuBar x:Name="MenuBar" DockPanel.Dock="Top" Background="{StaticResource Surface.Base}" />
   <Grid RowDefinitions="Auto,*,Auto">
 
-    <!-- Top bar (Machined): project and workspace tools, the single-row adaptive transport, then settings and panic. -->
+    <!-- Top bar (Machined): workspace tools (the project's name is the window title's), the single-row adaptive transport, then settings and panic. -->
     <Border x:Name="TopBar" Grid.Row="0" Classes="bar topBar">
       <Grid ColumnDefinitions="*,Auto,*" Margin="14,0">
         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,18,0">
-            <TextBlock Classes="projectTitle" Text="{Binding ProjectName}" />
-            <TextBlock Classes="projectState" Classes.dirty="{Binding IsDirty}" Text="edited" AutomationProperties.Name="Unsaved changes" />
-          </StackPanel>
           <StackPanel x:Name="WorkspaceTools" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
             <controls:GutterPanel Classes="toolGutter">
               <StackPanel Orientation="Horizontal">
