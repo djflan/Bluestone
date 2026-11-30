@@ -332,10 +332,10 @@ public sealed class MixerConsoleViewModelTests : IAsyncLifetime
         var audio = Track.Create("Audio", TrackRole.Audio);
         await SeedAsync(audio);
         var row = Assert.Single(_vm.MixerConsole.Tracks);
+        var start = Stopwatch.GetTimestamp();
         _vm.MixerConsole.MeterSource = id => id is null
             ? new MeterReading(0.1f, 0.1f, 0.05f, 0.05f)
-            : new MeterReading(0.5f, 1.25f, 0.25f, 0.25f);
-        var start = Stopwatch.GetTimestamp();
+            : new MeterReading(0.5f, 1.25f, 0.25f, 0.25f) { LastOverTimestamp = start };
 
         _vm.MixerConsole.RefreshMeters(start);
 
@@ -508,7 +508,7 @@ public sealed class MixerConsoleViewModelTests : IAsyncLifetime
             var clips = 0;
             strip.PropertyChanged += (_, e) => clips += e.PropertyName == nameof(MixerMeterStripViewModel.IsClipped) ? 1 : 0;
 
-            strip.UpdateMeter(new MixerMeterReading(new MeterReading(1.2f, 0.5f, 0.5f, 0.3f), mode, -6, -9, true), mode, timestamp);
+            strip.UpdateMeter(new MixerMeterReading(new MeterReading(1.2f, 0.5f, 0.5f, 0.3f) { LastOverTimestamp = timestamp }, mode, -6, -9, true), mode, timestamp);
             Assert.Equal(mode != MixerMeterMode.PeakRms, double.IsNaN(strip.MeterLeftRmsValue));
             Assert.Equal(mode != MixerMeterMode.PeakRms, double.IsNaN(strip.MeterRightRmsValue));
             strip.UpdateMeter(new MixerMeterReading(new MeterReading(0.1f, 0.1f, 0.05f, 0.05f), mode, -30, -30, true), mode, timestamp + 1);

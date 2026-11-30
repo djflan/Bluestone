@@ -375,7 +375,7 @@ public sealed class MasterDeviceViewTests : IAsyncLifetime
         Assert.True(view.ClearAllClipsCommand.CanExecute(null));
 
         var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
-        var over = new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0);
+        var over = new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0) { LastOverTimestamp = timestamp };
         _vm.MixerConsole.MeterSource = _ => over;
         _vm.MixerConsole.RefreshMeters(timestamp);
         view.Input.Levels.Update(over, timestamp);

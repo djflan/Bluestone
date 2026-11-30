@@ -201,7 +201,7 @@ public sealed class DeviceViewTests
         Assert.True(trail.IsEffectivelyVisible);
         Assert.Same(view.Input, trail.Signal);
         Assert.True(trail.Focusable);
-        view.Input.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f), System.Diagnostics.Stopwatch.GetTimestamp());
+        view.Input.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() }, System.Diagnostics.Stopwatch.GetTimestamp());
         app.Settle();
         Assert.True(trail.Ladder.IsClipped);
         Assert.True(trail.Focus(NavigationMethod.Tab));
@@ -232,7 +232,7 @@ public sealed class DeviceViewTests
         // An over on the channel, and one at the chain's input seam, then quiet again: both lamps stay lit.
         void Clip()
         {
-            reading = new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f);
+            reading = new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() };
             app.ViewModel.MixerConsole.RefreshMeters(++timestamp);
             app.ViewModel.DeviceView!.Input.Levels.Update(reading, timestamp);
             reading = new Bluestone.Audio.MeterReading(0.4f, 0.4f, 0.2f, 0.2f);
@@ -853,7 +853,7 @@ public sealed class DeviceViewTests
         var seam = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<ChainJunction>()
             .Single(s => s.Signal == view.Devices[1].Arriving);
         SetInternal(seam.Signal!, nameof(Bluestone.Presentation.JunctionSignal.CanCarryAudio), true);
-        seam.Signal!.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f), System.Diagnostics.Stopwatch.GetTimestamp());
+        seam.Signal!.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() }, System.Diagnostics.Stopwatch.GetTimestamp());
         app.Settle();
         Assert.True(seam.Ladder.IsClipped);
 
@@ -871,7 +871,7 @@ public sealed class DeviceViewTests
         var seam = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<ChainJunction>()
             .Single(s => s.Signal == view.Devices[1].Arriving);
         SetInternal(seam.Signal!, nameof(Bluestone.Presentation.JunctionSignal.CanCarryAudio), true);
-        seam.Signal!.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f), System.Diagnostics.Stopwatch.GetTimestamp());
+        seam.Signal!.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() }, System.Diagnostics.Stopwatch.GetTimestamp());
         app.Settle();
         Assert.Equal(0, FocusPixels(app, seam));
         Assert.Contains("clip latched", seam.Describe(), StringComparison.Ordinal);

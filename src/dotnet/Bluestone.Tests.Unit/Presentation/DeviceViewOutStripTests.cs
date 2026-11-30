@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Sessions;
 using Bluestone.Audio;
@@ -170,15 +171,16 @@ public sealed class DeviceViewOutStripTests : IAsyncLifetime
 
         // Every lamp latches until cleared, in all three views and on the Vocal strip.
         _vm.MixerConsole.ClipHold = ClipIndicatorHold.UntilCleared;
-        _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f);
+        var now = Stopwatch.GetTimestamp();
+        _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f) { LastOverTimestamp = now };
         var strip = first.OutStrip!;
-        _vm.MixerConsole.RefreshMeter(strip, 1);
-        _vm.MixerConsole.RefreshMeter(other.OutStrip!, 1);
+        _vm.MixerConsole.RefreshMeter(strip, now);
+        _vm.MixerConsole.RefreshMeter(other.OutStrip!, now);
         var views = new[] { first, second, other };
         foreach (var junction in views.SelectMany(v => v.Junctions))
         {
             junction.Levels.ClipHold = ClipIndicatorHold.UntilCleared;
-            junction.Levels.Update(new MeterReading(2f, 2f, 1f, 1f), 1);
+            junction.Levels.Update(new MeterReading(2f, 2f, 1f, 1f) { LastOverTimestamp = now }, now);
         }
 
         Assert.Equal(2, second.Junctions.Count());
@@ -207,7 +209,8 @@ public sealed class DeviceViewOutStripTests : IAsyncLifetime
         foreach (var junction in new[] { first.Input, second.Input })
         {
             junction.Levels.ClipHold = ClipIndicatorHold.UntilCleared;
-            junction.Levels.Update(new MeterReading(2f, 2f, 1f, 1f), 1);
+            var now = Stopwatch.GetTimestamp();
+            junction.Levels.Update(new MeterReading(2f, 2f, 1f, 1f) { LastOverTimestamp = now }, now);
         }
 
         second.ClearAllClipsCommand.Execute(null);
@@ -230,10 +233,11 @@ public sealed class DeviceViewOutStripTests : IAsyncLifetime
         _vm.MixerConsole.ClipHold = ClipIndicatorHold.UntilCleared;
         void Clip()
         {
-            _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f);
-            _vm.MixerConsole.RefreshMeter(strip, 1);
+            var at = Stopwatch.GetTimestamp();
+            _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f) { LastOverTimestamp = at };
+            _vm.MixerConsole.RefreshMeter(strip, at);
             _vm.MixerConsole.MeterSource = _ => new MeterReading(0.5f, 0.5f, 0.25f, 0.25f);
-            _vm.MixerConsole.RefreshMeter(strip, 2);
+            _vm.MixerConsole.RefreshMeter(strip, at + 1);
             Assert.True(strip.IsClipped);
         }
 
@@ -276,8 +280,9 @@ public sealed class DeviceViewOutStripTests : IAsyncLifetime
             project.WithChain(DeviceChain.Create(ChainOwner.Master) with { Devices = [limiter] })));
         await Settle();
         _vm.MixerConsole.ClipHold = ClipIndicatorHold.UntilCleared;
-        _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f);
-        _vm.MixerConsole.RefreshMeter(master, 1);
+        var now = Stopwatch.GetTimestamp();
+        _vm.MixerConsole.MeterSource = _ => new MeterReading(2f, 2f, 1f, 1f) { LastOverTimestamp = now };
+        _vm.MixerConsole.RefreshMeter(master, now);
         Assert.True(master.IsClipped);
 
         _session.Execute(DeviceCommands.RemoveDevice(limiter.Id, _vm.Devices.Lookup));

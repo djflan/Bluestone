@@ -1034,7 +1034,7 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.False(output.NotesHeld);
 
         var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
-        var over = new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0);
+        var over = new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0) { LastOverTimestamp = timestamp };
         view.Input.Levels.Update(over, timestamp);
         output.Levels.Update(over, timestamp);
         Assert.True(view.Input.Levels.Clipped);
@@ -1062,9 +1062,9 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.True(view.ClearAllClipsCommand.CanExecute(null));
 
         var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
-        _vm.MixerConsole.MeterSource = _ => new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0);
+        _vm.MixerConsole.MeterSource = _ => new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0) { LastOverTimestamp = timestamp };
         _vm.MixerConsole.RefreshMeters(timestamp);
-        view.Input.Levels.Update(new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0), timestamp);
+        view.Input.Levels.Update(new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0) { LastOverTimestamp = timestamp }, timestamp);
         Assert.True(strip.IsClipped);
 
         view.ClearAllClipsCommand.Execute(null);

@@ -621,7 +621,8 @@ only points the routing validator accepts. `Theme/MeterGradient` has independent
 each with its own version, change event, and brush caches. Mixer ladders use `MixerGradient`; Device View junction
 and Out ladders use `ChainGradient`; fader gain LEDs use `GainGradient`. Each gradient has 2 to 8 color stops.
 The junction's MIDI LED uses one `MidiColour`; clip lamps stay fixed red outside the gradients. These and the level
-style are application preferences (`DisplayViewModel`, `display-settings.json`), not project data. Older
+style are application preferences (`DisplayViewModel`, `display-settings.json`), not project data. Clip lamps follow
+actual over-level events, not the decaying display peak; their shared hold setting is a mixer preference. Older
 `signalGradient` settings load into both mixer and chain; gain starts with its own default. The former junction
 size, LED shape, and position settings were removed, and older settings files still load.
 

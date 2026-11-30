@@ -212,6 +212,27 @@ public sealed class EngineAudioTests : IAsyncDisposable
     }
 
     [Fact]
+    public void EachMetersLastOver_IsReadFromTheEnginesReport()
+    {
+        var link = new RecordingLink();
+        var channel = MixerChannelId.New();
+        var junction = Guid.NewGuid();
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        _audio.Start(new AudioSettings(true));
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
+        Client.Received(link, new AudioStatus(new MeterSpec(1.5f, 0, 0, 0) { LastOverTimestamp = 11 }, [new StripMeter(channel.Value, new MeterSpec(1.5f, 0, 0, 0) { LastOverTimestamp = 22 })], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(1.5f, 0, 0, 0) { LastOverTimestamp = 33 })],
+        });
+
+        Assert.Equal(11, _audio.MeterOf(null)!.Value.LastOverTimestamp);
+        Assert.Equal(11, _audio.MixerMeterOf(null)!.Value.PeakRms.LastOverTimestamp);
+        Assert.Equal(22, _audio.MeterOf(channel)!.Value.LastOverTimestamp);
+        Assert.Equal(33, _audio.JunctionMeterOf(junction)!.Value.LastOverTimestamp);
+    }
+
+    [Fact]
     public void WatchedJunctions_AreSent_ResentToARestartedEngine_AndTheirMetersRead()
     {
         var first = new RecordingLink();

@@ -82,6 +82,7 @@ public sealed class MixerMeter
     private int _peakRightBits;
     private int _rmsLeftBits;
     private int _rmsRightBits;
+    private long _lastOver;
 
     // Audio-thread-only peak/RMS state.
     private float _heldLeft;
@@ -158,7 +159,10 @@ public sealed class MixerMeter
         BitConverter.Int32BitsToSingle(Volatile.Read(ref _peakLeftBits)),
         BitConverter.Int32BitsToSingle(Volatile.Read(ref _peakRightBits)),
         BitConverter.Int32BitsToSingle(Volatile.Read(ref _rmsLeftBits)),
-        BitConverter.Int32BitsToSingle(Volatile.Read(ref _rmsRightBits)));
+        BitConverter.Int32BitsToSingle(Volatile.Read(ref _rmsRightBits)))
+    {
+        LastOverTimestamp = Volatile.Read(ref _lastOver),
+    };
 
     /// <summary>Reads the selected mode's stereo values and readiness without locking.</summary>
     public MixerMeterReading ReadLevel()
@@ -210,8 +214,15 @@ public sealed class MixerMeter
         var sampleRate = context.SampleRate;
         var fall = (float)Math.Pow(10, -AudioMeter.PeakFallDecibelsPerSecond * frames / sampleRate / 20);
         var rmsAlpha = 1 - Math.Exp(-1 / (AudioMeter.RmsTimeConstantSeconds * sampleRate));
-        _heldLeft = Math.Max(Peak(block.Left), _heldLeft * fall);
-        _heldRight = Math.Max(Peak(block.Right), _heldRight * fall);
+        var peakLeft = Peak(block.Left);
+        var peakRight = Peak(block.Right);
+        _heldLeft = Math.Max(peakLeft, _heldLeft * fall);
+        _heldRight = Math.Max(peakRight, _heldRight * fall);
+        if (peakLeft > 1f || peakRight > 1f)
+        {
+            AudioMeter.MarkOver(ref _lastOver);
+        }
+
         _meanSquareLeft = MeanSquare(block.Left, _meanSquareLeft, rmsAlpha);
         _meanSquareRight = MeanSquare(block.Right, _meanSquareRight, rmsAlpha);
         Volatile.Write(ref _peakLeftBits, BitConverter.SingleToInt32Bits(_heldLeft));

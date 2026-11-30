@@ -625,7 +625,7 @@ public sealed class WorkspaceShowcaseTests
         // a seam between two devices (the synth into the effect), so the clip lamp sits in the narrow ladder.
         var seams = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<Desktop.Controls.ChainJunction>().ToList();
         var seam = seams.Single(s => s.Signal == view.Devices[1].Output);
-        levels[view.Devices[1].Output.Key] = new(1.1f, 0.9f, 0.6f, 0.5f);
+        levels[view.Devices[1].Output.Key] = new(1.1f, 0.9f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() };
         app.ViewModel.OnFrame();
         Assert.Contains("clipping", seam.Describe(), StringComparison.Ordinal);
         levels[view.Devices[1].Output.Key] = new(0.5f, 0.5f, 0.3f, 0.3f);
@@ -867,8 +867,8 @@ public sealed class WorkspaceShowcaseTests
         Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-playing")));
 
         // Clipped: an over on the channel lights the strip's lamp; one on the synth lights its seam.
-        strip = new Bluestone.Audio.MeterReading(1.1f, 0.9f, 0.6f, 0.5f);
-        levels[view.Devices[1].Output.Key] = new(1.2f, 1.0f, 0.6f, 0.5f);
+        strip = new Bluestone.Audio.MeterReading(1.1f, 0.9f, 0.6f, 0.5f) { LastOverTimestamp = timestamp + 2 };
+        levels[view.Devices[1].Output.Key] = new(1.2f, 1.0f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() };
         app.ViewModel.MixerConsole.RefreshMeters(timestamp + 2);
         app.ViewModel.OnFrame();
         strip = new Bluestone.Audio.MeterReading(0.5f, 0.46f, 0.3f, 0.27f);

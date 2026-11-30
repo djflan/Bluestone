@@ -707,7 +707,8 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
         }
     }
 
-    private static MeterReading Reading(in MeterSpec meter) => new(meter.PeakLeft, meter.PeakRight, meter.RmsLeft, meter.RmsRight);
+    private static MeterReading Reading(in MeterSpec meter) =>
+        new(meter.PeakLeft, meter.PeakRight, meter.RmsLeft, meter.RmsRight) { LastOverTimestamp = meter.LastOverTimestamp };
 
     private static MixerMeterReading MixerReading(in MeterSpec meter) =>
         new(
