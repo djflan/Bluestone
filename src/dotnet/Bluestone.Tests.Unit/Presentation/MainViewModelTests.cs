@@ -314,6 +314,12 @@ public sealed class MainViewModelTests : IAsyncLifetime
         await ImportAsync();
         _vm.SeekTo(480 * 5);
         _vm.Selection.Output = _vm.Selection.OutputChoices.Single(o => o.Name == "Synth");
+        var firstBeat = _vm.TransportBeatSegments[0];
+        var secondBeat = _vm.TransportBeatSegments[1];
+        var firstBeatChanged = false;
+        var secondBeatChanged = false;
+        firstBeat.PropertyChanged += (_, e) => firstBeatChanged |= e.PropertyName == nameof(TransportBeatSegment.IsCurrent);
+        secondBeat.PropertyChanged += (_, e) => secondBeatChanged |= e.PropertyName == nameof(TransportBeatSegment.IsCurrent);
 
         _vm.OnFrame();
 
@@ -321,6 +327,33 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.Equal("0:02.500", _vm.TimeText);
         Assert.Equal("120.0", _vm.TempoText);
         Assert.Equal("4/4", _vm.MeterText);
+        Assert.Equal(4, _vm.TransportBeatCount);
+        Assert.Equal(2, _vm.TransportCurrentBeat);
+        Assert.False(firstBeat.IsCurrent);
+        Assert.True(secondBeat.IsCurrent);
+        Assert.True(firstBeatChanged);
+        Assert.True(secondBeatChanged);
+    }
+
+    [Fact]
+    public async Task OnFrame_ReportsBeatWithinTheActiveMeter()
+    {
+        await ImportAsync();
+        _vm.CommitMeter("3/4");
+        _vm.SeekTo(480 * 2);
+        var originalFirstBeat = _vm.TransportBeatSegments[0];
+        var collectionChanged = false;
+        ((System.Collections.Specialized.INotifyCollectionChanged)_vm.TransportBeatSegments).CollectionChanged += (_, _) => collectionChanged = true;
+
+        _vm.OnFrame();
+
+        Assert.Equal("1.3.000", _vm.PositionText);
+        Assert.Equal(3, _vm.TransportBeatCount);
+        Assert.Equal(3, _vm.TransportCurrentBeat);
+        Assert.Equal([1, 2, 3], _vm.TransportBeatSegments.Select(segment => segment.BeatNumber));
+        Assert.Equal([false, false, true], _vm.TransportBeatSegments.Select(segment => segment.IsCurrent));
+        Assert.NotSame(originalFirstBeat, _vm.TransportBeatSegments[0]);
+        Assert.True(collectionChanged);
     }
 
     [Fact]
