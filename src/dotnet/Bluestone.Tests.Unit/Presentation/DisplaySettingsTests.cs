@@ -127,32 +127,32 @@ public sealed class DisplaySettingsTests : IDisposable
 
         // A new stop takes the colour already there, so the gradient looks the same.
         var before = display.Mixer.Gradient.Evaluate(0.2);
-        Assert.Equal(2, display.Mixer.AddGradientStop(0.2));
+        Assert.Equal(1, display.Mixer.AddGradientStop(0.2));
         Assert.Equal(7, display.Mixer.Gradient.Stops.Length);
-        Assert.Equal(new SignalGradientStop("#3BD7E2", 0.2), display.Mixer.Gradient.Stops[2]);
+        Assert.Equal(new SignalGradientStop("#56E0DE", 0.2), display.Mixer.Gradient.Stops[1]);
         Assert.Equal(before, display.Mixer.Gradient.Evaluate(0.2));
         Assert.Contains(nameof(GradientEditorViewModel.Gradient), notified);
         Assert.Equal(display.Mixer.Gradient, Saved.MixerGradient);
 
-        Assert.True(display.Mixer.SetGradientStopColour(2, "#ff0000"));
-        Assert.Equal(new SignalGradientStop("#FF0000", 0.2), Saved.MixerGradient.Stops[2]);
-        Assert.False(display.Mixer.SetGradientStopColour(2, "red"));
+        Assert.True(display.Mixer.SetGradientStopColour(1, "#ff0000"));
+        Assert.Equal(new SignalGradientStop("#FF0000", 0.2), Saved.MixerGradient.Stops[1]);
+        Assert.False(display.Mixer.SetGradientStopColour(1, "red"));
         Assert.False(display.Mixer.SetGradientStopColour(9, "#FF0000"));
 
         // Moving past a neighbour reorders; the returned index follows the stop.
-        Assert.Equal(4, display.Mixer.MoveGradientStop(2, 0.6));
-        Assert.Equal(new SignalGradientStop("#FF0000", 0.6), Saved.MixerGradient.Stops[4]);
+        Assert.Equal(3, display.Mixer.MoveGradientStop(1, 0.6));
+        Assert.Equal(new SignalGradientStop("#FF0000", 0.6), Saved.MixerGradient.Stops[3]);
         // At a tie it keeps its order relative to the stop already there.
-        Assert.Equal(5, display.Mixer.MoveGradientStop(4, 1.5));
-        Assert.Equal(new SignalGradientStop("#FF0000", 1), Saved.MixerGradient.Stops[5]);
+        Assert.Equal(6, display.Mixer.MoveGradientStop(3, 1.5));
+        Assert.Equal(new SignalGradientStop("#FF0000", 1), Saved.MixerGradient.Stops[6]);
         Assert.Equal(-1, display.Mixer.MoveGradientStop(7, 0.5));
 
-        Assert.True(display.Mixer.RemoveGradientStop(5));
+        Assert.True(display.Mixer.RemoveGradientStop(6));
         Assert.Equal(SignalGradient.Default, Saved.MixerGradient);
         Assert.False(display.Mixer.RemoveGradientStop(-1));
 
-        Assert.Equal(5, display.Mixer.AddGradientStop(0.9));
-        Assert.Equal(6, display.Mixer.AddGradientStop(0.95));
+        Assert.Equal(6, display.Mixer.AddGradientStop(0.9));
+        Assert.Equal(7, display.Mixer.AddGradientStop(0.95));
         Assert.Equal(-1, display.Mixer.AddGradientStop(0.5));
         Assert.Equal(8, Saved.MixerGradient.Stops.Length);
 
@@ -175,12 +175,12 @@ public sealed class DisplaySettingsTests : IDisposable
         var store = new DisplaySettingsStore(File());
         var display = Display(store);
 
-        // Default's widest gap is purple to pink, so its midpoint is selected.
+        // Default's widest gap is pale blue to teal, so its midpoint is selected.
         display.Mixer.AddGradientStopInLargestGapCommand.Execute(null);
-        Assert.Equal(5, display.Mixer.SelectedGradientStopIndex);
-        Assert.Equal("#DB45C9", display.Mixer.SelectedGradientStop.Colour);
-        Assert.Equal(0.8595, display.Mixer.SelectedGradientStop.Position, precision: 6);
-        Assert.Equal("86%", display.Mixer.SelectedGradientStopPercent);
+        Assert.Equal(1, display.Mixer.SelectedGradientStopIndex);
+        Assert.Equal("#79E0E6", display.Mixer.SelectedGradientStop.Colour);
+        Assert.Equal(0.125, display.Mixer.SelectedGradientStop.Position, precision: 6);
+        Assert.Equal("12%", display.Mixer.SelectedGradientStopPercent);
         Assert.Equal(7, Saved.MixerGradient.Stops.Length);
 
         display.Mixer.AddGradientStopInLargestGapCommand.Execute(null);
@@ -214,8 +214,8 @@ public sealed class DisplaySettingsTests : IDisposable
 
         display.Mixer.NudgeGradientStop(1, 0.01);
         Assert.Equal(1, display.Mixer.SelectedGradientStopIndex);
-        Assert.Equal(0.146, Saved.MixerGradient.Stops[1].Position);
-        Assert.Equal("15%", display.Mixer.SelectedGradientStopPercent);
+        Assert.Equal(0.26, Saved.MixerGradient.Stops[1].Position);
+        Assert.Equal("26%", display.Mixer.SelectedGradientStopPercent);
 
         // Past the cyan and violet stops: the selection follows the stop to its new place.
         display.Mixer.MoveAndSelectGradientStop(1, 0.7);
@@ -285,6 +285,7 @@ public sealed class DisplaySettingsTests : IDisposable
         Assert.Equal("0%", display.Mixer.SelectedGradientStopPercent);
 
         var last = display.Mixer.Gradient.Stops.Length - 1;
+        last = display.Mixer.MoveGradientStop(last, 1);
         display.Mixer.NudgeGradientStop(last, 0.01);
         display.Mixer.NudgeGradientStop(last, 0.05);
         Assert.Equal(1, Saved.MixerGradient.Stops[last].Position);
@@ -323,7 +324,7 @@ public sealed class DisplaySettingsTests : IDisposable
 
         var saved = Saved;
         Assert.Equal("#FF0000", saved.MixerGradient.Stops[0].Colour);
-        Assert.Equal(0.136, saved.MixerGradient.Stops[1].Position);
+        Assert.Equal(0.25, saved.MixerGradient.Stops[1].Position);
         Assert.Equal("#B2E0F4", saved.ChainGradient.Stops[0].Colour);
         Assert.Equal(0.5, saved.ChainGradient.Stops[2].Position);
         Assert.Equal(5, saved.GainGradient.Stops.Length);
@@ -543,5 +544,54 @@ public sealed class DisplaySettingsTests : IDisposable
         var reloaded = new DisplayViewModel();
         reloaded.Use(store);
         Assert.False(reloaded.ShowPeakMarker);
+    }
+
+    [Fact]
+    public void ShowZeroDbNotch_DefaultsOn_AndRoundTrips()
+    {
+        var store = new DisplaySettingsStore(File());
+        var display = Display(store);
+        Assert.True(display.ShowZeroDbNotch);
+
+        display.ShowZeroDbNotch = false;
+        Assert.False(store.Load().ShowZeroDbNotch);
+        Assert.Contains("\"showZeroDbNotch\": false", System.IO.File.ReadAllText(File()), StringComparison.Ordinal);
+
+        var reloaded = new DisplayViewModel();
+        reloaded.Use(store);
+        Assert.False(reloaded.ShowZeroDbNotch);
+        reloaded.ShowZeroDbNotch = true;
+        Assert.True(store.Load().ShowZeroDbNotch);
+    }
+
+    [Fact]
+    public void MeterGradientStops_EditAsDb_WhileGainStopsRemainPercentBased()
+    {
+        var display = new DisplayViewModel();
+        Assert.True(display.Mixer.UsesDbScale);
+        Assert.True(display.Chain.UsesDbScale);
+        Assert.False(display.Gain.UsesDbScale);
+
+        display.Chain.SelectedGradientStopIndex = 3;
+        Assert.Equal("-12 dB", display.Chain.SelectedGradientStopDb);
+        display.Chain.SelectedGradientStopDb = "-8.25 dB";
+        Assert.Equal(ConsoleMeterScale.Position(-8.25), display.Chain.SelectedGradientStop.Position, precision: 12);
+        Assert.Equal("-8.3 dB", display.Chain.SelectedGradientStopDb);
+
+        display.Chain.SelectedGradientStopDb = "−24";
+        Assert.Equal(ConsoleMeterScale.Position(-24), display.Chain.SelectedGradientStop.Position, precision: 12);
+        var unchanged = display.Chain.Gradient;
+        foreach (var invalid in new[] { "", "loud", "NaN", "Infinity", "-Infinity", "12 dBFS" })
+        {
+            display.Chain.SelectedGradientStopDb = invalid;
+            Assert.Equal(unchanged, display.Chain.Gradient);
+        }
+
+        display.Gain.SelectedGradientStopIndex = 1;
+        Assert.Equal("33%", display.Gain.SelectedGradientStopPercent);
+        Assert.Equal(string.Empty, display.Gain.SelectedGradientStopDb);
+        var gain = display.Gain.Gradient;
+        display.Gain.SelectedGradientStopDb = "-12 dB";
+        Assert.Equal(gain, display.Gain.Gradient);
     }
 }

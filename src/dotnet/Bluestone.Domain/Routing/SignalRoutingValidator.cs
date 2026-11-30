@@ -315,7 +315,7 @@ public static class SignalRoutingValidator
 
                 if (destinationTrack is not { Role: TrackRole.Effect, AudioStrip: not null } || sourceTrack.Id == destinationTrack.Id)
                 {
-                    issues.Add(Issue(RoutingSeverity.Error, RoutingIssueCode.InvalidSendTarget, "An audio send must target a different Effect track.", connection));
+                    issues.Add(Issue(RoutingSeverity.Error, RoutingIssueCode.InvalidSendTarget, "An audio send must target a different FX return.", connection));
                     return false;
                 }
 

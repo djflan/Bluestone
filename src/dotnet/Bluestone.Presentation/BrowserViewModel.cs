@@ -226,7 +226,8 @@ public sealed partial class BrowserViewModel : ObservableObject
         var target = _owner.Workspace?.InsertionTarget;
         UpdateTarget();
         var chain = target?.ChainDefinitions.ToList() ?? [];
-        var hasInstrument = chain.Any(d => d?.Category == DeviceCategory.Instrument);
+        // The Master chain takes the mix: only audio effects suit it, as if it already had an instrument.
+        var hasInstrument = target?.ShowsMaster == true || chain.Any(d => d?.Category == DeviceCategory.Instrument);
         foreach (var item in _all)
         {
             // Receivers are routing tools, chosen for a purpose, never suggested.

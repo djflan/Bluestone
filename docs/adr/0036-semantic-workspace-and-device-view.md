@@ -43,7 +43,8 @@ tool per side, tabs in the detail region, detach to a window) is small and fully
 
 A Device View is a workspace view, not part of the track UI. `DeviceViewViewModel` holds only **presentation**:
 
-- which chain it shows: unlocked (follows the selected track) or locked to a track or a rack by stable ID;
+- which chain it shows: unlocked (follows the selected track) or locked to a track or a rack by stable ID, or to
+  the project's Master chain;
 - which devices are collapsed, which is selected, and the horizontal scroll offset.
 
 The chain, its devices, their parameters, bypass, and plugin state belong to the **project** and are changed only by
@@ -54,7 +55,9 @@ shows the view as unavailable rather than silently retargeting it.
 
 Several Device Views may exist; the first is opened by default and **+** opens more. Each can be docked as a detail
 tab, collapsed to the rail, or detached. A detached view gets a new control bound to the same view model.
-Creating a rack locks the active Device View to it (**Back to the selected track** unlocks it).
+Creating a rack locks the active Device View to it (**Back to the selected track** unlocks it). Opening a Master
+insert locks a Device View to the Master chain the same way, before the Master is selected, so the view keeps the
+chain although selecting the Master clears the track selection. A view locked to a track is never taken for it.
 
 ### The Browser is a palette; the Device View is the canvas
 
@@ -103,7 +106,8 @@ serialized as JSON by `WorkspaceStore` in the user's settings folder:
 
 - **User defaults** (`workspace-defaults.json`): the last layout, with project bindings removed (`AsDefaults`),
   used for a project opened here for the first time.
-- **Per project** (`workspaces/<hash of the project path>.json`): the full state, including Device View locks,
+- **Per project** (`workspaces/<hash of the project path>.json`): the full state, including Device View locks
+  (a Master lock is `lockedMaster`; older files without it load as before),
   collapsed devices, selection, and scroll offsets, all by stable ID.
 
 Window bounds are stored per display configuration (`DisplayConfiguration.Signature`, the set of attached display

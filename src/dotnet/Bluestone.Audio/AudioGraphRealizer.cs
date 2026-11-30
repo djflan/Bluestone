@@ -204,7 +204,7 @@ public sealed class AudioGraphRealizer : IDisposable
             {
                 var meter = _junctions.GetOrAdd(point.Key, _ => new AudioMeter());
                 meter.IsWatched = _watched.Contains(point.Key);
-                builder.AddMeterPoint(meter, point.Nodes.Select(n => indices[n]));
+                builder.AddMeterPoint(meter, point.Nodes.Select(n => indices[n]), point.IncludesMasterBus);
             }
 
             var kept = points.Select(p => p.Key).ToHashSet();

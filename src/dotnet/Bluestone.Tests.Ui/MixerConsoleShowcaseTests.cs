@@ -356,7 +356,10 @@ public sealed class MixerConsoleShowcaseTests
             }
 
             peak += Boost;
-            var reading = new MeterReading(Linear(peak), Linear(peak - 0.6), Linear(rms), Linear(rms - 0.4));
+            var reading = new MeterReading(Linear(peak), Linear(peak - 0.6), Linear(rms), Linear(rms - 0.4))
+            {
+                LastOverTimestamp = peak > 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0,
+            };
             var ready = !(warming && index is >= 0 and < 5);
             var value = mode switch
             {

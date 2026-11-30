@@ -16,7 +16,7 @@ namespace Bluestone.Audio;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Layout (version 5), native-endian, which is little-endian on every supported platform, every section 8-aligned:
+/// Layout (version 6), native-endian, which is little-endian on every supported platform, every section 8-aligned:
 /// a 144-byte header (magic "BSGR", version, each section's count and offset, and the master settings), then nodes, clip
 /// regions, plugin events, plugin parameter changes, strips, steps, retained keys, strings, bytes (UTF-8 names and
 /// paths, and SysEx), plugin links (each plugin instance's block exchange file, generation, and shape, for the
@@ -33,7 +33,7 @@ namespace Bluestone.Audio;
 /// </remarks>
 public static class AudioGraphImage
 {
-    public const int Version = 5;
+    public const int Version = 6;
 
     private const uint Magic = 0x52475342; // "BSGR"
     private const int HeaderSize = 144;
@@ -242,7 +242,19 @@ public static class AudioGraphImage
 
             foreach (var point in meterPoints)
             {
-                builder.AddMeterPoint(point.Key, Range(meterNodes, point.FirstNode, point.NodeCount).ToArray());
+                if (point.IncludesMasterBus != 0)
+                {
+                    if (point.NodeCount != 0)
+                    {
+                        throw new InvalidDataException("The audio graph image is damaged: a Master bus meter names nodes.");
+                    }
+
+                    builder.AddMasterBusMeterPoint(point.Key);
+                }
+                else
+                {
+                    builder.AddMeterPoint(point.Key, Range(meterNodes, point.FirstNode, point.NodeCount).ToArray());
+                }
             }
 
             return builder.Build(Finite(masterGain), retained.ToArray(), Finite(masterPan), masterMuted != 0, masterGainAutomation, masterPanAutomation);
@@ -525,7 +537,7 @@ public static class AudioGraphImage
 
             foreach (var point in description.MeterPoints.IsDefault ? [] : description.MeterPoints)
             {
-                _meterPoints.Add(new MeterPointEntry { Key = point.Key, FirstNode = _meterNodes.Count, NodeCount = point.Nodes.Length });
+                _meterPoints.Add(new MeterPointEntry { Key = point.Key, FirstNode = _meterNodes.Count, NodeCount = point.Nodes.Length, IncludesMasterBus = point.IncludesMasterBus ? 1 : 0 });
                 _meterNodes.AddRange(point.Nodes);
             }
 
@@ -737,6 +749,8 @@ public static class AudioGraphImage
         public Guid Key;
         public int FirstNode;
         public int NodeCount;
+        public int IncludesMasterBus;
+        public int Reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -1,5 +1,12 @@
 using System.Diagnostics;
+using Bluestone.Application.Audio;
 using Bluestone.Audio;
+using Bluestone.Domain.Devices;
+using Bluestone.Domain.Projects;
+using Bluestone.Domain.Routing;
+using Bluestone.Domain.Sequencing;
+using Bluestone.Domain.Time;
+using Bluestone.Signal;
 
 namespace Bluestone.Tests.Unit.Audio;
 
@@ -256,6 +263,121 @@ public sealed class LatencyCompensationTests
         Assert.Equal([30, 70], Impulses(left));
         Assert.Equal(2f, left[30]);
         Assert.Equal(0, graph.DelayToMasterOf(graph.Nodes.OfType<LatentNode>().Single(n => n.Latency == 70)));
+    }
+
+    [Fact]
+    public void AnEmptyMaster_AsAProjectRoutesIt_KeepsAMonitoredPathFromUndoingTheOthersCompensation_AndMetersItsBus()
+    {
+        // The Master routing a project with no Master chain describes, replayed with a monitored 128-frame instrument and a
+        // clip on one track and a 480-frame plugin on another: summed straight into the Master bus, the clip waits for the
+        // slow plugin, and the bus meter (the empty Master's input) sees both arrive together.
+        var live = Track.Create("Live", TrackRole.Audio);
+        var slow = Track.Create("Slow", TrackRole.Audio);
+        var project = Project.CreateNew() with
+        {
+            Sequence = Sequence.CreateEmpty(new Ppqn(480)).WithTrack(live).WithTrack(slow),
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(live.Id), SignalNode.Master),
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(slow.Id), SignalNode.Master),
+            ],
+        };
+        using var graphs = new ProjectAudioGraph(Rate, Block, _ => null);
+        var (description, problems) = graphs.Describe(project, SignalGraph.Evaluate(project, DeviceCatalog.BuiltIn), DeviceCatalog.BuiltIn, null);
+        Assert.Empty(problems);
+
+        var builder = new AudioGraphBuilder();
+        foreach (var strip in description.Strips)
+        {
+            builder.AddStrip(new MixerStripState(), strip.Settings);
+        }
+
+        var nodes = new int[description.Nodes.Length];
+        foreach (var step in description.Steps)
+        {
+            switch (step.Kind)
+            {
+                case DescribedStepKind.AddNode:
+                    Assert.Equal(DescribedNodeKind.Gain, description.Nodes[step.A].Kind);
+                    nodes[step.A] = builder.AddNode(new GainNode(description.Nodes[step.A].Name, description.Nodes[step.A].Gain));
+                    break;
+                case DescribedStepKind.Connect:
+                    builder.Connect(nodes[step.A], nodes[step.B]);
+                    break;
+                case DescribedStepKind.ConnectToStrip:
+                    builder.ConnectToStrip(nodes[step.A], step.B);
+                    break;
+                case DescribedStepKind.ConnectToMaster:
+                    builder.ConnectToMaster(nodes[step.A]);
+                    break;
+                case DescribedStepKind.RouteStripToNode:
+                    builder.RouteStripToNode(step.A, nodes[step.B]);
+                    break;
+                case DescribedStepKind.RouteStripToMaster:
+                    builder.RouteStripToMaster(step.A);
+                    break;
+                default:
+                    Assert.Fail($"Unexpected step {step.Kind}.");
+                    break;
+            }
+        }
+
+        var meter = new AudioMeter { IsWatched = true };
+        var point = Assert.Single(description.MeterPoints, p => p.Key == ProjectAudioGraph.MasterInputJunctionOf(project.Id));
+        builder.AddMeterPoint(meter, point.Nodes.Select(n => nodes[n]), point.IncludesMasterBus);
+
+        int StripOf(Track track) => description.Strips.IndexOf(description.Strips.Single(s => s.Key == track.Id.Value));
+        var instrument = Path(builder, latency: 128);
+        builder.Monitor(instrument);
+        builder.ConnectToStrip(instrument, StripOf(live));
+        builder.ConnectToStrip(builder.AddNode(new ImpulseNode()), StripOf(live));
+        builder.ConnectToStrip(Path(builder, latency: 480), StripOf(slow));
+        var graph = builder.Build(Block, new MixerStripState());
+
+        var left = Left(Render(graph, 1024));
+
+        Assert.Equal(480, graph.LatencyFrames);
+        Assert.Equal([128, 480], Impulses(left));
+        Assert.Equal(1f, left[128]);
+        Assert.Equal(2f, left[480]);
+        // Both arrive in one frame: the bus peak (falling slowly since) is their sum, not one of them.
+        Assert.InRange(meter.Read().PeakLeft, 1.9f, 2f);
+    }
+
+    [Theory]
+    [InlineData(true, true, 480, "128:1 480:2")]
+    [InlineData(true, false, 0, "0:1 128:1")]
+    [InlineData(false, true, 480, "480:3")]
+    [InlineData(false, false, 128, "128:2")]
+    public void AnUnreturnedSend_LeavesTheDryOutputsTimingAlone(bool monitor, bool slowTrack, int latency, string expected)
+    {
+        // Channel A: an instrument (128) and a clip, to the master, with a pre-fader send into a 100-frame effect that goes
+        // nowhere. Channel S, when there: a 480-frame plugin, to the master. The send is never heard, so it changes nothing.
+        var builder = new AudioGraphBuilder();
+        var a = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
+        var live = Path(builder, latency: 128);
+        if (monitor)
+        {
+            builder.Monitor(live);
+        }
+
+        builder.ConnectToStrip(live, a);
+        builder.ConnectToStrip(Path(builder, latency: 0), a);
+        builder.RouteStripToMaster(a);
+        builder.SendStripToNode(a, builder.AddNode(new LatentNode(100)), 0, preFader: true);
+        if (slowTrack)
+        {
+            var s = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
+            builder.ConnectToStrip(Path(builder, latency: 480), s);
+            builder.RouteStripToMaster(s);
+        }
+
+        var graph = builder.Build(Block, new MixerStripState());
+
+        var left = Left(Render(graph, 1024));
+
+        Assert.Equal(latency, graph.LatencyFrames);
+        Assert.Equal(expected, string.Join(" ", Impulses(left).Select(i => $"{i}:{left[i]}")));
     }
 
     [Fact]

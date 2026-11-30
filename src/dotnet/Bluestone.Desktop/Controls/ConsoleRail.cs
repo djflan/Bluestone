@@ -1,4 +1,5 @@
 using Bluestone.Audio;
+using Bluestone.Presentation;
 
 namespace Bluestone.Desktop.Controls;
 
@@ -18,52 +19,11 @@ internal static class ConsoleRail
     /// <summary>The meter sits this far inside the fader zone, top and bottom.</summary>
     public const double MeterInset = 4;
 
-    private static readonly (double Db, double Fraction)[] Taper =
-    [
-        (-60, 0), (-48, 0.12), (-36, 0.25), (-24, 0.40), (-12, 0.60), (-6, 0.72), (0, 0.86), (6, 1),
-    ];
-
     /// <summary>Where <paramref name="db"/> sits on the Peak scale (−60 to +6 dB), from 0 at the floor to 1 at the top.</summary>
-    public static double Position(double db)
-    {
-        if (double.IsNaN(db) || db <= Taper[0].Db)
-        {
-            return 0;
-        }
-
-        for (var i = 1; i < Taper.Length; i++)
-        {
-            if (db <= Taper[i].Db)
-            {
-                var (d0, f0) = Taper[i - 1];
-                var (d1, f1) = Taper[i];
-                return f0 + ((db - d0) / (d1 - d0) * (f1 - f0));
-            }
-        }
-
-        return 1;
-    }
+    public static double Position(double db) => ConsoleMeterScale.Position(db);
 
     /// <summary>The dB value at <paramref name="fraction"/> of the Peak scale; the inverse of <see cref="Position"/>.</summary>
-    public static double Db(double fraction)
-    {
-        if (fraction <= 0)
-        {
-            return Taper[0].Db;
-        }
-
-        for (var i = 1; i < Taper.Length; i++)
-        {
-            if (fraction <= Taper[i].Fraction)
-            {
-                var (d0, f0) = Taper[i - 1];
-                var (d1, f1) = Taper[i];
-                return d0 + ((fraction - f0) / (f1 - f0) * (d1 - d0));
-            }
-        }
-
-        return Taper[^1].Db;
-    }
+    public static double Db(double fraction) => ConsoleMeterScale.Db(fraction);
 
     /// <summary>
     /// Where a meter reading in a display mode's unit sits on that mode's scale: the Peak modes use the console taper, the

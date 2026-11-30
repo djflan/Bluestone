@@ -101,6 +101,9 @@ public readonly record struct MeterSpec(float PeakLeft, float PeakRight, float R
 
     /// <summary>False during LUFS-S warm-up; true for all ready mixer readings.</summary>
     public bool IsReady { get; init; }
+
+    /// <summary>The meter's last over, in Stopwatch ticks of the machine-wide clock, or 0 for none (see MeterReading.LastOverTimestamp).</summary>
+    public long LastOverTimestamp { get; init; }
 }
 
 /// <summary>A mixer strip's meter, by its channel's key.</summary>

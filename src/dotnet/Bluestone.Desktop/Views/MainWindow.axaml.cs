@@ -1169,8 +1169,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        // A focused chain junction owns Delete: it clears the junction's latched clip, never deletes the device beside it.
-        if (e.Key is Key.Delete or Key.Back && modifiers == KeyModifiers.None && FocusManager?.GetFocusedElement() is Controls.ChainJunction)
+        // A focused chain junction or Out strip clip lamp owns Delete: it clears that latched clip, never deletes the device
+        // beside it or the selected track.
+        if (e.Key is Key.Delete or Key.Back && modifiers == KeyModifiers.None
+            && FocusManager?.GetFocusedElement() is { } clipFocus
+            && (clipFocus is Controls.ChainJunction || clipFocus is Button clipLamp && clipLamp.Classes.Contains("outClip")))
         {
             return;
         }

@@ -279,7 +279,8 @@ public sealed partial class EngineChannel
     {
         if (meter.DisplayMode > EngineLimits.MaxMixerMeterMode
             || !ValidMeterDisplayValue(meter.LeftValue, meter.DisplayMode, meter.IsReady)
-            || !ValidMeterDisplayValue(meter.RightValue, meter.DisplayMode, meter.IsReady))
+            || !ValidMeterDisplayValue(meter.RightValue, meter.DisplayMode, meter.IsReady)
+            || meter.LastOverTimestamp < 0)
         {
             throw new ArgumentException("A mixer-meter display value is outside the protocol's limits.", nameof(meter));
         }
@@ -292,6 +293,7 @@ public sealed partial class EngineChannel
         writer.Double(meter.LeftValue);
         writer.Double(meter.RightValue);
         writer.Bool(meter.IsReady);
+        writer.Int64(meter.LastOverTimestamp);
     }
 
     private static MeterSpec ReadMeter(ref Reader reader)
@@ -309,12 +311,19 @@ public sealed partial class EngineChannel
             throw new EngineProtocolException("A mixer-meter display value is invalid.");
         }
 
+        var lastOver = reader.Int64();
+        if (lastOver < 0)
+        {
+            throw new EngineProtocolException("A meter's last over is before the clock's start.");
+        }
+
         return new MeterSpec(peakLeft, peakRight, rmsLeft, rmsRight)
         {
             DisplayMode = mode,
             LeftValue = left,
             RightValue = right,
             IsReady = ready,
+            LastOverTimestamp = lastOver,
         };
     }
 

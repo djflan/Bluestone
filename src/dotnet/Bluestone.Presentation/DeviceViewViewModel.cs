@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using Bluestone.Application.Audio;
 using Bluestone.Application.Editing;
 using Bluestone.Audio;
 using Bluestone.Domain.Devices;
@@ -79,6 +80,8 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     private readonly HashSet<DeviceId> _collapsed = [];
     private TrackId? _lockedTrack;
     private DeviceChainId? _lockedRack;
+    private bool _lockedMaster;
+    private TrackId? _returnTrack;
     private DeviceId? _restoredSelection;
     private bool _syncing;
     private bool _restoringSelection;
@@ -111,8 +114,40 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(OutputJunction))]
     public partial JunctionSignal? LastJunction { get; private set; }
 
-    /// <summary>What leaves the chain for the Out node: the last junction, or the input for an empty chain.</summary>
+    /// <summary>The chain's pre-fader output junction: the last device output, or its input when the chain is empty.</summary>
     public JunctionSignal OutputJunction => LastJunction ?? Input;
+
+    /// <summary>The shared post-fader mixer strip for an audio track, or null when this chain has no track strip.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ShowInMixerCommand))]
+    public partial MixerTrackStripViewModel? OutStrip { get; private set; }
+
+    /// <summary>
+    /// The shared Master strip when this view shows the Master chain (ADR 0055), otherwise null. It is a separate property
+    /// rather than a widened <see cref="OutStrip"/> because the Master strip has no output picker or track-only state: the
+    /// Out slot binds whichever of the two is set, and at most one is.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ShowInMixerCommand))]
+    public partial MixerMasterStripViewModel? OutMasterStrip { get; private set; }
+
+    /// <summary>The Out strip's ↗: selects its channel (a track or Master), shows the Mixer, and brings the strip into sight there.</summary>
+    [RelayCommand(CanExecute = nameof(CanShowInMixer))]
+    private void ShowInMixer()
+    {
+        if (((MixerMeterStripViewModel?)OutStrip ?? OutMasterStrip) is { } strip)
+        {
+            _owner.MixerConsole.Reveal(strip);
+        }
+    }
+
+    private bool CanShowInMixer() => OutStrip is not null || OutMasterStrip is not null;
+
+    /// <summary>The view shows the project's Master chain (locked to it), whose output goes to the project's audio out.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanGoBackToTrack), nameof(EmptyBrowseLabel))]
+    [NotifyCanExecuteChangedFor(nameof(BackToTrackCommand), nameof(RouteFromJunctionCommand))]
+    public partial bool ShowsMaster { get; private set; }
 
     /// <summary>Every junction this view shows, in signal order: the input, then the point after each device. Empty without a chain.</summary>
     internal IEnumerable<JunctionSignal> Junctions => HasChain ? Devices.Select(d => d.Output).Prepend(Input) : [];
@@ -128,7 +163,7 @@ public sealed partial class DeviceViewViewModel : ObservableObject
 
     /// <summary>Whether there is a chain to show: a single selected track, a locked track or rack that still exists.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(SavePresetCommand), nameof(LoadPresetCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SavePresetCommand), nameof(LoadPresetCommand), nameof(ClearAllClipsCommand), nameof(RouteFromJunctionCommand))]
     public partial bool HasChain { get; private set; }
 
     /// <summary>The view is locked to a track or rack that is no longer in the project.</summary>
@@ -136,8 +171,12 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     public partial bool IsUnavailable { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanGoBackToTrack))]
     [NotifyCanExecuteChangedFor(nameof(BackToTrackCommand))]
     public partial bool IsEditingRack { get; private set; }
+
+    /// <summary>The view is locked to a rack or the Master, so Back to the selected track applies.</summary>
+    public bool CanGoBackToTrack => IsEditingRack || ShowsMaster;
 
     /// <summary>The track's name, or "Rack: name" for a rack; "Devices" when there is nothing to show.</summary>
     [ObservableProperty]
@@ -162,12 +201,18 @@ public sealed partial class DeviceViewViewModel : ObservableObject
 
     public bool IsRouted => OutputText is not ("Not routed" or "");
 
-    /// <summary>Opens the Browser on instruments, aimed at this view's chain: the empty chain's invitation.</summary>
+    /// <summary>The empty chain's browse action, in words: audio effects for the Master, instruments for a track or rack.</summary>
+    public string EmptyBrowseLabel => ShowsMaster ? "Browse Audio FX" : "Browse Instruments";
+
+    /// <summary>
+    /// Opens the Browser aimed at this view's chain, on what an empty chain starts with: audio effects for the Master (it
+    /// takes no instrument), instruments otherwise. The empty chain's invitation.
+    /// </summary>
     [RelayCommand]
-    private void BrowseInstruments()
+    private void BrowseEmptyChain()
     {
         Activate();
-        _owner.Workspace.ShowBrowser(BrowserCategory.Instruments);
+        _owner.Workspace.ShowBrowser(ShowsMaster ? BrowserCategory.AudioEffects : BrowserCategory.Instruments);
     }
 
     private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
@@ -189,6 +234,14 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     internal DeviceChainId? Rack { get; private set; }
 
     internal DeviceChainId? ChainId { get; private set; }
+
+    internal void SyncOutStrip()
+    {
+        OutStrip = Track is { } track
+            ? _owner.MixerConsole.Tracks.FirstOrDefault(row => row.Id == track && row.HasAudioStrip)
+            : null;
+        OutMasterStrip = ShowsMaster ? _owner.MixerConsole.Master : null;
+    }
 
     internal DeviceDefinitionLookup Definitions => _owner.Devices.Lookup;
 
@@ -214,7 +267,7 @@ public sealed partial class DeviceViewViewModel : ObservableObject
 
         if (value)
         {
-            if (Track is null && Rack is null)
+            if (Track is null && Rack is null && !ShowsMaster)
             {
                 // Nothing to lock to: stay unlocked rather than lock onto nothing.
                 _syncing = true;
@@ -230,6 +283,7 @@ public sealed partial class DeviceViewViewModel : ObservableObject
         {
             _lockedTrack = null;
             _lockedRack = null;
+            _lockedMaster = false;
         }
 
         _owner.SyncDeviceViews();
@@ -266,6 +320,8 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     {
         _lockedRack = rack;
         _lockedTrack = null;
+        _lockedMaster = false;
+        _returnTrack = null;
         _syncing = true;
         IsLocked = true;
         _syncing = false;
@@ -277,18 +333,75 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     {
         _lockedTrack = track;
         _lockedRack = null;
+        _lockedMaster = false;
+        _returnTrack = null;
         _syncing = true;
         IsLocked = true;
         _syncing = false;
         _owner.SyncDeviceViews();
     }
 
-    /// <summary>Unlocks a view showing a rack, so it follows the selected track again.</summary>
-    [RelayCommand(CanExecute = nameof(IsEditingRack))]
-    internal void BackToTrack() => IsLocked = false;
+    /// <summary>
+    /// Locks the view to the project's Master chain, as opening a Master insert does. The binding is the view's own, so it
+    /// holds whatever is selected (selecting the Master clears the track selection an unlocked view follows).
+    /// </summary>
+    internal void LockToMaster()
+    {
+        // Selecting the Master clears the track selection, so remember the track to go Back to.
+        _returnTrack = _owner.SelectedTracks.Count == 1 ? _owner.SelectedTracks[0].Id : Track ?? _returnTrack;
+        _lockedMaster = true;
+        _lockedTrack = null;
+        _lockedRack = null;
+        _syncing = true;
+        IsLocked = true;
+        _syncing = false;
+        _owner.SyncDeviceViews();
+    }
+
+    /// <summary>
+    /// Unlocks a view showing a rack or the Master, so it follows the selected track again. When nothing has been selected
+    /// since the Master was opened (which cleared the selection), the track the view came from is selected again.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanGoBackToTrack))]
+    internal void BackToTrack()
+    {
+        var back = _returnTrack;
+        _returnTrack = null;
+        IsLocked = false;
+        if (_owner.SelectedTracks.Count == 0 && back is { } id && _owner.Tracks.FirstOrDefault(t => t.Id == id) is { } track)
+        {
+            _owner.Select(track);
+        }
+    }
 
     [RelayCommand]
     private void ToggleLock() => IsLocked = !IsLocked;
+
+    /// <summary>
+    /// Clears the clip lamps at every junction in this chain, in every Device View showing the same chain (each holds its
+    /// own lamps), and on its shared mixer strip (a track's or the Master's), when it has one.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(HasChain))]
+    private void ClearAllClips()
+    {
+        foreach (var view in _owner.Workspace.DeviceViews)
+        {
+            if (view == this || ShowsSameChainAs(view))
+            {
+                foreach (var junction in view.Junctions)
+                {
+                    junction.Levels.ResetClip();
+                }
+            }
+        }
+
+        OutStrip?.ResetClipCommand.Execute(null);
+        OutMasterStrip?.ResetClipCommand.Execute(null);
+    }
+
+    // The same track's, rack's, or the Master's chain, whether or not it is stored yet.
+    private bool ShowsSameChainAs(DeviceViewViewModel other) =>
+        HasChain && other.HasChain && other.ShowsMaster == ShowsMaster && other.Track == Track && other.Rack == Rack;
 
     /// <summary>Makes this the Device View the Browser inserts into.</summary>
     [RelayCommand]
@@ -303,8 +416,15 @@ public sealed partial class DeviceViewViewModel : ObservableObject
         DeviceChain? chain = null;
         Rack = null;
         Track = null;
+        var master = false;
         IsUnavailable = false;
-        if (_lockedRack is { } rackId)
+        if (_lockedMaster)
+        {
+            // The Master always exists; it has a stored chain only once a device was added.
+            master = true;
+            chain = MasterChainOf(project);
+        }
+        else if (_lockedRack is { } rackId)
         {
             if (project.FindChain(rackId) is { Owner.Kind: ChainOwnerKind.Rack } rack)
             {
@@ -335,31 +455,43 @@ public sealed partial class DeviceViewViewModel : ObservableObject
         }
 
         ChainId = chain?.Id;
-        HasChain = Track is not null || Rack is not null;
+        ShowsMaster = master;
+        HasChain = Track is not null || Rack is not null || master;
         IsEditingRack = Rack is not null;
         Heading = Rack is not null ? $"Rack: {RackName(chain!)}"
             : Track is { } shown ? project.Sequence.FindTrack(shown)!.Name
+            : master ? "Master"
             : "Devices";
         AccentIndex = Track is { } trackId ? _owner.Tracks.FirstOrDefault(t => t.Id == trackId)?.ColorIndex ?? -1 : -1;
         EmptyText = IsUnavailable ? (_lockedRack is not null ? "The rack this view was locked to has been removed." : "The track this view was locked to has been removed.")
             : !HasChain && _owner.SelectedTracks.Count > 1 ? "Several tracks are selected. Select one to see its devices."
             : !HasChain ? "Select a track to see its devices."
+            : master ? "Drop an audio effect here"
             : "Drop an instrument or effect here";
-        var node = Rack is { } shownRack ? SignalNode.Rack(shownRack) : Track is { } shownTrack ? SignalNode.Track(shownTrack) : (SignalNode?)null;
+        var node = Rack is { } shownRack ? SignalNode.Rack(shownRack) : Track is { } shownTrack ? SignalNode.Track(shownTrack) : master ? SignalNode.Master : (SignalNode?)null;
         InputText = node is not { } input ? string.Empty
-            : Rack is not null ? Count(project.ConnectionsTo(input).Select(c => c.Source).Distinct().Count(), "source")
+            : Rack is not null || master ? Count(project.ConnectionsTo(input).Select(c => c.Source).Distinct().Count(), "source")
             : "Track";
-        var destinations = node is { } output ? project.ConnectionsFrom(output).Select(c => c.Destination).Distinct().Select(d => TrackSound.NameOf(project, d)).ToList() : [];
-        OutputText = destinations.Count switch
+        if (master)
         {
-            0 => "Not routed",
-            1 => destinations[0],
-            _ => Count(destinations.Count, "destination"),
-        };
-        OutputDetail = destinations.Count == 0 ? "Nothing leaves this chain yet: give it an audio output in the inspector, or a connection." : string.Join(", ", destinations);
+            // The Master's output is the project's audio out: there is nothing to route, so the Out has no picker.
+            OutputText = "Project out";
+            OutputDetail = "The Master goes to the project's audio output.";
+        }
+        else
+        {
+            var destinations = node is { } output ? project.ConnectionsFrom(output).Select(c => c.Destination).Distinct().Select(d => TrackSound.NameOf(project, d)).ToList() : [];
+            OutputText = destinations.Count switch
+            {
+                0 => "Not routed",
+                1 => destinations[0],
+                _ => Count(destinations.Count, "destination"),
+            };
+            OutputDetail = destinations.Count == 0 ? "Nothing leaves this chain yet: give it an audio output in the inspector, or a connection." : string.Join(", ", destinations);
+        }
 
         var devices = chain?.Devices ?? [];
-        var owner = Rack is { } ownerRack ? SignalNode.Rack(ownerRack) : Track is { } ownerTrack ? SignalNode.Track(ownerTrack) : (SignalNode?)null;
+        var owner = node;
         if (chain is not null)
         {
             Junction(Input, chain.Id.Value, SignalFlow.PresenceOf(project, SignalNode.ChainInput(chain.Id), catalog.Lookup), "Into the chain");
@@ -367,10 +499,14 @@ public sealed partial class DeviceViewViewModel : ObservableObject
         else if (Track is { } bare)
         {
             // A track with no devices yet has no stored chain: its one junction is what the track starts with, keyed by the
-            // track (the signal graph records its notes there). Nothing meters it, so it shows no level, and nothing from
-            // the track shown before is left on it.
+            // track (the signal graph records its notes there, and the engine meters an audio track's input there).
             Junction(Input, bare.Value, SignalFlow.StartOf(project, ChainOwner.ForTrack(bare)), "Into the chain");
-            Input.Update(false, null, 0);
+        }
+        else if (master)
+        {
+            // A Master with no devices yet has no stored chain, but the engine meters its bus by a key of the project, so the
+            // empty view still shows what the Master receives before its fader.
+            Junction(Input, ProjectAudioGraph.MasterInputJunctionOf(project.Id), SignalPresence.ForRole(TrackRole.Audio), "Into the chain");
         }
 
         var selectedId = SelectedDevice?.Id ?? _restoredSelection;
@@ -436,7 +572,10 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     // The chain InsertionGap is in (its track's or rack's ID), and the device it follows (null: before the first device).
     private (Guid Owner, Guid? After)? _insertion;
 
-    private Guid OwnerKey => Rack?.Value ?? Track?.Value ?? Guid.Empty;
+    // The Master has no ID of its own; this stands for it so a chosen gap stays with the Master chain.
+    private static readonly Guid MasterKey = new("4d617374-6572-4b65-7900-000000000000");
+
+    private Guid OwnerKey => Rack?.Value ?? Track?.Value ?? (ShowsMaster ? MasterKey : Guid.Empty);
 
     /// <summary>Where the Browser's next insert lands in this view, in words.</summary>
     internal string InsertionText => InsertionGap is { } gap
@@ -488,11 +627,17 @@ public sealed partial class DeviceViewViewModel : ObservableObject
         _owner.Browser.UpdateTarget();
     }
 
+    /// <summary>
+    /// Whether Route from Here applies. Not in the Master's chain: the connections inspector has no Master scope yet, so it
+    /// would open showing nothing to route from.
+    /// </summary>
+    public bool CanRouteFromJunction(JunctionSignal? junction) => HasChain && !ShowsMaster;
+
     /// <summary>Opens the connections inspector with <paramref name="junction"/> as the source of the next connection.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanRouteFromJunction))]
     private void RouteFromJunction(JunctionSignal? junction)
     {
-        if (GapOf(junction) is not { } gap)
+        if (!CanRouteFromJunction(junction) || GapOf(junction) is not { } gap)
         {
             return;
         }
@@ -582,8 +727,8 @@ public sealed partial class DeviceViewViewModel : ObservableObject
 
         var device = DeviceInstance.Create(definition.ToReference());
         var at = Math.Clamp(index, 0, Devices.Count);
-        var command = Rack is { } rack
-            ? DeviceCommands.InsertDevice(rack, device, Definitions, at)
+        var command = Rack is { } rack ? DeviceCommands.InsertDevice(rack, device, Definitions, at)
+            : ShowsMaster ? IntoMaster("Add Device", chain => DeviceCommands.InsertDevice(chain, device, Definitions, at))
             : DeviceCommands.InsertDevice(Track!.Value, device, Definitions, at);
         if (!_owner.Execute(command))
         {
@@ -704,6 +849,7 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     {
         LockedTrack = _lockedTrack?.Value,
         LockedRack = _lockedRack?.Value,
+        LockedMaster = _lockedMaster,
         Collapsed = [.. _collapsed.Select(d => d.Value).Order()],
         SelectedDevice = SelectedDevice?.Id.Value,
         ScrollOffset = ScrollOffset,
@@ -713,8 +859,9 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     {
         _lockedTrack = state.LockedTrack is { } track ? new TrackId(track) : null;
         _lockedRack = state.LockedRack is { } rack ? new DeviceChainId(rack) : null;
+        _lockedMaster = state.LockedMaster && _lockedTrack is null && _lockedRack is null;
         _syncing = true;
-        IsLocked = _lockedTrack is not null || _lockedRack is not null;
+        IsLocked = _lockedTrack is not null || _lockedRack is not null || _lockedMaster;
         _syncing = false;
         _collapsed.Clear();
         _collapsed.UnionWith(state.Collapsed.Select(d => new DeviceId(d)));
@@ -746,7 +893,9 @@ public sealed partial class DeviceViewViewModel : ObservableObject
         try
         {
             var preset = ChainPresetSerializer.Deserialize(await File.ReadAllBytesAsync(path).ConfigureAwait(true));
-            _owner.Execute(Rack is { } rack ? DeviceCommands.LoadPreset(rack, preset, Definitions) : DeviceCommands.LoadPreset(Track!.Value, preset, Definitions));
+            _owner.Execute(Rack is { } rack ? DeviceCommands.LoadPreset(rack, preset, Definitions)
+                : ShowsMaster ? IntoMaster("Load Chain Preset", chain => DeviceCommands.LoadPreset(chain, preset, Definitions))
+                : DeviceCommands.LoadPreset(Track!.Value, preset, Definitions));
         }
         catch (Exception ex) when (ex is ProjectFormatException or IOException or UnauthorizedAccessException)
         {
@@ -755,6 +904,24 @@ public sealed partial class DeviceViewViewModel : ObservableObject
     }
 
     internal static string RackName(DeviceChain rack) => rack.Name.Length > 0 ? rack.Name : "Rack";
+
+    /// <summary>The project's Master chain, or null until a device was added to the Master.</summary>
+    internal static DeviceChain? MasterChainOf(Project project) => project.Chains.FirstOrDefault(c => c.Owner.Kind == ChainOwnerKind.Master);
+
+    /// <summary>
+    /// <paramref name="edit"/> on the Master chain, created in the same undo step when the Master has none yet (as a track's
+    /// chain is created by its first device). The edit's own routing checks still apply.
+    /// </summary>
+    private static ProjectCommand IntoMaster(string label, Func<DeviceChainId, IProjectCommand> edit) => new(label, project =>
+    {
+        if (MasterChainOf(project) is { } existing)
+        {
+            return edit(existing.Id).Apply(project);
+        }
+
+        var created = DeviceChain.Create(ChainOwner.Master);
+        return edit(created.Id).Apply(project.WithChain(created));
+    });
 
     internal void SetCollapsed(DevicePanelViewModel device, bool collapsed)
     {
@@ -964,7 +1131,7 @@ public sealed partial class DevicePanelViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(MoveRightCommand))]
     public partial bool CanMoveRight { get; private set; }
 
-    /// <summary>A Note or Audio Receiver: the panel shows where it receives from, and Mix or Replace.</summary>
+    /// <summary>A Note or Audio Source: the panel shows where it receives from, and Mix or Replace.</summary>
     [ObservableProperty]
     public partial bool IsReceiver { get; private set; }
 
@@ -1055,7 +1222,7 @@ public sealed partial class DevicePanelViewModel : ObservableObject
             MakesAudio = definition?.Produces.HasFlag(SignalKinds.Audio) == true;
 
             var ports = definition?.Inputs ?? [];
-            IsReceiver = definition?.Id == BuiltInDevices.NoteReceiver.Id || definition?.Id == BuiltInDevices.AudioReceiver.Id;
+            IsReceiver = definition?.Id == BuiltInDevices.NoteSource.Id || definition?.Id == BuiltInDevices.AudioSource.Id;
             Receiver = IsReceiver ? Input(project, ports.FirstOrDefault(p => p.Id == DeviceInputPort.Receive), Receiver) : null;
             var sidechain = ports.FirstOrDefault(p => p.Id == DeviceInputPort.Sidechain);
             var keyed = project.ConnectionsTo(SignalNode.DeviceInput(device.Id, DeviceInputPort.Sidechain)).Any();

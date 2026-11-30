@@ -329,6 +329,42 @@ public sealed partial class WorkspaceViewModel : ObservableObject
         return view;
     }
 
+    /// <summary>
+    /// Brings the Master chain into view, as opening a Master insert does: a Device View already showing the Master, otherwise
+    /// the active view unless it is locked to a track or rack, otherwise the first one following the selection, otherwise a new
+    /// one. That view is locked to the Master, so selecting the Master (which clears the track selection) does not take its
+    /// chain away. Selects <paramref name="device"/> there when given. A detached view is used where it is.
+    /// </summary>
+    public DeviceViewViewModel? RevealMasterChain(DeviceId? device = null)
+    {
+        var view = DeviceViews.FirstOrDefault(v => v.ShowsMaster)
+            ?? (ActiveDeviceView is { IsLocked: false } active ? active : null)
+            ?? DeviceViews.FirstOrDefault(v => !v.IsLocked)
+            ?? NewDeviceView().DeviceView;
+        if (view?.Host is not { } host)
+        {
+            return null;
+        }
+
+        view.LockToMaster();
+        if (host.IsDetached)
+        {
+            FrontRequested?.Invoke(this, host);
+        }
+        else
+        {
+            Show(host);
+        }
+
+        Activate(view);
+        if (device is { } id && view.Devices.FirstOrDefault(d => d.Id == id) is { } panel)
+        {
+            view.SelectedDevice = panel;
+        }
+
+        return view;
+    }
+
     /// <summary>Shows the Browser on its instruments, with the selected track's chain as where Return inserts.</summary>
     public void BrowseInstruments()
     {

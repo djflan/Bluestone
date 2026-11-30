@@ -792,7 +792,11 @@ internal sealed class AudioHost : IDisposable
         return new AudioStatus(Meter(realizer.Master.Meter.ReadLevel()), strips.ToImmutable(), counters, _meter.Read(_plugins.DeadlineMisses)) { Junctions = junctions.ToImmutable() };
     }
 
-    private static MeterSpec Meter(MeterReading reading) => new(Level(reading.PeakLeft), Level(reading.PeakRight), Level(reading.RmsLeft), Level(reading.RmsRight));
+    private static MeterSpec Meter(MeterReading reading) =>
+        new(Level(reading.PeakLeft), Level(reading.PeakRight), Level(reading.RmsLeft), Level(reading.RmsRight))
+        {
+            LastOverTimestamp = reading.LastOverTimestamp,
+        };
 
     private static MeterSpec Meter(MixerMeterReading reading) =>
         new(Level(reading.PeakRms.PeakLeft), Level(reading.PeakRms.PeakRight), Level(reading.PeakRms.RmsLeft), Level(reading.PeakRms.RmsRight))
@@ -801,6 +805,7 @@ internal sealed class AudioHost : IDisposable
             LeftValue = reading.LeftValue,
             RightValue = reading.RightValue,
             IsReady = reading.IsReady,
+            LastOverTimestamp = reading.PeakRms.LastOverTimestamp,
         };
 
     private static float Level(float value) => float.IsFinite(value) && value > 0 ? value : 0;

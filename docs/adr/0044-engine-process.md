@@ -98,9 +98,10 @@ Its own assembly, message set, version number, and limits. The design is similar
 
 The accepted first-session audio build changes the metronome from MIDI output to audio on the Master
 ([ADR 0017](0017-recording-and-note-editing.md)). The playback metronome command carries the
-audio-click state, and the engine control protocol is **version 13**. Both sides must use the same
+audio-click state, and the engine control protocol became **version 13**. Both sides must use the same
 version: the handshake rejects mismatched binaries, so a version-12 peer does not decode the changed
-version-13 frame layout. Protocol 12 is incompatible. The plugin protocol, plan image, graph image,
+version-13 frame layout. Protocol 12 is incompatible. The current protocol is version 14, which adds the meter
+clip-event time described below. The plugin protocol, plan image, graph image,
 and project format do not need a version change for this decision.
 
 The application sends the effective metronome state through the playback control path, in playback
@@ -337,8 +338,12 @@ exactly as before, and every existing test uses that path.
   meters (ADR 0037) are measured only for the junctions Bluestone watches: `WatchJunctions` (protocol version 10,
   at most 512 keys) replaces the set, the engine applies it at once rather than queueing it behind a device that is
   opening, and sends it again to a restarted engine; `AudioStatus` carries the watched junctions' meters. The graph
-  image is version 3: it adds the meter points and the nodes each sums, gain nodes (an Audio Receiver's level), sidechain
-  connections (`ConnectSidechain` steps), and each plugin link's sidechain channels.
+  image is version 3: it adds the meter points and the nodes each sums, gain nodes (an Audio Receiver's level; the device is now the Audio Source), sidechain
+  connections (`ConnectSidechain` steps), and each plugin link's sidechain channels. The current graph image is version 6;
+  it also identifies meter points that measure the summed Master bus before the click and Master fader, without changing
+  the empty Master's direct routing or its delay compensation.
+  Protocol version 14 adds each meter's last actual over-level event time to `AudioStatus`. Clip lamps use that event,
+  rather than the falling display peak, so resetting a lamp does not re-light it from an old peak.
 - **The plugin data plane.** Plugin workers stay Bluestone's: launch, control channel, scanning, editors, state,
   restart, and supervision. Each described plugin node now carries its instance's link: the exchange's shape, the
   pipeline depth, collect wait, failure policy, latency, and the running worker's exchange file and generation (none

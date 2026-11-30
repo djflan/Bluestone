@@ -9,7 +9,7 @@ public sealed class KnobArcTests
     [Fact]
     public Task AsymmetricBipolarRange_DrawsNoArcAtZero_AndAShortArcNearIt() => HeadlessApp.RunAsync(() =>
     {
-        // −60 to +12 dB, as on the Audio Receiver's gain: 0 dB sits at 60/72 of the travel.
+        // −60 to +12 dB, as on the Audio Source's gain: 0 dB sits at 60/72 of the travel.
         var knob = new Knob { Minimum = -60, Maximum = 12, Value = 0 };
         var (fraction, origin) = knob.Positions();
         Assert.Equal(60.0 / 72, origin, 6);

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -40,6 +41,32 @@ public partial class DisplaySettingsPage : UserControl
         StopColourBox.TextChanged += (_, _) => MarkHex(StopColourBox);
         MidiColourBox.TextChanged += (_, _) => MarkHex(MidiColourBox);
         PeakMarkerColourBox.TextChanged += (_, _) => MarkHex(PeakMarkerColourBox);
+        StopDbBox.KeyDown += OnStopDbKey;
+        StopDbBox.LostFocus += (_, _) => CommitStopDb();
+    }
+
+    // The dB entry commits on Return (or leaving it) and Escape puts back the stop's level; either way the box then shows
+    // the stop's level as the view model wrote it, so an entry it could not read never lingers.
+    private void OnStopDbKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Return)
+        {
+            CommitStopDb();
+            StopDbBox.SelectAll();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && StopDbBox.Text != (EditorPanel.DataContext as GradientEditorViewModel)?.SelectedGradientStopDb)
+        {
+            BindingOperations.GetBindingExpressionBase(StopDbBox, TextBox.TextProperty)?.UpdateTarget();
+            e.Handled = true;
+        }
+    }
+
+    private void CommitStopDb()
+    {
+        var binding = BindingOperations.GetBindingExpressionBase(StopDbBox, TextBox.TextProperty);
+        binding?.UpdateSource();
+        binding?.UpdateTarget();
     }
 
     /// <summary>Whether the theme reset is asking to be confirmed.</summary>
@@ -217,6 +244,8 @@ public partial class DisplaySettingsPage : UserControl
         EditorDescription.Text = item.Description;
         MidiPanel.IsVisible = item.Family == MeterGradientTarget.Chain;
         PeakMarkerPanel.IsVisible = item.Family == MeterGradientTarget.Mixer;
+        ZeroDbPanel.IsVisible = item.Family is MeterGradientTarget.Chain or MeterGradientTarget.Mixer;
+        MixerScaleHint.IsVisible = item.Family == MeterGradientTarget.Mixer;
         _syncing = true;
         try
         {

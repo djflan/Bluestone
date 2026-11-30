@@ -145,13 +145,22 @@ public sealed class EngineAudioMessageTests
     {
         var frame = new byte[EngineLimits.MaxFrameBytes];
 
-        var full = new AudioStatus(default, [.. Enumerable.Repeat(new StripMeter(Strip, new MeterSpec(1, 1, 1, 1)), EngineLimits.MaxMeters)], default)
+        var meter = new MeterSpec(1, 1, 1, 1) { DisplayMode = 1, LeftValue = -3, RightValue = -4, IsReady = true, LastOverTimestamp = long.MaxValue };
+        var full = new AudioStatus(meter, [.. Enumerable.Repeat(new StripMeter(Strip, meter), EngineLimits.MaxMeters)], default)
         {
-            Junctions = [.. Enumerable.Repeat(new StripMeter(Strip, new MeterSpec(1, 1, 1, 1)), EngineLimits.MaxWatchedJunctions)],
+            Junctions = [.. Enumerable.Repeat(new StripMeter(Strip, meter), EngineLimits.MaxWatchedJunctions)],
         };
         var length = EngineChannel.Encode(full, frame);
+        var empty = EngineChannel.Encode(new AudioStatus(meter, [], default), new byte[EngineLimits.MaxFrameBytes]);
 
+        // Each strip or junction is its key and a 42-byte meter (four levels, mode, two values, ready, last over).
+        Assert.Equal(empty + ((EngineLimits.MaxMeters + EngineLimits.MaxWatchedJunctions) * (16 + 42)), length);
         Assert.InRange(length, 1, EngineLimits.MaxFrameBytes);
+        var decoded = (AudioStatus)EngineChannel.Decode(frame.AsSpan(0, length));
+        Assert.Equal(meter, decoded.Master);
+        Assert.All(decoded.Strips, s => Assert.Equal(meter, s.Levels));
+        Assert.All(decoded.Junctions, j => Assert.Equal(meter, j.Levels));
+        Assert.Equal(EngineLimits.MaxWatchedJunctions, decoded.Junctions.Length);
     }
 
     [Fact]

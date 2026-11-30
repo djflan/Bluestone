@@ -42,11 +42,11 @@ public sealed class SignalGradient : IEquatable<SignalGradient>
     public static SignalGradient Default { get; } = Create(
     [
         new("#B2E0F4", 0),
-        new("#3FE0D8", 0.136),
-        new("#34C6F4", 0.323),
-        new("#7C6BFF", 0.571),
-        new("#B65CFF", 0.719),
-        new("#FF2E93", 1.0),
+        new("#3FE0D8", 0.25),
+        new("#34C6F4", 0.4),
+        new("#7C6BFF", 0.6),
+        new("#B65CFF", 0.72),
+        new("#FF2E93", 0.86),
     ]);
 
     /// <summary>The gain LEDs' colours: violet through orchid to rose, evenly spaced (the gain palette before it was editable).</summary>

@@ -28,10 +28,13 @@ public static class LedColours
     /// <summary>Whether Peak + RMS meters draw the peak marker at all.</summary>
     public static bool ShowPeakMarker { get; private set; } = true;
 
+    /// <summary>Whether dBFS meters mark 0 dB with a quiet notch either side of the well, so the space above reads as headroom.</summary>
+    public static bool ShowZeroDbNotch { get; private set; } = true;
+
     // One brush for the current marker color, so previewing colors never grows a shared cache.
     internal static IImmutableSolidColorBrush PeakMarkerBrush { get; private set; } = new ImmutableSolidColorBrush(DefaultPeakMarker);
 
-    /// <summary>Raised on the UI thread after <see cref="UseMidi"/> or <see cref="UsePeakMarker"/> changes anything.</summary>
+    /// <summary>Raised on the UI thread after <see cref="UseMidi"/>, <see cref="UsePeakMarker"/>, or <see cref="UseZeroDbNotch"/> changes anything.</summary>
     public static event EventHandler? Changed;
 
     // The MIDI LED's lens has only the quantized fade steps, shared by every junction and preview for the current MIDI
@@ -64,6 +67,18 @@ public static class LedColours
 
         Midi = next;
         Array.Clear(MidiLamps);
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    /// <summary>Shows the 0 dB notch on dBFS meters or not. Raises nothing when it is the same.</summary>
+    public static void UseZeroDbNotch(bool show)
+    {
+        if (show == ShowZeroDbNotch)
+        {
+            return;
+        }
+
+        ShowZeroDbNotch = show;
         Changed?.Invoke(null, EventArgs.Empty);
     }
 

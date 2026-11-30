@@ -647,6 +647,60 @@ public sealed class LedLadderMeterTests
         return Task.CompletedTask;
     });
 
+    /// <summary>
+    /// The 0 dB notch marks 0 dBFS, so it is drawn on Peak + RMS only (the mixer's default and the device chain's mode): the
+    /// zero of VU, K-System, and LUFS scales is not 0 dBFS, so no notch is drawn there, whatever the setting.
+    /// </summary>
+    [Theory]
+    [InlineData(MixerMeterMode.PeakRms, true)]
+    [InlineData(MixerMeterMode.Vu, false)]
+    [InlineData(MixerMeterMode.K20, false)]
+    [InlineData(MixerMeterMode.K14, false)]
+    [InlineData(MixerMeterMode.K12, false)]
+    [InlineData(MixerMeterMode.LufsS, false)]
+    public Task ZeroDbNotch_IsDrawnAtZeroDbfs_InPeakRmsOnly(MixerMeterMode mode, bool notched) => HeadlessApp.RunAsync(() =>
+    {
+        var ladder = new LedLadderMeter { Mode = mode, IsReady = true, Width = 40, Height = 220, MeterWidth = 14, LeftValue = -60, RightValue = -60 };
+        var window = Show(ladder);
+        try
+        {
+            var inner = ConsolePaint.Snap(ladder.WellRect).Deflate(2);
+            var column = new Rect(inner.X, inner.Y, Math.Min(ladder.ColumnWidth, inner.Width / 2), inner.Height);
+            var y = LedLadderMeter.ZeroDbY(column, mode);
+            Assert.Equal(notched, y is not null);
+
+            ladder.ShowZeroDbNotch = false;
+            var off = Frame(ladder);
+            ladder.ShowZeroDbNotch = true;
+            var on = Frame(ladder);
+            if (!notched)
+            {
+                Assert.Equal(off, on);
+                return Task.CompletedTask;
+            }
+
+            // Every changed pixel is a tick just outside the well, on the 0 dBFS row: left of it and right of it.
+            var width = (int)ladder.Bounds.Width;
+            var well = ConsolePaint.Snap(ladder.WellRect);
+            var changed = Enumerable.Range(0, on.Length / 4).Where(i => !on.AsSpan(i * 4, 4).SequenceEqual(off.AsSpan(i * 4, 4)))
+                .Select(i => (X: i % width, Y: i / width)).ToList();
+            Assert.Contains(changed, p => p.X < well.X);
+            Assert.Contains(changed, p => p.X >= well.Right);
+            Assert.All(changed, p =>
+            {
+                Assert.True(p.X < well.X || p.X >= well.Right, $"A notch pixel at x {p.X} inside the well {well}.");
+                Assert.InRange(p.Y, y!.Value - 1.5, y.Value + 1.5);
+                Assert.InRange(p.X, well.X - LedLadderMeter.NotchLength - 1, well.Right + LedLadderMeter.NotchLength + 1);
+            });
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public Task ShowFeed_DoesNotAdoptMixerRmsInputs() => HeadlessApp.RunAsync(() =>
     {

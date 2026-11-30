@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Bluestone.Application.Audio;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Engine;
@@ -16,6 +17,7 @@ using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
 using Bluestone.Playback;
 using Bluestone.Plugins;
+using Bluestone.Presentation;
 using Bluestone.Profiles;
 using Bluestone.Signal;
 using Bluestone.Tests.Integration.Plugins;
@@ -37,6 +39,44 @@ public sealed class EngineAudioTests
     private const int Block = 256;
     private const int Frames = Rate * 3 / 2;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    [Fact]
+    public async Task ClipEvents_CrossTheEngineProcess_OnTheUiClock_AndOnlyANewOverRelightsAfterClear()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await Rig.StartAsync(host, overLevel: true);
+        var track = rig.Session.Project.Sequence.Tracks[0].Id;
+        rig.Audio.WatchJunctions([track.Value]);
+        var before = Stopwatch.GetTimestamp();
+        await rig.RenderInEngineAsync();
+        await WaitUntilAsync(
+            () => rig.Audio.JunctionMeterOf(track.Value) is { LastOverTimestamp: > 0 }
+                && rig.Audio.MixerMeterOf(track) is { PeakRms.LastOverTimestamp: > 0 }
+                && rig.Audio.MeterOf(null) is { LastOverTimestamp: > 0 },
+            Patience,
+            "clip events from the engine's junction, strip and Master meters");
+
+        var after = Stopwatch.GetTimestamp();
+        var reading = rig.Audio.JunctionMeterOf(track.Value)!.Value;
+        Assert.InRange(reading.LastOverTimestamp, before, after);
+        Assert.InRange(rig.Audio.MixerMeterOf(track)!.Value.PeakRms.LastOverTimestamp, before, after);
+        Assert.InRange(rig.Audio.MeterOf(null)!.Value.LastOverTimestamp, before, after);
+
+        var levels = new MeterLevels { ClipHold = ClipIndicatorHold.UntilCleared };
+        levels.Update(reading, after);
+        Assert.True(levels.Clipped);
+        levels.ResetClip();
+        levels.Update(rig.Audio.JunctionMeterOf(track.Value), Stopwatch.GetTimestamp());
+        Assert.False(levels.Clipped);
+
+        await rig.RenderInEngineAsync();
+        await WaitUntilAsync(
+            () => rig.Audio.JunctionMeterOf(track.Value) is { } next && next.LastOverTimestamp > reading.LastOverTimestamp,
+            Patience,
+            "a fresh clip event after clearing");
+        levels.Update(rig.Audio.JunctionMeterOf(track.Value), Stopwatch.GetTimestamp());
+        Assert.True(levels.Clipped);
+    }
 
     [Fact]
     public async Task AClipAndAPlugin_RenderInTheEngine_ExactlyAsInBluestone_AndAPluginThatStops_IsSilentUntilItRestarts()
@@ -159,7 +199,7 @@ public sealed class EngineAudioTests
         private readonly PluginDeviceHost _local;
         private long _renders;
 
-        private Rig(PluginTestHost host)
+        private Rig(PluginTestHost host, bool overLevel)
         {
             _files = Path.Combine(host.Directory, "engine");
             Directory.CreateDirectory(_files);
@@ -169,8 +209,8 @@ public sealed class EngineAudioTests
                 var samples = new float[Rate / 2 * 2];
                 for (var i = 0; i < Rate / 2; i++)
                 {
-                    samples[2 * i] = (float)(0.4 * Math.Sin(2 * Math.PI * 330 * i / Rate));
-                    samples[(2 * i) + 1] = (float)(0.3 * Math.Sin(2 * Math.PI * 550 * i / Rate));
+                    samples[2 * i] = (float)((overLevel ? 2.0 : 0.4) * Math.Sin(2 * Math.PI * 330 * i / Rate));
+                    samples[(2 * i) + 1] = (float)((overLevel ? 1.5 : 0.3) * Math.Sin(2 * Math.PI * 550 * i / Rate));
                 }
 
                 writer.Write(samples);
@@ -236,9 +276,9 @@ public sealed class EngineAudioTests
 
         public TrackId SynthTrack { get; }
 
-        public static async Task<Rig> StartAsync(PluginTestHost host)
+        public static async Task<Rig> StartAsync(PluginTestHost host, bool overLevel = false)
         {
-            var rig = new Rig(host);
+            var rig = new Rig(host, overLevel);
             await rig.Devices.SyncAsync(rig.Session.Project, Ct);
             await rig._local.SyncAsync(rig.Session.Project, Ct);
             host.Track(rig.Devices.InstanceOf(rig.Synth)!);

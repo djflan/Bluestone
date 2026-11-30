@@ -63,6 +63,12 @@ public sealed class LedLadderMeter : Control
     public static readonly StyledProperty<MeterGradientTarget> GradientTargetProperty =
         AvaloniaProperty.Register<LedLadderMeter, MeterGradientTarget>(nameof(GradientTarget), MeterGradientTarget.Mixer);
 
+    /// <summary>
+    /// Whether a quiet tick either side of the well marks 0 dBFS (Settings ▸ Display), in Peak + RMS only. Bound per meter: mixer strips bind
+    /// their strip's <c>ShowZeroDbNotch</c>; the device chain's code-built ladders follow <see cref="LedColours.ShowZeroDbNotch"/>.
+    /// </summary>
+    public static readonly StyledProperty<bool> ShowZeroDbNotchProperty = AvaloniaProperty.Register<LedLadderMeter, bool>(nameof(ShowZeroDbNotch), true);
+
     private const double Cell = 3;
     private const double Pitch = 4;
     private const double ClipHeight = 4;
@@ -136,7 +142,7 @@ public sealed class LedLadderMeter : Control
     static LedLadderMeter()
     {
         AffectsRender<LedLadderMeter>(ModeProperty, ValueProperty, LeftValueProperty, RightValueProperty, PeakHoldProperty, LeftPeakHoldProperty,
-            RightPeakHoldProperty, IsReadyProperty, IsClippedProperty, MeterWidthProperty, ColumnWidthProperty, RimWidthProperty);
+            RightPeakHoldProperty, IsReadyProperty, IsClippedProperty, MeterWidthProperty, ColumnWidthProperty, RimWidthProperty, ShowZeroDbNotchProperty);
         AffectsMeasure<LedLadderMeter>(MeterWidthProperty);
     }
 
@@ -152,6 +158,8 @@ public sealed class LedLadderMeter : Control
     }
 
     public MixerMeterMode Mode { get => GetValue(ModeProperty); set => SetValue(ModeProperty, value); }
+
+    public bool ShowZeroDbNotch { get => GetValue(ShowZeroDbNotchProperty); set => SetValue(ShowZeroDbNotchProperty, value); }
 
     public MeterGradientTarget GradientTarget { get => GetValue(GradientTargetProperty); set => SetValue(GradientTargetProperty, value); }
 
@@ -292,6 +300,33 @@ public sealed class LedLadderMeter : Control
         Light(context, rightColumn, right, rightRms, rightHold, _rightCells, _rightRmsCells, _rightHeld, 1, now);
         Column(context, leftColumn, left, leftRms, leftHold, _leftCells, _leftRmsCells, _leftHeld, 0);
         Column(context, rightColumn, right, rightRms, rightHold, _rightCells, _rightRmsCells, _rightHeld, 1);
+        if (ShowZeroDbNotch && ZeroDbY(leftColumn, Mode) is { } notch)
+        {
+            // A quiet tick either side of the well marks 0 dBFS, in the gap above the last cell a 0 dB peak lights; the
+            // space above it reads as headroom, beside a scale or (in a device chain) without one.
+            var colour = ConsolePaint.Alpha(Palette.Text, 0.6);
+            ConsolePaint.HLine(context, colour, well.X - NotchLength, well.X, notch);
+            ConsolePaint.HLine(context, colour, well.Right, well.Right + NotchLength, notch);
+        }
+    }
+
+    /// <summary>How far the 0 dB notch reaches out from each side of the well.</summary>
+    internal const double NotchLength = 3;
+
+    /// <summary>
+    /// Where the 0 dB notch is drawn on a column (the gap above the top cell a 0 dBFS peak lights); null if no cell does, and
+    /// null outside Peak + RMS: VU, K-System, and LUFS scales put their own zero elsewhere than 0 dBFS, so no notch is true there.
+    /// </summary>
+    internal static double? ZeroDbY(Rect column, MixerMeterMode mode = MixerMeterMode.PeakRms)
+    {
+        if (mode != MixerMeterMode.PeakRms)
+        {
+            return null;
+        }
+
+        var count = CountFor(column);
+        var lit = (int)Math.Floor(ConsoleRail.Fraction(mode, 0) * count);
+        return lit <= 0 || lit > count ? null : CellRect(column, lit - 1).Y - 0.5;
     }
 
     private static int CellsFor(double wellHeight)

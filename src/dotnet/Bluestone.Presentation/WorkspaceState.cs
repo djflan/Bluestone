@@ -45,6 +45,9 @@ public sealed record DeviceViewState
     /// <summary>The rack the view is locked to, if any.</summary>
     public Guid? LockedRack { get; init; }
 
+    /// <summary>The view is locked to the project's Master chain. Absent (false) in state saved before the Master could be shown.</summary>
+    public bool LockedMaster { get; init; }
+
     /// <summary>The devices this view shows collapsed. Another view of the same chain keeps its own set.</summary>
     public ImmutableArray<Guid> Collapsed { get; init; } = [];
 

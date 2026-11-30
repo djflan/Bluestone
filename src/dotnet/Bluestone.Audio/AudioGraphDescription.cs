@@ -15,7 +15,7 @@ public enum DescribedNodeKind : byte
     /// <summary>A running plugin instrument or effect (<see cref="PluginNode"/>).</summary>
     Plugin = 2,
 
-    /// <summary>Its input at <see cref="DescribedNode.Gain"/> (<see cref="GainNode"/>): what an Audio Receiver brings in.</summary>
+    /// <summary>Its input at <see cref="DescribedNode.Gain"/> (<see cref="GainNode"/>): what an Audio Source brings in.</summary>
     Gain = 3,
 }
 
@@ -65,7 +65,14 @@ public sealed record DescribedStrip(Guid Key, MixerStripSettings Settings)
 /// <see cref="AudioGraphDescription.Nodes"/>), measured while the junction is watched. <see cref="Key"/> names the junction:
 /// the device it follows, or the chain for its input.
 /// </summary>
-public sealed record DescribedMeterPoint(Guid Key, ImmutableArray<int> Nodes);
+public sealed record DescribedMeterPoint(Guid Key, ImmutableArray<int> Nodes)
+{
+    /// <summary>
+    /// Also measures the Master bus as it is summed, before the click and the Master fader: what an empty Master receives,
+    /// with every path already compensated as the Master hears it.
+    /// </summary>
+    public bool IncludesMasterBus { get; init; }
+}
 
 /// <summary>One call made while describing a graph, replayed in order by the realizer (see <see cref="AudioGraphDescription"/>).</summary>
 public readonly record struct DescribedStep(DescribedStepKind Kind, int A, int B = 0, double Level = 0, bool PreFader = false);
@@ -292,6 +299,17 @@ public sealed class AudioGraphDescriptionBuilder
         }
 
         _meterPoints.Add(new DescribedMeterPoint(key, members));
+    }
+
+    /// <summary>A junction's meter over the Master bus before its fader (see <see cref="DescribedMeterPoint.IncludesMasterBus"/>).</summary>
+    public void AddMasterBusMeterPoint(Guid key)
+    {
+        if (!_meterKeys.Add(key))
+        {
+            throw new ArgumentException($"Meter point {key} is described twice.", nameof(key));
+        }
+
+        _meterPoints.Add(new DescribedMeterPoint(key, []) { IncludesMasterBus = true });
     }
 
     public AudioGraphDescription Build(

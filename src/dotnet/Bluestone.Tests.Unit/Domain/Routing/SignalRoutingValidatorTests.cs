@@ -176,6 +176,24 @@ public sealed class SignalRoutingValidatorTests
     }
 
     [Fact]
+    public void TwoTracksAudioInputsListeningToEachOther_AreACycle_ButOneWayIsNot()
+    {
+        var a = Track.Create("Lead", TrackRole.Audio).WithAudioStrip(new AudioStrip());
+        var b = Track.Create("Vox", TrackRole.Audio).WithAudioStrip(new AudioStrip());
+        var oneWay = Empty().With(a).With(b)
+            .Connect(SignalKind.Audio, SignalNode.Track(a.Id), SignalNode.Master)
+            .Connect(SignalKind.Audio, SignalNode.Track(b.Id), SignalNode.Master)
+            .Connect(SignalKind.Audio, SignalNode.Track(a.Id), SignalNode.Track(b.Id), purpose: AudioRoutePurpose.Internal);
+        Assert.Empty(oneWay.Errors());
+
+        var both = oneWay.Connect(SignalKind.Audio, SignalNode.Track(b.Id), SignalNode.Track(a.Id), purpose: AudioRoutePurpose.Internal);
+
+        var error = Assert.Single(both.Errors());
+        Assert.Equal(RoutingIssueCode.Cycle, error.Code);
+        Assert.Equal(2, error.Connections.Length);
+    }
+
+    [Fact]
     public void Cycle_ThroughATapAndASharedRack_IsDetected()
     {
         var track = NoteTrack("Piano");

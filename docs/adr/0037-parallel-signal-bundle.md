@@ -48,6 +48,9 @@ with its output, and a note effect leaves audio alone. Only the event side was e
   Live input from a receiver's source is not brought in (only the track's own live notes pass or stop). Automation of
   an Audio Receiver's Gain or Replace is not yet applied to its audio during playback: the stored values are (the Note
   Receiver's Replace follows automation, as any built-in note effect's parameters do).
+  (Renamed since: the Note and Audio Receivers are now the **Note Source** and **Audio Source**, with definition IDs
+  `bluestone.routing.note-source` and `bluestone.routing.audio-source`; their input port reads "From". No migration
+  of the earlier IDs is kept.)
   A plugin audio effect's `sidechain` input feeds its first auxiliary input bus (ADR 0033): connected audio is summed
   apart from the chain's, aligned by delay compensation, and ignored by a plugin that has no such bus. Each junction's audio can be metered (ADR 0032): a chain's
   input by the chain's ID, the rest by the device before it, measured only while a view watches it

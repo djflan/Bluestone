@@ -10,12 +10,13 @@ namespace Bluestone.Presentation;
 /// </summary>
 public sealed partial class GradientEditorViewModel : ObservableObject
 {
-    public GradientEditorViewModel(string name, SignalGradient defaultGradient, bool hasClipLamp)
+    public GradientEditorViewModel(string name, SignalGradient defaultGradient, bool hasClipLamp, bool usesDbScale = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         Name = name;
         DefaultGradient = defaultGradient ?? throw new ArgumentNullException(nameof(defaultGradient));
         HasClipLamp = hasClipLamp;
+        UsesDbScale = usesDbScale;
         Gradient = defaultGradient;
     }
 
@@ -31,19 +32,22 @@ public sealed partial class GradientEditorViewModel : ObservableObject
     /// <summary>Whether the indicators this gradient colours have a clip lamp above them (in its own fixed colour, not part of the gradient).</summary>
     public bool HasClipLamp { get; }
 
+    /// <summary>Whether stop positions are shown and edited in dB rather than percent.</summary>
+    public bool UsesDbScale { get; }
+
     /// <summary>Colours offered as one-click swatches: the Machined meter and signal colours. Clip red is the clip lamp's alone.</summary>
     public static IReadOnlyList<string> Swatches { get; } =
         ["#34C6F4", "#3FE0D8", "#4FB3B0", "#4CB873", "#3D5BFF", "#7C6BFF", "#B65CFF", "#E070C8", "#FF2E93", "#E0A43A", "#E3C345", "#DADCE0"];
 
     /// <summary>The colours the level runs through, bottom to top.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedGradientStop), nameof(SelectedGradientStopPercent), nameof(SelectedGradientStopColour), nameof(CanAddGradientStop), nameof(CanRemoveGradientStop))]
+    [NotifyPropertyChangedFor(nameof(SelectedGradientStop), nameof(SelectedGradientStopPercent), nameof(SelectedGradientStopDb), nameof(SelectedGradientStopColour), nameof(CanAddGradientStop), nameof(CanRemoveGradientStop))]
     [NotifyCanExecuteChangedFor(nameof(AddGradientStopInLargestGapCommand), nameof(RemoveSelectedGradientStopCommand))]
     public partial SignalGradient Gradient { get; set; }
 
     /// <summary>The stop the editor is working on (its index in <see cref="Gradient"/>'s stops).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedGradientStop), nameof(SelectedGradientStopPercent), nameof(SelectedGradientStopColour))]
+    [NotifyPropertyChangedFor(nameof(SelectedGradientStop), nameof(SelectedGradientStopPercent), nameof(SelectedGradientStopDb), nameof(SelectedGradientStopColour))]
     public partial int SelectedGradientStopIndex { get; set; }
 
     /// <summary>Whether a preview (a handle being dragged) is open: edits apply at once, but are not saved until it ends.</summary>
@@ -55,6 +59,19 @@ public sealed partial class GradientEditorViewModel : ObservableObject
 
     /// <summary>The selected stop's position as the editor shows it, for example "40%".</summary>
     public string SelectedGradientStopPercent => FormatPercent(SelectedGradientStop.Position);
+
+    /// <summary>The selected stop's position on the shared meter scale, for example "-12 dB"; empty for percentage gradients.</summary>
+    public string SelectedGradientStopDb
+    {
+        get => UsesDbScale ? FormatDb(ConsoleMeterScale.Db(SelectedGradientStop.Position)) : string.Empty;
+        set
+        {
+            if (UsesDbScale && TryParseDb(value, out var db))
+            {
+                MoveAndSelectGradientStop(Math.Clamp(SelectedGradientStopIndex, 0, Gradient.Stops.Length - 1), ConsoleMeterScale.Position(db));
+            }
+        }
+    }
 
     /// <summary>
     /// The selected stop's colour as "#RRGGBB". Setting it to six hex digits (with or without the '#') recolours the stop;
@@ -82,6 +99,29 @@ public sealed partial class GradientEditorViewModel : ObservableObject
     /// <summary>"40%": a position in [0, 1] as a whole percentage.</summary>
     public static string FormatPercent(double position) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Round(position * 100):0}%");
+
+    /// <summary>Formats a dB value to one decimal place (dropping a trailing zero) with invariant decimal notation.</summary>
+    public static string FormatDb(double db) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Round(db, 1, MidpointRounding.AwayFromZero):0.#} dB");
+
+    private static bool TryParseDb(string? value, out double db)
+    {
+        var text = value?.Trim();
+        if (text is null)
+        {
+            db = 0;
+            return false;
+        }
+
+        if (text.EndsWith("dB", StringComparison.OrdinalIgnoreCase))
+        {
+            text = text[..^2].TrimEnd();
+        }
+
+        text = text.Replace('−', '-');
+        return double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out db)
+            && double.IsFinite(db);
+    }
 
     /// <summary>"#RRGGBB" (upper case) from six hex digits with or without the '#'; null for anything else.</summary>
     internal static string? NormalizeColour(string? value)

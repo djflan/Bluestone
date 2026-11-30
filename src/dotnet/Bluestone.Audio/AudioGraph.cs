@@ -246,6 +246,12 @@ public sealed class AudioGraph
                     sum.Add(StereoBuffer.Of(_nodes[node].OutputStorage, stride, frames));
                 }
 
+                // The Master bus is complete here: every node and strip has rendered, and the click and fader come after.
+                if (point.IncludesMasterBus)
+                {
+                    sum.Add(output);
+                }
+
                 point.Meter.Update(sum, context.SampleRate);
             }
         }
@@ -279,7 +285,7 @@ public sealed class AudioGraph
 
     internal readonly record struct StageEntry(bool IsStrip, int Index);
 
-    internal sealed record MeterEntry(AudioMeter Meter, int[] Nodes);
+    internal sealed record MeterEntry(AudioMeter Meter, int[] Nodes, bool IncludesMasterBus);
 
     internal sealed record NodeEntry(
         AudioNode Node,
@@ -325,7 +331,7 @@ public sealed class AudioGraphBuilder
     private readonly List<SendRoute> _sends = [];
     private readonly List<IStreamedSource> _streams = [];
     private readonly HashSet<int> _monitored = [];
-    private readonly List<(AudioMeter Meter, int[] Nodes)> _meterPoints = [];
+    private readonly List<(AudioMeter Meter, int[] Nodes, bool IncludesMasterBus)> _meterPoints = [];
 
     public int AddNode(AudioNode node)
     {
@@ -365,7 +371,11 @@ public sealed class AudioGraphBuilder
         _toMaster.Add(node);
     }
 
-    public void AddMeterPoint(AudioMeter meter, IEnumerable<int> nodes)
+    /// <summary>
+    /// Measures the sum of <paramref name="nodes"/> while <paramref name="meter"/> is watched, and with
+    /// <paramref name="includesMasterBus"/> the Master bus as summed before the click and the Master fader.
+    /// </summary>
+    public void AddMeterPoint(AudioMeter meter, IEnumerable<int> nodes, bool includesMasterBus = false)
     {
         ArgumentNullException.ThrowIfNull(meter);
         ArgumentNullException.ThrowIfNull(nodes);
@@ -375,7 +385,7 @@ public sealed class AudioGraphBuilder
             CheckNode(node);
         }
 
-        _meterPoints.Add((meter, members));
+        _meterPoints.Add((meter, members, includesMasterBus));
     }
 
     public int AddStrip(
@@ -573,7 +583,7 @@ public sealed class AudioGraphBuilder
         }
 
         var renderOrder = order.Select(vertex => new AudioGraph.StageEntry(IsStrip(vertex), LocalIndex(vertex))).ToArray();
-        AudioGraph.MeterEntry[] meterPoints = [.. _meterPoints.Select(p => new AudioGraph.MeterEntry(p.Meter, p.Nodes))];
+        AudioGraph.MeterEntry[] meterPoints = [.. _meterPoints.Select(p => new AudioGraph.MeterEntry(p.Meter, p.Nodes, p.IncludesMasterBus))];
         compensation.EndBuild();
 
         var masterGain = PanLaw.DecibelsToGain(masterGainDecibels);

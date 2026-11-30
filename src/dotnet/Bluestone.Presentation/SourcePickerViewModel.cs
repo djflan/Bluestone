@@ -133,7 +133,7 @@ public sealed partial class SourcePickerViewModel : ObservableObject
 }
 
 /// <summary>
-/// One input of a device panel (ADR 0037): a Note or Audio Receiver's source, or an effect plugin's sidechain. Shows where
+/// One input of a device panel (ADR 0037): a Note or Audio Source's source, or an effect plugin's sidechain. Shows where
 /// its signal comes from, and changes it through a <see cref="SourcePickerViewModel"/> as one undoable step.
 /// </summary>
 public sealed partial class DeviceInputViewModel : ObservableObject
@@ -150,7 +150,7 @@ public sealed partial class DeviceInputViewModel : ObservableObject
 
     public DeviceInputPort Port { get; }
 
-    /// <summary>"Source", or "Sidechain".</summary>
+    /// <summary>"From", or "Sidechain".</summary>
     public string Name => Port.Name;
 
     public bool IsSidechain => Port.Id == DeviceInputPort.Sidechain;

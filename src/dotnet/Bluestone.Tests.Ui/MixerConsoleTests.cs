@@ -1220,7 +1220,7 @@ public sealed class MixerConsoleTests
         Assert.False(rail.IsClipped);
 
         // One peak over 0 dBFS lights it, and it stays lit after the level falls.
-        reading = new MeterReading(1.2f, 0.5f, 0.6f, 0.3f);
+        reading = new MeterReading(1.2f, 0.5f, 0.6f, 0.3f) { LastOverTimestamp = timestamp + 1 };
         app.ViewModel.MixerConsole.RefreshMeters(timestamp + 1);
         reading = new MeterReading(0.1f, 0.1f, 0.05f, 0.05f);
         app.ViewModel.MixerConsole.RefreshMeters(timestamp + 2);

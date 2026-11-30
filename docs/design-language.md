@@ -247,7 +247,7 @@ surfaces: the mixer, device panels, and transport. A new control needs a reason 
 | `PowerGlyph` | Enable and bypass | Ordinary on/off settings (use `CheckBox`) |
 | `Knob`, `PanKnob` | Device parameters; a strip's pan | Values that must be typed exactly (add a field) |
 | `ConsoleFader`, `GainLedGutter`, `LedLadderMeter`, `ConsoleScale` | Gain and level on the console's dB taper | Non-dB values or progress (use `ProgressBar`) |
-| `ChainJunction`, `ChainOutMeter` | The seams between devices and the Out card | Anything that isn't a device seam |
+| `ChainJunction`, `ChainOutMeter`, `ClipLamp` | The seams between devices and the Out card; `ClipLamp` is the shared clip-lamp wording and Alt-click (clear every clip in the chain) for them and the Out strip | Anything that isn't a device seam |
 | `LedFade` | A lit glyph over its dark twin, for styled keys that can't draw their own fade | Controls that draw their own fade |
 | `IndicatorPreview` | A still sample of an indicator family in Settings ▸ Display | Live meters |
 | `ColourPicker`, `ColourPickerPopup`, `ColourWheel`, `BrightnessFader` | Editing one theme color | Choosing among fixed options |

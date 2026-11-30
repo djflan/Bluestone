@@ -383,10 +383,10 @@ A chain carries a parallel bundle of notes, other events, and audio (ADR 0037): 
 notes it handles and passes them on, so instruments in a row layer and a note effect after an instrument
 still has notes to work on; an audio effect replaces the audio and passes events on; a note effect leaves
 audio alone. `DeviceDefinition.EventThru` lets a definition end the note path or mix its input with its output.
-The built-in note devices (Transpose, Event Filter, Arpeggiator, Note Receiver) run in
-`Bluestone.Signal` when the plan is compiled, and in a real-time form on live input. The receivers bring signal
+The built-in note devices (Transpose, Event Filter, Arpeggiator, Note Source) run in
+`Bluestone.Signal` when the plan is compiled, and in a real-time form on live input. The source devices bring signal
 from anywhere in the project into a chain at their place, mixed with the chain's or replacing it: the Note
-Receiver events, the Audio Receiver audio (built by the audio graph, at its gain). Instruments and
+Source events, the Audio Source audio (built by the audio graph, at its gain). Instruments and
 audio effects are plugins, which run in worker processes, never in Bluestone's process. Presets are
 templates without identities: loading one creates new devices.
 
@@ -524,13 +524,14 @@ intended to be app-wide; their persistence is not yet implemented.
 
 ### Delay compensation
 
-Every path through the render graph is delay-compensated (ADR 0035). A node's output lags by its own
+With low-latency monitoring off, paths through the render graph are delay-compensated (ADR 0035). A node's output lags by its own
 latency (for a plugin, its pipelining plus the plugin's reported latency; 0 for clips) plus its slowest
 input's. At every summing point (a node's input, a track/Group/Effect strip, the Master, through outputs and sends)
 faster arrivals are delayed to match, by delay lines kept across graph rebuilds. The engine renders the
 master's latency ahead of the transport, so audio, plugin instruments, and external MIDI line up. A plugin
 that reports a new latency gets the graph rebuilt. With low-latency monitoring (Audio Settings), the
-instrument played live skips its compensation delay.
+instrument played live skips its compensation delay. Mixed live and playback paths have known alignment limitations,
+including with a Master chain and unequal branches; see [#147](https://github.com/djflan/Bluestone/issues/147).
 
 ### Live input
 
@@ -607,16 +608,21 @@ layout, 18 DIP wide; ADR 0037). The LED is always drawn; the insertion + floats 
 seam is hovered or keyboard-focused. The ladder follows Settings ▸ Display's **Levels
 show** (`LadderLevels`): the peak alone (the default) or the average with the held peak above it. They update each
 frame and redraw only when what they show changes. The update does not allocate, except that while a junction is
-hovered its tooltip text is rebuilt when its signal changes. The Out card's `ChainOutMeter` shows the chain's last junction
-with a dB scale and peak readout. Only junctions a visible Device View shows are metered
-(`IAudioPlayback.WatchJunctions`). A junction also aims the Browser at its gap
+hovered its tooltip text is rebuilt when its signal changes. Under the approved Out boundary contract (ADR 0055), the
+full seam immediately before Out represents the final chain junction, before the owning Mixer strip's fader; Out
+represents that strip's post-fader output using its existing state. The Master chain uses the Master strip. Out is a
+terminal boundary concept, not an arbitrary movable chain node. Where
+there is no corresponding audio Mixer strip, including rack or MIDI-only chains, the existing `ChainOutMeter` remains
+the fallback and shows the chain's last junction with a dB scale and peak readout. A junction is metered only while
+a visible Device View watches it (`IAudioPlayback.WatchJunctions`). A junction also aims the Browser at its gap
 (`DeviceViewViewModel.InsertionGap`), opens the routing inspector from that point, and marks a junction that is routed
 on. Receivers and plugin sidechains show their source and change it through one `SourcePickerViewModel`, which offers
 only points the routing validator accepts. `Theme/MeterGradient` has independent Mixer, Chain, and Gain instances,
 each with its own version, change event, and brush caches. Mixer ladders use `MixerGradient`; Device View junction
 and Out ladders use `ChainGradient`; fader gain LEDs use `GainGradient`. Each gradient has 2 to 8 color stops.
 The junction's MIDI LED uses one `MidiColour`; clip lamps stay fixed red outside the gradients. These and the level
-style are application preferences (`DisplayViewModel`, `display-settings.json`), not project data. Older
+style are application preferences (`DisplayViewModel`, `display-settings.json`), not project data. Clip lamps follow
+actual over-level events, not the decaying display peak; their shared hold setting is a mixer preference. Older
 `signalGradient` settings load into both mixer and chain; gain starts with its own default. The former junction
 size, LED shape, and position settings were removed, and older settings files still load.
 
@@ -697,7 +703,7 @@ Deliberate for now, each with a known cost:
   input goes through the device's running instance (ADR 0035). Each render is independent, so the plan
   cannot reflect what the live instance does.
 - **Live input ignores device automation** of built-in devices: they run live at their stored values.
-- **Live input does not bring in a receiver's source**: a Note Receiver passes or stops the track's own live notes
+- **Live input does not bring in a receiver's source**: a Note Source passes or stops the track's own live notes
   only (ADR 0037).
 
 ### Not verified on hardware

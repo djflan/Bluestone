@@ -12,6 +12,176 @@
     Panels have one height and a few fixed widths; the chain scrolls horizontally. Drop from the Browser to insert; drag a
     panel's header to reorder. What is collapsed or selected here is this view's alone.
   -->
+  <UserControl.Resources>
+    <!--
+      The Out strip (ADR 0036 amendment): the chain's channel, the same view model as its Mixer strip, at the Mixer's pitch.
+      The chain is the inserts, so the strip keeps only what follows them: pan, mute and solo, the fader and its meter on the
+      console scale, the gain and peak readouts, and where the channel goes. Its meter is after the fader, as in the Mixer;
+      the seam before the card keeps the chain's own (pre-fader) level.
+    -->
+    <!-- The meter column, shared by the track and Master strips: ladder, clip lamp (a reset button while lit), scale, status. -->
+    <DataTemplate x:Key="OutStripMeter" x:DataType="vm:MixerMeterStripViewModel">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="{StaticResource Mixer.MeterColumn}" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <controls:LedLadderMeter Mode="{Binding MeterMode}" Value="{Binding MeterValue}" PeakHold="{Binding MeterPeakHold}"
+                                 LeftValue="{Binding MeterLeftValue}" RightValue="{Binding MeterRightValue}"
+                                 LeftRmsValue="{Binding MeterLeftRmsValue, Mode=OneWay}" RightRmsValue="{Binding MeterRightRmsValue, Mode=OneWay}"
+                                 LeftPeakHold="{Binding MeterLeftPeakHold}" RightPeakHold="{Binding MeterRightPeakHold}"
+                                 IsReady="{Binding IsMeterReady}" IsClipped="{Binding IsClipped}" ShowZeroDbNotch="{Binding ShowZeroDbNotch}"
+                                 AutomationProperties.Name="Channel level meter"
+                                 ToolTip.Tip="The channel's level after its fader, as the Mixer shows it. The lamp on top shows a clip." />
+        <Button Classes="mixerClip outClip" IsVisible="{Binding IsClipped}" Command="{Binding ResetClipCommand}"
+                ToolTip.Tip="{Binding MeterPeakHold, Converter={x:Static controls:ClipLamp.StripTip}}"
+                AutomationProperties.Name="Clipped – click to reset" AutomationProperties.HelpText="A peak passed 0 dBFS on this channel">
+          <Button.ContextMenu>
+            <ContextMenu Opening="OnClipMenuOpening">
+              <MenuItem Header="Clear Clip" Command="{Binding ResetClipCommand}" InputGesture="Delete" />
+              <MenuItem Classes="clearAllClips" Header="Clear All Clips in Chain" InputGesture="Alt+Delete" />
+            </ContextMenu>
+          </Button.ContextMenu>
+        </Button>
+        <controls:ConsoleScale Grid.Column="1" Mode="{Binding MeterMode}" />
+        <LayoutTransformControl Grid.ColumnSpan="2" Classes="mixerStatus" IsVisible="{Binding !IsMeterReady}" IsHitTestVisible="False">
+          <LayoutTransformControl.LayoutTransform>
+            <RotateTransform Angle="-90" />
+          </LayoutTransformControl.LayoutTransform>
+          <Border Classes="mixerStatusPill">
+            <TextBlock Text="{Binding MeterStatus}" Classes="mixerMeterStatus" Classes.warming="{Binding IsMeterWarmingUp}"
+                       Classes.unavailable="{Binding !HasMeterReading}" />
+          </Border>
+        </LayoutTransformControl>
+      </Grid>
+    </DataTemplate>
+
+    <!-- A track's (or group's, or FX return's) channel: its name, then the strip, then its output picker, as in the Mixer. -->
+    <DataTemplate x:Key="OutTrackStrip" x:DataType="vm:MixerTrackStripViewModel">
+      <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" AutomationProperties.Name="{Binding AccessibilitySummary}">
+        <Border Classes="outHeader strip">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding Name}" Classes="outTitle strip" ToolTip.Tip="{Binding Name}" />
+            <Button Grid.Column="1" Classes="tool tiny" Command="{Binding $parent[UserControl].((vm:DeviceViewViewModel)DataContext).ShowInMixerCommand}" ToolTip.Tip="Show this channel in the Mixer"
+                    AutomationProperties.Name="Show in Mixer">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+            </Button>
+          </Grid>
+        </Border>
+        <Grid Grid.Row="1" Classes="outPanRow" ColumnDefinitions="Auto,*,Auto">
+          <controls:PanKnob Value="{Binding Pan}" ResetCommand="{Binding ResetPanCommand}" AutomationProperties.Name="{Binding PanAutomationName}"
+                            ToolTip.Tip="Pan. Drag or use the arrow keys; double-click or Delete to center." />
+          <TextBlock Grid.Column="1" Text="{Binding PanText}" Classes="mixerValue outPanValue" />
+          <StackPanel Grid.Column="2" Classes="outKeys">
+            <controls:SquareKey Glyph="M" OnColor="{x:Static theme:Palette.Mute}" IsChecked="{Binding IsMuted}"
+                                AutomationProperties.Name="{Binding MuteAutomationName}" ToolTip.Tip="Mute this channel" />
+            <controls:SquareKey Glyph="S" OnColor="{x:Static theme:Palette.Solo}" IsChecked="{Binding IsSoloed}"
+                                AutomationProperties.Name="{Binding SoloAutomationName}" ToolTip.Tip="Solo this channel" />
+          </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2" Classes="outRails">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="{StaticResource Mixer.FaderColumn}" />
+            <ColumnDefinition Width="{StaticResource Mixer.FaderMeterGapColumn}" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <controls:ConsoleFader Value="{Binding Gain}" Minimum="{Binding MinimumGain}" Maximum="{Binding MaximumGain}" ResetCommand="{Binding ResetGainCommand}"
+                                 AutomationProperties.Name="{Binding GainAutomationName}"
+                                 ToolTip.Tip="Gain. Drag or use the arrow keys; Home for the minimum, End for +6 dB; double-click or Delete for 0 dB." />
+          <ContentControl Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource OutStripMeter}" />
+        </Grid>
+        <Grid Grid.Row="3" Classes="outReadouts" ColumnDefinitions="*,3,*">
+          <controls:RecessedWell Classes="mixerReadout">
+            <TextBlock Text="{Binding GainValueText}" Classes="mixerValue" AutomationProperties.Name="Channel gain in decibels" />
+          </controls:RecessedWell>
+          <controls:RecessedWell Grid.Column="2" Classes="mixerReadout">
+            <TextBlock Text="{Binding PeakText}" Classes="mixerValue peak" Classes.clipped="{Binding IsClipped}" AutomationProperties.Name="Channel peak in dBFS" />
+          </controls:RecessedWell>
+        </Grid>
+        <Button Grid.Row="4" Classes="mixerRow outRoute" IsEnabled="{Binding CanChooseOutput}"
+                AutomationProperties.Name="{Binding OutputAutomationName}" ToolTip.Tip="Where this channel goes: Master or a Group">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding OutputSummary, StringFormat='→ {0}'}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <PathIcon Grid.Column="1" Classes="stroke outRouteChevron" Data="{StaticResource Icon.ChevronDown}" />
+          </Grid>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="mixerList">
+              <StackPanel Spacing="{StaticResource Space.S}">
+                <TextBlock Text="OUTPUT" Classes="overline" />
+                <ComboBox ItemsSource="{Binding Outputs}" SelectedItem="{Binding Output}" IsEnabled="{Binding CanChooseOutput}"
+                          HorizontalAlignment="Stretch" AutomationProperties.Name="Channel audio output destination" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+      </Grid>
+    </DataTemplate>
+
+    <!-- Master's own chain ends in the Master strip, which goes to the project's output; there is nothing to pick. -->
+    <DataTemplate x:Key="OutMasterStrip" x:DataType="vm:MixerMasterStripViewModel">
+      <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" AutomationProperties.Name="Master channel">
+        <Border Classes="outHeader strip">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="Master" Classes="outTitle strip" />
+            <Button Grid.Column="1" Classes="tool tiny" Command="{Binding $parent[UserControl].((vm:DeviceViewViewModel)DataContext).ShowInMixerCommand}" ToolTip.Tip="Show Master in the Mixer"
+                    AutomationProperties.Name="Show in Mixer">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+            </Button>
+          </Grid>
+        </Border>
+        <Grid Grid.Row="1" Classes="outPanRow" ColumnDefinitions="Auto,*,Auto">
+          <controls:PanKnob Value="{Binding Pan}" ResetCommand="{Binding ResetPanCommand}" AutomationProperties.Name="{Binding PanAutomationName}"
+                            ToolTip.Tip="Pan. Drag or use the arrow keys; double-click or Delete to center." />
+          <TextBlock Grid.Column="1" Text="{Binding PanText}" Classes="mixerValue outPanValue" />
+          <StackPanel Grid.Column="2" Classes="outKeys">
+            <controls:SquareKey Glyph="M" OnColor="{x:Static theme:Palette.Mute}" IsChecked="{Binding IsMuted}"
+                                AutomationProperties.Name="{Binding MuteAutomationName}" ToolTip.Tip="Mute Master" />
+            <controls:SquareKey Glyph="S" OnColor="{x:Static theme:Palette.Solo}" IsChecked="{Binding IsSoloed}"
+                                AutomationProperties.Name="{Binding SoloAutomationName}" ToolTip.Tip="Solo Master" />
+          </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2" Classes="outRails">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="{StaticResource Mixer.FaderColumn}" />
+            <ColumnDefinition Width="{StaticResource Mixer.FaderMeterGapColumn}" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <controls:ConsoleFader Value="{Binding Gain}" Minimum="{Binding MinimumGain}" Maximum="{Binding MaximumGain}" ResetCommand="{Binding ResetGainCommand}"
+                                 AutomationProperties.Name="{Binding GainAutomationName}"
+                                 ToolTip.Tip="Gain. Drag or use the arrow keys; Home for the minimum, End for +6 dB; double-click or Delete for 0 dB." />
+          <ContentControl Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource OutStripMeter}" />
+        </Grid>
+        <Grid Grid.Row="3" Classes="outReadouts" ColumnDefinitions="*,3,*">
+          <controls:RecessedWell Classes="mixerReadout">
+            <TextBlock Text="{Binding GainValueText}" Classes="mixerValue" AutomationProperties.Name="Master gain in decibels" />
+          </controls:RecessedWell>
+          <controls:RecessedWell Grid.Column="2" Classes="mixerReadout">
+            <TextBlock Text="{Binding PeakText}" Classes="mixerValue peak" Classes.clipped="{Binding IsClipped}" AutomationProperties.Name="Master peak in dBFS" />
+          </controls:RecessedWell>
+        </Grid>
+        <TextBlock Grid.Row="4" Classes="outRoute" Text="→ Project out" ToolTip.Tip="Master goes to the project's audio output" />
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <UserControl.Styles>
+    <!-- Every seam's greyed Route from Here says why, in the Master's chain. -->
+    <Style Selector="controls|ChainJunction">
+      <Setter Property="RouteUnavailableReason" x:DataType="vm:DeviceViewViewModel"
+              Value="{Binding $parent[UserControl].((vm:DeviceViewViewModel)DataContext).ShowsMaster, Converter={x:Static controls:ChainJunction.MasterRouteReasonOf}, FallbackValue={x:Null}}" />
+    </Style>
+    <!--
+      The seam before Out. Before a channel strip it is the chain's pre-fader output: the last device's, or (empty) its input,
+      so an empty audio or Master chain still shows its level there. Before the meter-only Out card it is the last device's
+      output; empty, it is only drawing, as the input seam and the card already show that signal.
+    -->
+    <Style Selector="Border#TrailLink > controls|ChainJunction">
+      <Setter Property="Signal" Value="{Binding OutputJunction}" x:DataType="vm:DeviceViewViewModel" />
+    </Style>
+    <Style Selector="Border#TrailLink.trail > controls|ChainJunction">
+      <Setter Property="Signal" Value="{Binding LastJunction}" x:DataType="vm:DeviceViewViewModel" />
+    </Style>
+  </UserControl.Styles>
   <Grid RowDefinitions="Auto,*">
     <Border Classes="viewHeader">
       <Grid ColumnDefinitions="Auto,Auto,*,Auto">
@@ -28,7 +198,7 @@
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="4,0,0,0">
           <TextBlock x:Name="HeadingText" Text="{Binding Heading}" Classes="viewTitle" TextTrimming="CharacterEllipsis" MaxWidth="320" />
           <TextBlock Text="{Binding LockText}" Classes="caption" VerticalAlignment="Center" />
-          <Button Classes="link" Content="Back to the selected track" IsVisible="{Binding IsEditingRack}" Command="{Binding BackToTrackCommand}" VerticalAlignment="Center" />
+          <Button Classes="link" Content="Back to the selected track" IsVisible="{Binding CanGoBackToTrack}" Command="{Binding BackToTrackCommand}" VerticalAlignment="Center" />
         </StackPanel>
         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
           <Button Classes="tool small" Command="{Binding SavePresetCommand}" ToolTip.Tip="Save this chain as a preset…" AutomationProperties.Name="Save chain preset">
@@ -81,7 +251,8 @@
                     <controls:ChainJunction Signal="{Binding Arriving}" IsQuiet="{Binding IsBypassed}"
                                             LevelStyle="{Binding $parent[ItemsControl].((vm:DeviceViewViewModel)DataContext).Display.LevelStyle, FallbackValue=Peak}"
                                             InsertCommand="{Binding $parent[ItemsControl].((vm:DeviceViewViewModel)DataContext).InsertAtJunctionCommand, FallbackValue={x:Null}}"
-                                            RouteCommand="{Binding $parent[ItemsControl].((vm:DeviceViewViewModel)DataContext).RouteFromJunctionCommand, FallbackValue={x:Null}}" />
+                                            RouteCommand="{Binding $parent[ItemsControl].((vm:DeviceViewViewModel)DataContext).RouteFromJunctionCommand, FallbackValue={x:Null}}"
+                                            ClearAllClipsCommand="{Binding $parent[ItemsControl].((vm:DeviceViewViewModel)DataContext).ClearAllClipsCommand, FallbackValue={x:Null}}" />
                   </Border>
                   <Border Classes="devicePanel" Classes.selected="{Binding IsSelected}" Classes.bypassed="{Binding IsBypassed}"
                           Classes.unavailable="{Binding NeedsAttention}" Classes.collapsed="{Binding IsCollapsed}"
@@ -264,7 +435,8 @@
           <!-- An empty chain: the place a first device goes, between the boundaries. -->
           <StackPanel Orientation="Horizontal" IsVisible="{Binding IsEmpty}">
             <Border Classes="chainLink">
-              <controls:ChainJunction Signal="{Binding Input}" LevelStyle="{Binding Display.LevelStyle}" InsertCommand="{Binding InsertAtJunctionCommand}" RouteCommand="{Binding RouteFromJunctionCommand}" />
+              <controls:ChainJunction Signal="{Binding Input}" LevelStyle="{Binding Display.LevelStyle}" InsertCommand="{Binding InsertAtJunctionCommand}" RouteCommand="{Binding RouteFromJunctionCommand}"
+                                      ClearAllClipsCommand="{Binding ClearAllClipsCommand}" />
             </Border>
             <Panel x:Name="EmptySlot" Classes="emptySlot" AutomationProperties.Name="Empty chain">
               <Rectangle Classes="slotOutline" />
@@ -272,26 +444,57 @@
                 <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" />
                 <TextBlock Classes="slotTitle" Text="{Binding EmptyText}" />
                 <TextBlock Classes="caption" Text="Drag one from the Browser, or select it there and press Return." TextWrapping="Wrap" TextAlignment="Center" />
-                <Button x:Name="BrowseInstrumentsButton" Classes="raised compact" Content="Browse Instruments" Command="{Binding BrowseInstrumentsCommand}"
-                        HorizontalAlignment="Center" AutomationProperties.Name="Browse instruments"
+                <!-- What an empty chain starts with: audio effects on Master, instruments on a track or rack. -->
+                <Button x:Name="BrowseEmptyChainButton" Classes="raised compact" Content="{Binding EmptyBrowseLabel}" Command="{Binding BrowseEmptyChainCommand}"
+                        HorizontalAlignment="Center" AutomationProperties.Name="{Binding EmptyBrowseLabel}"
                         ToolTip.Tip="Drag one from the Browser, or select it there and press Return."
                         AutomationProperties.HelpText="Drag one from the Browser, or select it there and press Return." />
               </StackPanel>
             </Panel>
           </StackPanel>
 
-          <!-- The point after the last device: a bare gap (its level is the Out card's), with the insertion + and routed tap. -->
-          <Border x:Name="TrailLink" Classes="chainLink trail">
-            <controls:ChainJunction Signal="{Binding LastJunction}" IsCompact="True" InsertCommand="{Binding InsertAtJunctionCommand}" RouteCommand="{Binding RouteFromJunctionCommand}" />
+          <!--
+            The point after the last device. Before an Out strip it is an ordinary seam: the chain's own level, before the
+            fader. Before the meter-only Out card it is a bare gap (its level is the card's), with the insertion + and tap.
+          -->
+          <Border x:Name="TrailLink" Classes="chainLink" Classes.trail="{Binding #OutMeterCard.IsVisible}">
+            <controls:ChainJunction LevelStyle="{Binding Display.LevelStyle}"
+                                    InsertCommand="{Binding InsertAtJunctionCommand}" RouteCommand="{Binding RouteFromJunctionCommand}"
+                                    IsCompact="{Binding #OutMeterCard.IsVisible}" ClearAllClipsCommand="{Binding ClearAllClipsCommand}" />
           </Border>
-          <!-- Output boundary: the Out card, titled with the track's destination ("Master"), what leaves the chain for it. -->
-          <Border Classes="chainNode output" ToolTip.Tip="{Binding OutputDetail, StringFormat='Chain output: everything the chain passes on, to {0}'}" AutomationProperties.Name="Chain output">
+          <!-- Output boundary, with an audio channel: that channel's strip, shared with the Mixer. -->
+          <Border x:Name="OutStripCard" Classes="chainNode output strip" AutomationProperties.Name="Chain output channel">
+            <Border.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                <Binding Path="OutStrip" Converter="{x:Static ObjectConverters.IsNotNull}" />
+                <Binding Path="OutMasterStrip" Converter="{x:Static ObjectConverters.IsNotNull}" />
+              </MultiBinding>
+            </Border.IsVisible>
+            <controls:DeviceCardPanel>
+              <Panel>
+                <ContentControl Content="{Binding OutStrip}" ContentTemplate="{StaticResource OutTrackStrip}"
+                                IsVisible="{Binding OutStrip, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <ContentControl Content="{Binding OutMasterStrip}" ContentTemplate="{StaticResource OutMasterStrip}"
+                                IsVisible="{Binding OutMasterStrip, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              </Panel>
+            </controls:DeviceCardPanel>
+          </Border>
+          <!-- Without one (MIDI tracks, rack chains): the Out card, titled with the destination, metering what leaves the chain. -->
+          <Border x:Name="OutMeterCard" Classes="chainNode output"
+                  ToolTip.Tip="{Binding OutputDetail, StringFormat='Chain output: everything the chain passes on, to {0}'}" AutomationProperties.Name="Chain output">
+            <Border.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="OutStrip" Converter="{x:Static ObjectConverters.IsNull}" />
+                <Binding Path="OutMasterStrip" Converter="{x:Static ObjectConverters.IsNull}" />
+              </MultiBinding>
+            </Border.IsVisible>
             <controls:DeviceCardPanel>
               <Grid RowDefinitions="Auto,*,Auto">
                 <Border Classes="outHeader">
                   <TextBlock x:Name="OutputText" Text="{Binding OutputText}" Classes="outTitle" Classes.unrouted="{Binding !IsRouted}" />
                 </Border>
-                <controls:ChainOutMeter Grid.Row="1" Classes="outMeter" Signal="{Binding OutputJunction}" LevelStyle="{Binding Display.LevelStyle}" AutomationProperties.Name="Chain output level" />
+                <controls:ChainOutMeter Grid.Row="1" Classes="outMeter" Signal="{Binding OutputJunction}" LevelStyle="{Binding Display.LevelStyle}"
+                                        ClearAllClipsCommand="{Binding ClearAllClipsCommand}" AutomationProperties.Name="Chain output level" />
                 <Border Grid.Row="2" Classes="outFoot" />
               </Grid>
             </controls:DeviceCardPanel>

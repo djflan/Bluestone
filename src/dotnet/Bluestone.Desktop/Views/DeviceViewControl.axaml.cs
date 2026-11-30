@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Bluestone.Desktop.Controls;
 using Bluestone.Presentation;
 
 namespace Bluestone.Desktop.Views;
@@ -26,6 +27,7 @@ public partial class DeviceViewControl : UserControl
         AddHandler(PointerPressedEvent, OnAnyPointerPressed, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, OnAnyPointerMoved, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, (_, _) => ClearPress(), RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnOutClipKeyDown, RoutingStrategies.Tunnel);
         ChainArea.AddHandler(DragDrop.DragEnterEvent, OnDragOver);
         ChainArea.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         ChainArea.AddHandler(DragDrop.DragLeaveEvent, (_, _) => HideDropFeedback());
@@ -40,6 +42,42 @@ public partial class DeviceViewControl : UserControl
     }
 
     private DeviceViewViewModel? ViewModel => DataContext as DeviceViewViewModel;
+
+    // The Out strip's focused clip lamp keeps the gestures its menu shows, as a seam does: Delete clears it, Alt+Delete
+    // clears every clip in the chain (Backspace, the Mac's delete key, alike). InputGesture on a MenuItem is only a label,
+    // and the lamp's own key handling takes Delete first, so this listens on the way down.
+    private void OnOutClipKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Delete or Key.Back)
+            || e.Source is not Button { DataContext: MixerMeterStripViewModel strip } lamp || !lamp.Classes.Contains("outClip"))
+        {
+            return;
+        }
+
+        var command = e.KeyModifiers switch
+        {
+            KeyModifiers.None => strip.ResetClipCommand,
+            KeyModifiers.Alt => ViewModel?.ClearAllClipsCommand,
+            _ => null,
+        };
+        if (command?.CanExecute(null) == true)
+        {
+            command.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    // The Out strip's clip menu: its "Clear All Clips in Chain" is the view's, not the strip's.
+    private void OnClipMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (sender is ContextMenu menu && ViewModel is { } vm)
+        {
+            foreach (var item in menu.Items.OfType<MenuItem>().Where(i => i.Classes.Contains("clearAllClips")))
+            {
+                item.Command = vm.ClearAllClipsCommand;
+            }
+        }
+    }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
@@ -113,6 +151,15 @@ public partial class DeviceViewControl : UserControl
         }
 
         vm.Activate();
+        if (ClipLamp.IsClearAll(e.KeyModifiers) && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
+            && e.Source is Visual lamp && lamp.GetSelfAndVisualAncestors().OfType<Button>().FirstOrDefault()?.Classes.Contains("outClip") == true)
+        {
+            // Alt-click on the Out strip's lit clip lamp clears every clip in the chain, as on the seams.
+            vm.ClearAllClipsCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Source is Visual pressed && pressed is not Controls.ChainJunction && !pressed.GetVisualAncestors().Any(a => a is Controls.ChainJunction)
             && TopLevel.GetTopLevel(this)?.FocusManager is { } focus && focus.GetFocusedElement() is Controls.ChainJunction)
         {

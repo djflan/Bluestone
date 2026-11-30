@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -97,13 +98,21 @@ public sealed class DeviceViewTests
         Assert.Equal("Master", output.Text);
         var inNode = input.TranslatePoint(default, deviceView)!.Value;
         var slotAt = slot.TranslatePoint(default, deviceView)!.Value;
-        var outNode = output.TranslatePoint(default, deviceView)!.Value;
+        // An audio track's chain ends in its channel's Out strip, which says where the channel goes in its footer.
+        var outCard = AppUnderTest.Within<Border>(deviceView, b => b.Name == "OutStripCard");
+        Assert.True(outCard.IsEffectivelyVisible);
+        Assert.False(AppUnderTest.Within<Border>(deviceView, b => b.Name == "OutMeterCard").IsVisible);
+        Assert.Contains(outCard.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "→ Master");
+        var outNode = outCard.TranslatePoint(default, deviceView)!.Value;
         Assert.True(inNode.X < slotAt.X && slotAt.X + slot.Bounds.Width < outNode.X, "IN, the empty slot, and OUT read left to right.");
 
         app.Session.Execute(GroupCommands.SetGroup(track.Id, group.Id, Signal.DeviceCatalog.BuiltIn.Lookup));
         app.Settle();
 
-        app.Click(AppUnderTest.Within<Button>(deviceView, b => b.Name == "BrowseInstrumentsButton"));
+        var browse = AppUnderTest.Within<Button>(deviceView, b => b.Name == "BrowseEmptyChainButton");
+        Assert.Equal("Browse Instruments", browse.Content);
+        Assert.Equal("Browse Instruments", AutomationProperties.GetName(browse));
+        app.Click(browse);
         Assert.True(app.ViewModel.Workspace.Browser.IsDocked);
         Assert.Equal(Presentation.BrowserCategory.Instruments, app.ViewModel.Browser.SelectedCategory.Category);
 
@@ -126,6 +135,155 @@ public sealed class DeviceViewTests
         Assert.DoesNotContain("dropTarget", slot.Classes);
         Assert.False(slot.IsEffectivelyVisible);
         app.SaveFrame("device-view-unrouted");
+    });
+
+    [Fact]
+    public Task TheOutStrips_ShowInMixer_ScrollsItsStripIntoSight_AndEveryMeterFollowsTheZeroDbNotchSetting() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync(new ProjectSession());
+        app.Window.Width = 1100;
+        app.Window.Height = 720;
+        for (var i = 0; i < 14; i++)
+        {
+            app.ViewModel.AddTrackCommand.Execute(null);
+        }
+
+        app.Settle();
+        var last = app.ViewModel.Tracks[^1];
+        app.ViewModel.Select(last);
+        app.Settle();
+        var deviceView = app.Find<ContentControl>("DockedDeviceView");
+        var outCard = AppUnderTest.Within<Border>(deviceView, b => b.Name == "OutStripCard");
+        var outMeter = outCard.GetVisualDescendants().OfType<LedLadderMeter>().Single();
+        Assert.True(outMeter.ShowZeroDbNotch);
+
+        // ↗ is the view model's command: it shows the Mixer and the strip scrolls into sight there, the last of many.
+        app.Click(outCard.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Show in Mixer"));
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        var mixer = AppUnderTest.Within<MixerConsoleView>(app.Window, _ => true);
+        var strips = mixer.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == "TrackStrips");
+        var scroller = strips.FindAncestorOfType<ScrollViewer>()!;
+        var strip = strips.ContainerFromItem(app.ViewModel.MixerConsole.Tracks.Single(t => t.Id == last.Id))!;
+        var at = strip.TranslatePoint(default, scroller)!.Value;
+        Assert.True(scroller.Offset.X > 0, "The Mixer scrolled.");
+        Assert.True(at.X >= 0 && at.X + strip.Bounds.Width <= scroller.Viewport.Width + 0.5, $"The strip is in sight (at {at.X}, viewport {scroller.Viewport.Width}).");
+
+        // The setting reaches every meter: the Mixer's strips (Master too) as well as the Out strip's.
+        var mixerMeters = mixer.GetVisualDescendants().OfType<LedLadderMeter>().ToList();
+        Assert.NotEmpty(mixerMeters);
+        Assert.All(mixerMeters, m => Assert.True(m.ShowZeroDbNotch));
+        app.ViewModel.Display.ShowZeroDbNotch = false;
+        app.Settle();
+        Assert.All(mixer.GetVisualDescendants().OfType<LedLadderMeter>(), m => Assert.False(m.ShowZeroDbNotch));
+        Assert.False(outMeter.ShowZeroDbNotch);
+        app.ViewModel.Display.ShowZeroDbNotch = true;
+        app.Settle();
+        Assert.True(outMeter.ShowZeroDbNotch);
+    });
+
+    [Fact]
+    public Task TheSeamBeforeOut_MetersTheChainsOutput_EvenWhenTheChainIsEmpty() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync(new ProjectSession());
+        app.ViewModel.AddTrackCommand.Execute(null);
+        app.Settle();
+        app.ViewModel.Select(app.ViewModel.Tracks[0]);
+        app.Settle();
+        var deviceView = app.Find<ContentControl>("DockedDeviceView");
+        var view = app.ViewModel.DeviceView!;
+        await AppUnderTest.WaitUntilAsync(() => view.OutStrip is not null, "the track's Out strip");
+        ChainJunction Trail() => AppUnderTest.Within<Border>(deviceView, b => b.Name == "TrailLink").GetVisualDescendants().OfType<ChainJunction>().Single();
+
+        // Empty, the chain's input is its output: the seam before the Out strip meters it, takes focus, and clears its clip.
+        Assert.True(view.IsEmpty);
+        var trail = Trail();
+        Assert.True(trail.IsEffectivelyVisible);
+        Assert.Same(view.Input, trail.Signal);
+        Assert.True(trail.Focusable);
+        view.Input.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() }, System.Diagnostics.Stopwatch.GetTimestamp());
+        app.Settle();
+        Assert.True(trail.Ladder.IsClipped);
+        Assert.True(trail.Focus(NavigationMethod.Tab));
+        app.Press(Key.Delete);
+        Assert.False(view.Input.Levels.Clipped);
+        Assert.Single(app.ViewModel.Tracks);
+
+        // With a device, it is that device's output.
+        view.InsertAt(0, Definition("Transpose"));
+        app.Settle();
+        Assert.Same(view.Devices[^1].Output, Trail().Signal);
+        Assert.Same(view.OutputJunction, Trail().Signal);
+    });
+
+    [Fact]
+    public Task TheOutStripsFocusedClipLamp_KeepsTheKeysItsMenuShows_OnATrackAndOnMaster() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync(new ProjectSession());
+        app.ViewModel.AddTrackCommand.Execute(null);
+        app.Settle();
+        app.ViewModel.Select(app.ViewModel.Tracks[0]);
+        app.Settle();
+        var deviceView = app.Find<ContentControl>("DockedDeviceView");
+        var reading = new Bluestone.Audio.MeterReading(0.4f, 0.4f, 0.2f, 0.2f);
+        app.ViewModel.MixerConsole.MeterSource = _ => reading;
+        var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        // An over on the channel, and one at the chain's input seam, then quiet again: both lamps stay lit.
+        void Clip()
+        {
+            reading = new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() };
+            app.ViewModel.MixerConsole.RefreshMeters(++timestamp);
+            app.ViewModel.DeviceView!.Input.Levels.Update(reading, timestamp);
+            reading = new Bluestone.Audio.MeterReading(0.4f, 0.4f, 0.2f, 0.2f);
+            app.ViewModel.MixerConsole.RefreshMeters(++timestamp);
+            app.ViewModel.OnFrame();
+            app.Settle();
+        }
+
+        Button FocusedLamp()
+        {
+            var lamp = deviceView.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("outClip") && b.IsEffectivelyVisible);
+            var menu = lamp.ContextMenu!.Items.OfType<MenuItem>().ToList();
+            Assert.Equal(new KeyGesture(Key.Delete), menu.Single(i => i.Header as string == "Clear Clip").InputGesture);
+            Assert.Equal(ClipLamp.ClearAllGesture, menu.Single(i => i.Classes.Contains("clearAllClips")).InputGesture);
+            Assert.True(lamp.Focus(NavigationMethod.Tab));
+            return lamp;
+        }
+
+        // A track: Delete clears its own lamp and leaves the seam's; Alt+Delete clears every lamp in the chain.
+        var view = app.ViewModel.DeviceView!;
+        await AppUnderTest.WaitUntilAsync(() => view.OutStrip is not null, "the track's Out strip");
+        Clip();
+        Assert.True(view.OutStrip!.IsClipped);
+        Assert.True(view.Input.Levels.Clipped);
+        FocusedLamp();
+        app.Press(Key.Delete);
+        Assert.False(view.OutStrip.IsClipped);
+        Assert.True(view.Input.Levels.Clipped);
+        Assert.Single(app.ViewModel.Tracks); // the window's Delete (delete the selection) does not take it
+        Clip();
+        FocusedLamp();
+        app.Press(Key.Delete, RawInputModifiers.Alt);
+        Assert.False(view.OutStrip.IsClipped);
+        Assert.False(view.Input.Levels.Clipped);
+
+        // Master's chain ends in the Master strip, whose lamp keeps the same keys (Backspace, the Mac's delete, alike).
+        app.ViewModel.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(() => app.ViewModel.DeviceView?.OutMasterStrip is not null, "the Master chain's Out strip");
+        view = app.ViewModel.DeviceView!;
+        Clip();
+        Assert.True(view.OutMasterStrip!.IsClipped);
+        Assert.True(view.Input.Levels.Clipped);
+        FocusedLamp();
+        app.Press(Key.Back);
+        Assert.False(view.OutMasterStrip.IsClipped);
+        Assert.True(view.Input.Levels.Clipped);
+        Clip();
+        FocusedLamp();
+        app.Press(Key.Back, RawInputModifiers.Alt);
+        Assert.False(view.OutMasterStrip.IsClipped);
+        Assert.False(view.Input.Levels.Clipped);
     });
 
     [Fact]
@@ -695,7 +853,7 @@ public sealed class DeviceViewTests
         var seam = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<ChainJunction>()
             .Single(s => s.Signal == view.Devices[1].Arriving);
         SetInternal(seam.Signal!, nameof(Bluestone.Presentation.JunctionSignal.CanCarryAudio), true);
-        seam.Signal!.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f), System.Diagnostics.Stopwatch.GetTimestamp());
+        seam.Signal!.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() }, System.Diagnostics.Stopwatch.GetTimestamp());
         app.Settle();
         Assert.True(seam.Ladder.IsClipped);
 
@@ -713,7 +871,7 @@ public sealed class DeviceViewTests
         var seam = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<ChainJunction>()
             .Single(s => s.Signal == view.Devices[1].Arriving);
         SetInternal(seam.Signal!, nameof(Bluestone.Presentation.JunctionSignal.CanCarryAudio), true);
-        seam.Signal!.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f), System.Diagnostics.Stopwatch.GetTimestamp());
+        seam.Signal!.Levels.Update(new Bluestone.Audio.MeterReading(1.2f, 1.1f, 0.6f, 0.5f) { LastOverTimestamp = System.Diagnostics.Stopwatch.GetTimestamp() }, System.Diagnostics.Stopwatch.GetTimestamp());
         app.Settle();
         Assert.Equal(0, FocusPixels(app, seam));
         Assert.Contains("clip latched", seam.Describe(), StringComparison.Ordinal);
@@ -840,7 +998,8 @@ public sealed class DeviceViewTests
         Assert.Equal(1, view.InsertionGap);
         Assert.True(seam.Focusable);
 
-        // An empty chain's trailing wire is only drawing: not a tab stop, and not in the automation tree.
+        // An empty MIDI chain's trailing wire, before the meter-only Out card, is only drawing: not a tab stop, and not in the
+        // automation tree (its input seam and the card show that signal). Before a channel strip it meters; see TheSeamBeforeOut_*.
         app.ViewModel.Select(app.ViewModel.Tracks[1]);
         app.Settle();
         var trail = app.Find<ContentControl>("DockedDeviceView").GetVisualDescendants().OfType<Border>().Single(b => b.Name == "TrailLink").GetVisualDescendants().OfType<ChainJunction>().Single();

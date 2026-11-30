@@ -28,6 +28,9 @@ destroy unrelated data such as XG SysEx or controllers.
   connections**. Loading one always creates new instances; moving a chain keeps its identity.
 - The built-in definitions (`BuiltInDevices`: Transpose, Event Filter, Arpeggiator, and the Note and Audio Receivers
   of ADR 0037) are domain data.
+  (Renamed: the Note and Audio Receivers are now the **Note Source** and **Audio Source**, with definition IDs
+  `bluestone.routing.note-source` and `bluestone.routing.audio-source`; their input port reads "From". No migration
+  of the earlier IDs is kept.)
 - A definition may declare **input ports** (`Inputs`) that connections end at (ADR 0023): a receiver's `receive`, a
   plugin's `sidechain`. A device with an event input gets what it receives added to what it puts out by the
   `ChainRunner`, which asks the evaluation (`IChainReceiver`) at that device, so a source earlier in the same chain is

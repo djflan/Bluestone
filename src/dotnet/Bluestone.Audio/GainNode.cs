@@ -1,7 +1,7 @@
 namespace Bluestone.Audio;
 
 /// <summary>
-/// Its input at a fixed gain: an Audio Receiver's level for what it brings into a chain (ADR 0037). The realizer keeps one
+/// Its input at a fixed gain: an Audio Source's level for what it brings into a chain (ADR 0037). The realizer keeps one
 /// per receiver across graphs, so the delay lines on its edges keep their audio; a gain change ramps over one block.
 /// </summary>
 public sealed class GainNode : AudioNode

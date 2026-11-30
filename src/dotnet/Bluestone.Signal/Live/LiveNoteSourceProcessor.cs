@@ -4,12 +4,12 @@ using Bluestone.Domain.Midi;
 namespace Bluestone.Signal.Live;
 
 /// <summary>
-/// The live form of <see cref="BuiltInDevices.NoteReceiver"/>: the track's own live events pass with Replace off and
+/// The live form of <see cref="BuiltInDevices.NoteSource"/>: the track's own live events pass with Replace off and
 /// stop with it on. Live input from the receiver's source is not brought in. A release always follows a note it let
 /// through, and a pedal-up a sustain or sostenuto pedal-down it let through, so switching Replace while a key or pedal is
 /// held never leaves a note sounding.
 /// </summary>
-public sealed class LiveNoteReceiverProcessor : ILiveProcessor
+public sealed class LiveNoteSourceProcessor : ILiveProcessor
 {
     private const int Sustain = 64;
     private const int Sostenuto = 66;

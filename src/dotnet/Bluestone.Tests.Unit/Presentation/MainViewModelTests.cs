@@ -767,7 +767,7 @@ public sealed class MainViewModelTests : IAsyncLifetime
         await TwoTracksAsync();
         var strip = _vm.DeviceView!;
         AddDevice("Arpeggiator");
-        AddDevice("Note Receiver");
+        AddDevice("Note Source");
         await Settle();
         var panel = strip.Devices[1];
         Assert.True(panel.IsReceiver);
@@ -875,10 +875,10 @@ public sealed class MainViewModelTests : IAsyncLifetime
         await Settle();
         Assert.False(strip.LastJunction!.IsRouted);
 
-        // Strings gets a Note Receiver fed from Piano's output.
+        // Strings gets a Note Source fed from Piano's output.
         _vm.Select(second);
         await Settle();
-        AddDevice("Note Receiver");
+        AddDevice("Note Source");
         await Settle();
         var receiver = _vm.DeviceView!.Devices[0].Receiver!;
         receiver.Picker.Open();
@@ -888,7 +888,7 @@ public sealed class MainViewModelTests : IAsyncLifetime
         _vm.Select(first);
         await Settle();
         Assert.True(strip.LastJunction!.IsRouted);
-        Assert.Contains("Note Receiver", strip.LastJunction.Routes, StringComparison.Ordinal);
+        Assert.Contains("Note Source", strip.LastJunction.Routes, StringComparison.Ordinal);
         Assert.False(strip.Input.IsRouted);
     }
 
@@ -898,7 +898,7 @@ public sealed class MainViewModelTests : IAsyncLifetime
         await TwoTracksAsync();
         var strip = _vm.DeviceView!;
         AddDevice("Arpeggiator");
-        AddDevice("Note Receiver");
+        AddDevice("Note Source");
         await Settle();
         var receiver = strip.Devices[1].Receiver!;
         receiver.Picker.Open();
@@ -935,8 +935,8 @@ public sealed class MainViewModelTests : IAsyncLifetime
     {
         await TwoTracksAsync();
         var strip = _vm.DeviceView!;
-        AddDevice("Note Receiver");
-        AddDevice("Note Receiver");
+        AddDevice("Note Source");
+        AddDevice("Note Source");
         await Settle();
         var firstId = strip.Devices[0].Id;
         var firstInput = strip.Devices[0].Receiver!;
@@ -1012,6 +1012,13 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.Equal(chain.Id.Value, view.Input.Key);
         Assert.True(view.Input.CanCarryNotes);
         Assert.False(output.CanCarryAudio);
+        Assert.Same(output, view.OutputJunction);
+        Assert.Null(view.OutStrip);
+
+        _vm.MixerConsole.ClipHold = ClipIndicatorHold.OneSecond;
+        _vm.OnFrame();
+        Assert.Equal(ClipIndicatorHold.OneSecond, view.Input.Levels.ClipHold);
+        Assert.Equal(ClipIndicatorHold.OneSecond, output.Levels.ClipHold);
 
         // An instrument track carries no audio here: its level stays at the floor even if the engine had one.
         levels[output.Key] = new Bluestone.Audio.MeterReading(0.5f, 0.5f, 0.25f, 0.25f);
@@ -1025,6 +1032,46 @@ public sealed class MainViewModelTests : IAsyncLifetime
         _vm.OnFrame();
         Assert.False(view.Input.NotesHeld);
         Assert.False(output.NotesHeld);
+
+        var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        var over = new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0) { LastOverTimestamp = timestamp };
+        view.Input.Levels.Update(over, timestamp);
+        output.Levels.Update(over, timestamp);
+        Assert.True(view.Input.Levels.Clipped);
+        Assert.True(output.Levels.Clipped);
+
+        view.ClearAllClipsCommand.Execute(null);
+
+        Assert.False(view.Input.Levels.Clipped);
+        Assert.False(output.Levels.Clipped);
+    }
+
+    [Fact]
+    public async Task AudioTrackDeviceView_UsesTheSharedPostFaderStrip_AndClearAllClipsResetsIt()
+    {
+        var track = Track.Create("Audio", TrackRole.Audio);
+        _session.Execute(ProjectCommands.AddTrack(track));
+        await Settle();
+        _vm.Select(_vm.Tracks.Single(row => row.Id == track.Id));
+        await Settle();
+
+        var view = _vm.DeviceView!;
+        var strip = Assert.Single(_vm.MixerConsole.Tracks);
+        Assert.Same(strip, view.OutStrip);
+        Assert.Same(view.Input, view.OutputJunction);
+        Assert.True(view.ClearAllClipsCommand.CanExecute(null));
+
+        var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        _vm.MixerConsole.MeterSource = _ => new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0) { LastOverTimestamp = timestamp };
+        _vm.MixerConsole.RefreshMeters(timestamp);
+        view.Input.Levels.Update(new Bluestone.Audio.MeterReading(1.1f, 1.1f, 0, 0) { LastOverTimestamp = timestamp }, timestamp);
+        Assert.True(strip.IsClipped);
+
+        view.ClearAllClipsCommand.Execute(null);
+
+        Assert.False(strip.IsClipped);
+        Assert.False(strip.Meter.Clipped);
+        Assert.False(view.Input.Levels.Clipped);
     }
 
     [Fact]
@@ -1096,6 +1143,7 @@ public sealed class MainViewModelTests : IAsyncLifetime
         var rack = Assert.Single(_session.Project.Chains, c => c.Owner.Kind == Bluestone.Domain.Devices.ChainOwnerKind.Rack);
         Assert.True(_vm.DeviceView!.IsEditingRack);
         Assert.True(_vm.DeviceView.IsLocked);
+        Assert.Null(_vm.DeviceView.OutStrip);
         Assert.Equal("Rack: Rack 1", _vm.DeviceView.Heading);
         Assert.Equal("Rack 1 output", _vm.Connections.Sources[0].Name);
 
@@ -1129,6 +1177,7 @@ public sealed class MainViewModelTests : IAsyncLifetime
 
         Assert.Equal(track.Id, row.Id);
         Assert.False(row.HasAudioStrip);
+        Assert.Null(_vm.DeviceView!.OutStrip);
         Assert.False(row.CanChooseOutput);
         Assert.NotNull(_vm.MixerConsole.Master);
 

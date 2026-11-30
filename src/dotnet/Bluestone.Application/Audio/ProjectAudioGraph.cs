@@ -131,6 +131,16 @@ public sealed class ProjectAudioGraph : IDisposable
     /// <summary>Applies mixer meter settings to the Master and current/future strips. Control thread only.</summary>
     public void SetMixerMeterSettings(MixerMeterSettings settings) => _realizer.SetMixerMeterSettings(settings);
 
+    // Names the empty Master's input junction, mixed with the project's ID so no two projects share its meter.
+    private static readonly Guid MasterInputJunction = new("4d617374-6572-496e-7075-740000000000");
+
+    /// <summary>
+    /// The junction key of <paramref name="project"/>'s Master input while the Master has no stored chain (no devices were
+    /// ever added): what the Master receives, before its fader. Scoped to the project, so a meter (and its held peak or
+    /// clip) never carries into another project. Once the chain exists, its input is keyed by the chain's ID like any other.
+    /// </summary>
+    public static Guid MasterInputJunctionOf(ProjectId project) => Builder.SyntheticKey(project.Value, MasterInputJunction, 4);
+
     /// <summary>A chain junction's meter (a chain's ID for its input, a device's for the point after it), once a graph has it. Any thread.</summary>
     public AudioMeter? JunctionMeterOf(Guid junction) => _realizer.JunctionMeterOf(junction);
 
@@ -258,6 +268,13 @@ public sealed class ProjectAudioGraph : IDisposable
                 {
                     _builder.ConnectToStrip(node, _stripIndex[track.Id]);
                 }
+
+                // A track with no stored chain (no devices yet) is its input alone: metered by the track's key, as the Device
+                // View keys it, so the seam before Out shows what reaches the strip. Its stored chain meters the same node.
+                if (project.ChainOf(track.Id) is null)
+                {
+                    _builder.AddMeterPoint(track.Id.Value, Start(track.Id));
+                }
             }
 
             // Internal connections are materialized at their junctions by Inputs/Sources; they never sum directly
@@ -306,6 +323,13 @@ public sealed class ProjectAudioGraph : IDisposable
                 {
                     _builder.ConnectToMaster(node);
                 }
+            }
+            else
+            {
+                // With no stored chain, strips go straight to the Master bus, so latency compensation is as it always was (a
+                // summing node there would take on a monitored path's exemption). The bus itself is metered, before the
+                // Master fader, so an empty Master Device View shows what arrives.
+                _builder.AddMasterBusMeterPoint(MasterInputJunctionOf(project.Id));
             }
 
             // Nodes of every device and track in the project are kept, even those this graph does not play.
@@ -404,7 +428,7 @@ public sealed class ProjectAudioGraph : IDisposable
             {
                 var device = chain.Devices[i];
                 var definition = device.IsBypassed ? null : devices.Find(device.Definition.Id);
-                if (definition?.Id == BuiltInDevices.AudioReceiver.Id)
+                if (definition?.Id == BuiltInDevices.AudioSource.Id)
                 {
                     audio = Receive(chain, points, i, device, audio);
                 }
@@ -457,7 +481,7 @@ public sealed class ProjectAudioGraph : IDisposable
             return points;
         }
 
-        // An Audio Receiver at chain index `at` (ADR 0037): what its input receives, at its gain, mixed with the chain's audio
+        // An Audio Source at chain index `at` (ADR 0037): what its input receives, at its gain, mixed with the chain's audio
         // or replacing it. A source earlier in the same chain is that junction's audio; validation keeps it earlier.
         private List<int> Receive(DeviceChain chain, List<int>[] points, int at, DeviceInstance device, List<int> audio)
         {
@@ -558,7 +582,7 @@ public sealed class ProjectAudioGraph : IDisposable
             return [input];
         }
 
-        private static Guid SyntheticKey(Guid project, Guid owner, byte purpose)
+        internal static Guid SyntheticKey(Guid project, Guid owner, byte purpose)
         {
             Span<byte> input = stackalloc byte[33];
             Span<byte> hash = stackalloc byte[32];
