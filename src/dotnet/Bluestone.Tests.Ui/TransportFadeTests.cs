@@ -261,6 +261,18 @@ public sealed class TransportFadeTests
         AssertDark(lamp);
     });
 
+    [Fact]
+    public Task InputActivityLamp_LightsInItsOwnMidiColorNotTheAccent() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+        var lamp = app.Find<LedFade>("InputActivityLamp");
+        var lit = Assert.Single(lamp.GetVisualDescendants().OfType<PathIcon>(), icon => icon.Classes.Contains("lit"));
+        var midi = (Color)Avalonia.Application.Current!.FindResource("Transport.MidiLampColor")!;
+
+        Assert.Equal(midi, Assert.IsAssignableFrom<ISolidColorBrush>(lit.Foreground).Color);
+        Assert.NotEqual((Color)Avalonia.Application.Current!.FindResource("Accent.Color")!, midi);
+    });
+
     private static readonly bool[] OffOnOff = [false, true, false];
 
     public static TheoryData<string> Faces => ["play", "record", "cycle", "mode text"];

@@ -13,6 +13,7 @@ public sealed class GlowEffects : INotifyPropertyChanged
     private const double BlurRadius = 8;
     private const double AccentOpacity = 0.55;
     private const double RecordOpacity = 0.6;
+    private const double MidiLampOpacity = 0.55;
 
     private GlowEffects() => Refresh();
 
@@ -24,14 +25,19 @@ public sealed class GlowEffects : INotifyPropertyChanged
     /// <summary>The glow of the lit record glyph.</summary>
     public IEffect? Record { get; private set; }
 
+    /// <summary>The glow of the lit MIDI input lamp.</summary>
+    public IEffect? MidiLamp { get; private set; }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     internal void Refresh()
     {
         Accent = Create(Palette.Accent, AccentOpacity);
         Record = Create(Palette.Record, RecordOpacity);
+        MidiLamp = Create(Palette.MidiLamp, MidiLampOpacity);
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Accent)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Record)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MidiLamp)));
     }
 
     private static ImmutableDropShadowEffect? Create(Color color, double opacity)

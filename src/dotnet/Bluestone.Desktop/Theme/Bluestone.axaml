@@ -1275,8 +1275,8 @@
     <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
   </Style>
   <Style Selector="Border.inputActivity controls|LedFade > PathIcon.lit">
-    <Setter Property="Foreground" Value="{StaticResource Transport.InputActive}" />
-    <Setter Property="Effect" Value="{Binding Accent, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+    <Setter Property="Foreground" Value="{StaticResource Transport.MidiLamp}" />
+    <Setter Property="Effect" Value="{Binding MidiLamp, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
   </Style>
   <Style Selector="Border.transportBar ToggleButton.mode.countingIn controls|LedFade > PathIcon,
                    Border.transportBar ToggleButton.mode.countingIn controls|LedFade > PathIcon.lit">

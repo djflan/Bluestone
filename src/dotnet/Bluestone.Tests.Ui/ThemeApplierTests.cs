@@ -62,6 +62,7 @@ public sealed partial class ThemeApplierTests : IDisposable
         ("Selection", "Lane.SelectionColor"),
         ("Playhead", "Lane.PlayheadColor"),
         ("Cycle", "Transport.CycleColor"),
+        ("MidiLamp", "Transport.MidiLampColor"),
         ("Record", "State.ErrorColor"),
         ("Focus", "State.FocusColor"),
         ("Field", "Surface.FieldColor"),

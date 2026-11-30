@@ -43,6 +43,7 @@ internal static class Palette
     public static readonly Color Selection = Token("Lane.SelectionColor");
     public static readonly Color Playhead = Token("Lane.PlayheadColor");
     public static readonly Color Cycle = Token("Transport.CycleColor");
+    public static readonly Color MidiLamp = Token("Transport.MidiLampColor");
     public static readonly Color Record = Token("State.ErrorColor");
     public static readonly Color Focus = Token("State.FocusColor");
     public static readonly Color Field = Token("Surface.FieldColor");

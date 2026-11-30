@@ -88,7 +88,7 @@ Color is reserved for meaning. Every hue on screen answers "what does this tell 
 | Signal | `Signal.Note`, `Signal.Instrument`, `Signal.Audio`, `Signal.Other` | What a device works on |
 | Track | the track colors (`Track.Swatch1Color` to `Track.Swatch8Color`) | Which track something belongs to |
 | State | `State.Warning`, `State.Error`, `State.Success`, `State.Offline` | Health and problems, always with words or a glyph |
-| Transport | `Key.Record.Face`, `Key.Cycle.Face`, `Track.Mute`, `Track.Solo` | Record, loop, mute, and solo: the colors musicians already know |
+| Transport | `Key.Record.Face`, `Key.Cycle.Face`, `Track.Mute`, `Track.Solo`, `Transport.MidiLamp` | Record, loop, mute, and solo: the colors musicians already know; amber for incoming MIDI |
 | Level | the theme's meter gradients; `Console.Clip` | Signal level, low to high; the clip lamp is one fixed color, never part of a gradient |
 | Text | `Text.Primary`, `Text.Secondary`, `Text.Muted`, `Text.Disabled` | Hierarchy: primary content, supporting labels, optional detail, unavailable |
 
@@ -175,7 +175,9 @@ Lit things behave like real light, restrained and purposeful.
   - **Lamps.** Play becomes Stop in the same target while playing, recording, or counting in. Record glows red during
     count-in and recording. Go to start, back one bar, and forward one bar are permanent lamps. A momentary lamp
     lights on hover or press; a mode lamp stays lit while its mode is on. Loop, metronome, Pre (count-in), and the
-    computer keyboard are small illuminated icons in the same unit. The MIDI input light is status-only, not a mode.
+    computer keyboard are small illuminated icons in the same unit. The MIDI input light is status-only, not a mode:
+    an unframed lamp that lights amber (`Transport.MidiLamp`, shipped equal to `Signal.Note`) on incoming MIDI, so it
+    never reads as a cyan mode lamp.
     Every lamp keeps its focus-visible feedback.
   - **Readouts and editing.** Tempo sits above the time signature, both left-aligned, in one shared edit target. Activating it opens
     labeled tempo/meter fields; Enter commits, Escape cancels, and keyboard focus returns to the target. Loop-range

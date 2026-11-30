@@ -204,8 +204,8 @@
   <Color x:Key="Transport.KeysForegroundColor">#3CCBF4</Color>
   <Color x:Key="Transport.KeysEdgeColor">#07090C</Color>
   <Color x:Key="Transport.KeysIdleColor">#1C2A30</Color>
-  <Color x:Key="Transport.InputIdleColor">#1C2A30</Color>
-  <Color x:Key="Transport.InputActiveColor">#3CCBF4</Color>
+  <!-- The transport's MIDI input lamp: its own amber (shipped equal to Signal.Note), so incoming MIDI never reads as a cyan mode lamp. -->
+  <Color x:Key="Transport.MidiLampColor">#D7A24A</Color>
   <Color x:Key="Track.OfflineColor">#9A6B6D</Color>
   <Color x:Key="Track.SoloForegroundColor">#2A2300</Color>
   <Color x:Key="Track.ArmIdleColor">#A0A4AB</Color>
@@ -329,8 +329,7 @@
   <SolidColorBrush x:Key="Transport.KeysForeground" Color="{StaticResource Transport.KeysForegroundColor}" />
   <SolidColorBrush x:Key="Transport.KeysEdge" Color="{StaticResource Transport.KeysEdgeColor}" />
   <SolidColorBrush x:Key="Transport.KeysIdle" Color="{StaticResource Transport.KeysIdleColor}" />
-  <SolidColorBrush x:Key="Transport.InputIdle" Color="{StaticResource Transport.InputIdleColor}" />
-  <SolidColorBrush x:Key="Transport.InputActive" Color="{StaticResource Transport.InputActiveColor}" />
+  <SolidColorBrush x:Key="Transport.MidiLamp" Color="{StaticResource Transport.MidiLampColor}" />
   <SolidColorBrush x:Key="Track.Offline" Color="{StaticResource Track.OfflineColor}" />
   <SolidColorBrush x:Key="Track.SoloForeground" Color="{StaticResource Track.SoloForegroundColor}" />
   <SolidColorBrush x:Key="Track.ArmIdle" Color="{StaticResource Track.ArmIdleColor}" />
