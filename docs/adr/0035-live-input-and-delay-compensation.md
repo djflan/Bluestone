@@ -115,14 +115,13 @@ built-in devices, and plugin delay compensation, in scope for this epic.
 - **Low-latency monitoring** (an Audio setting, off by default, as in other hosts): the plugin instrument the
   monitored track plays live (and the plugin effects after it) is not delayed for compensation anywhere on its way to
   the master, and does not hold the others back, so it is heard after its own latency. A mixer channel, bus, or
-  return it passes through cannot delay its output without delaying the instrument, so it delays its other inputs to
-  account for downstream latency on the way in (`LatencyCompensationTests.AMonitoredInstrument_Through*`). This also
-  applies to summing nodes such as a Master chain input. If that mixed signal branches to the Master over paths with
-  different latencies, however, its playback cannot be aligned on every branch by that one input delay: an offline
-  100-frame send probe showed a 100-frame difference between the branches, both before and after this change.
-  Audio that goes through the same plugin
-  effects as the instrument is early with it. The instrument's own playback is early against the other tracks by
-  the compensation it skips, while it is monitored. Recording is not affected: it uses input timestamps.
+  return it passes through cannot delay its output without delaying the instrument, so it delays its other inputs on
+  the way in (`LatencyCompensationTests.AMonitoredInstrument_Through*`). This does not correctly handle every mixed
+  route: with a Master chain, other playback paths can lose compensation; unequal dry and send paths can also remain
+  misaligned. Both were reproduced offline and remain open in [#147](https://github.com/djflan/Bluestone/issues/147).
+  Audio that goes through the same plugin effects as the instrument is early with it. The instrument's own playback is
+  early against the other tracks by the compensation it skips, while it is monitored. Recording is not affected: it
+  uses input timestamps.
   (Before 2026-10-11 the channel after the instrument delayed its output to the graph's latency, so the monitored
   instrument was heard later than without monitoring.)
 

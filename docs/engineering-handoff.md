@@ -22,7 +22,7 @@ architecture (ADRs 0021 to 0029), then the audio engine and plugins (ADRs 0030 t
 | Group tracks: mute/solo reach members, joining routes into the group, folding saved (ADR 0030) | Done, tested; headless UI test |
 | Hardware parameter automation: profile parameter maps → CC, RPN, NRPN, SysEx with checksums, thinning, chase (ADR 0031) | Done, tested; not verified on hardware |
 | Audio engine: cpal output in Rust, render graph in C# behind a render-ahead ring, WAVE/AIFF clips with SRC and disk streaming, track-owned strips, Effect returns, Group buses, Master chain and meters (ADRs 0032, 0050), clip gain and fades, device-loss fallback, one transport | Existing Core Audio/WASAPI/ASIO evidence is recorded in ADRs 0032/0049; the professional mixer has no physical audio verification recorded here |
-| Live input through every device on the live route (built-in, plugin MIDI effects, plugin instruments), live render-ahead queue, plugin delay compensation across the graph (ADR 0035) | Done, tested sample-accurately; latency measured on macOS and through Windows WinMM software loopback (Windows result misses target) |
+| Live input through every device on the live route (built-in, plugin MIDI effects, plugin instruments), live render-ahead queue, plugin delay compensation across the graph (ADR 0035) | Tested sample-accurately for covered paths; low-latency monitoring has known alignment limitations ([#147](https://github.com/djflan/Bluestone/issues/147)). Latency measured on macOS and through Windows WinMM software loopback (Windows result misses target) |
 | Engine process: MIDI playback, endpoints, live input and thru, the audio device rendering in the callback, the graph, clips, meters, and the plugin data plane in a NativeAOT C# process with its own protocol and supervisor; depth 1 for the monitored plugin instrument; real-time plugin worker threads (ADRs 0043, 0044) | Done; default on macOS. Windows x64 WinMM live input and WASAPI were measured through software loopback; live added latency missed target. Linux NativeAOT allocation checks passed in a container, not on devices; the engine remains opt-in (`BLUESTONE_ENGINE=1`) on Windows and Linux |
 | Third-party plugins: VST 3 and CLAP through a Rust host in the worker; scanning, parameters, state, processing, editors, crash recovery (ADR 0033) | Done; CI runs Rust test plugins on all platforms; installed CLAP processing and Pro-Q 3/Surge XT editors tested on native Windows and macOS |
 | Plugin hosting modes: together, by manufacturer, by plugin (default), individually; per-plugin override; crash blast radius and counts (ADR 0034) | Done, tested with real workers |
@@ -251,10 +251,10 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
    Nested effect chains with their own pre-fader and post-fader sections are also a deferred direction, not part of the
    current chain contract or the Out boundary recorded in ADR 0055. The metronome currently joins after the Master
    chain and its input meter, so neither includes the click; deciding whether to route it through the chain is deferred.
-   With low-latency monitoring on, playback mixed with live audio before branching to paths of different latencies can
-   be misaligned between those branches; an offline probe reproduced a 100-frame difference with a 100-frame send.
-   This also occurred before the current change, though which branch aligned changed. Per-branch compensation remains
-   unresolved; hardware behavior has not been measured.
+   With low-latency monitoring on, a stored Master chain can cause other playback paths to lose compensation. Playback
+   mixed with live audio before branching to paths of different latencies can also be misaligned between those branches.
+   Offline probes reproduced both pre-existing issues; hardware behavior has not been measured. The requested monitoring
+   modes and a safe compensation design are tracked in [#147](https://github.com/djflan/Bluestone/issues/147).
 7. **Professional mixer (ADR 0050, PR #95), deferred or not built:** per-strip width and spectrum analysis views
    (they need analysis DSP; collapsed must mean no analysis runs and no reserved space);
    Ctrl+Left/Right jumps between strips; arming MIDI-only tracks from the mixer and reviewing MIDI-only mute and solo

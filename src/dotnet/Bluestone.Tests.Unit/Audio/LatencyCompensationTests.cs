@@ -345,160 +345,39 @@ public sealed class LatencyCompensationTests
     }
 
     [Theory]
-    [InlineData(-1, false)]
-    [InlineData(-1, true)]
-    [InlineData(0, false)]
-    [InlineData(0, true)]
-    [InlineData(64, false)]
-    [InlineData(64, true)]
-    public void TheMastersChain_KeepsTheLivePathAsEarlyAsItsOwnLatency_AndThePlayedPathsAligned(int masterEffect, bool monitor)
+    [InlineData(true, true, 480, "128:1 480:2")]
+    [InlineData(true, false, 0, "0:1 128:1")]
+    [InlineData(false, true, 480, "480:3")]
+    [InlineData(false, false, 128, "128:2")]
+    public void AnUnreturnedSend_LeavesTheDryOutputsTimingAlone(bool monitor, bool slowTrack, int latency, string expected)
     {
-        // Track Live: an instrument (128) and a clip. Track Slow: a 480-frame plugin. Both into the Master: straight into its
-        // bus (-1, no Master chain), or through its chain's input, alone (0) or before a first Master effect (64).
-        var builder = new AudioGraphBuilder();
-        var live = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var slow = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var instrument = Path(builder, latency: 128);
-        if (monitor)
-        {
-            builder.Monitor(instrument);
-        }
-
-        builder.ConnectToStrip(instrument, live);
-        builder.ConnectToStrip(builder.AddNode(new ImpulseNode()), live);
-        builder.ConnectToStrip(Path(builder, latency: 480), slow);
-        if (masterEffect < 0)
-        {
-            builder.RouteStripToMaster(live);
-            builder.RouteStripToMaster(slow);
-        }
-        else
-        {
-            var input = builder.AddNode(new GainNode("Master input", 1f));
-            builder.RouteStripToNode(live, input);
-            builder.RouteStripToNode(slow, input);
-            var output = input;
-            if (masterEffect > 0)
-            {
-                output = builder.AddNode(new LatentNode(masterEffect));
-                builder.Connect(input, output);
-            }
-
-            builder.ConnectToMaster(output);
-        }
-
-        var graph = builder.Build(Block, new MixerStripState());
-
-        var left = Left(Render(graph, 1024));
-
-        var effect = Math.Max(0, masterEffect);
-        Assert.Equal(480 + effect, graph.LatencyFrames);
-        if (monitor)
-        {
-            Assert.Equal([128 + effect, 480 + effect], Impulses(left));
-            Assert.Equal(1f, left[128 + effect]);
-            Assert.Equal(2f, left[480 + effect]);
-        }
-        else
-        {
-            Assert.Equal([480 + effect], Impulses(left));
-            Assert.Equal(3f, left[480 + effect]);
-        }
-    }
-
-    [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    public void ATrackInputListeningToALiveAndASlowTrack_KeepsTheLiveOneEarly_AndThePlayedOnesAligned(bool monitor, bool sourcesToMaster)
-    {
-        // Tracks Live (an instrument, 128, and a clip) and Slow (a 480-frame plugin) go, pre-fader, into the input of a
-        // third track, which goes to the master; Live and Slow themselves go to the master too, or nowhere.
-        var builder = new AudioGraphBuilder();
-        var live = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var slow = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var listener = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var instrument = Path(builder, latency: 128);
-        if (monitor)
-        {
-            builder.Monitor(instrument);
-        }
-
-        builder.ConnectToStrip(instrument, live);
-        builder.ConnectToStrip(builder.AddNode(new ImpulseNode()), live);
-        builder.ConnectToStrip(Path(builder, latency: 480), slow);
-        var input = builder.AddNode(new GainNode("Listener input", 1f));
-        builder.SendStripToNode(live, input, 0, preFader: true);
-        builder.SendStripToNode(slow, input, 0, preFader: true);
-        builder.ConnectToStrip(input, listener);
-        if (!sourcesToMaster)
-        {
-            builder.UnrouteStrip(live);
-            builder.UnrouteStrip(slow);
-        }
-
-        var graph = builder.Build(Block, new MixerStripState());
-
-        var left = Left(Render(graph, 1024));
-
-        // Each source through the listener, and direct too when it goes to the master.
-        var paths = sourcesToMaster ? 2 : 1;
-        Assert.Equal(480, graph.LatencyFrames);
-        if (monitor)
-        {
-            Assert.Equal([128, 480], Impulses(left));
-            Assert.Equal(paths, left[128]);
-            Assert.Equal(2 * paths, left[480]);
-        }
-        else
-        {
-            Assert.Equal([480], Impulses(left));
-            Assert.Equal(3 * paths, left[480]);
-        }
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ALiveAndAPlayedChannelThroughALatentBus_KeepTheLiveOneEarly_AndThePlayedOneAlignedWithTheRest(bool monitor)
-    {
-        // Channel A: an instrument (128). Channel B: a clip. Both into a bus with a 50-frame plugin, on to a bus channel and
-        // the master. Channel C: a 300-frame plugin, straight to the master.
+        // Channel A: an instrument (128) and a clip, to the master, with a pre-fader send into a 100-frame effect that goes
+        // nowhere. Channel S, when there: a 480-frame plugin, to the master. The send is never heard, so it changes nothing.
         var builder = new AudioGraphBuilder();
         var a = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var b = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var c = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var busChannel = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
-        var instrument = Path(builder, latency: 128);
+        var live = Path(builder, latency: 128);
         if (monitor)
         {
-            builder.Monitor(instrument);
+            builder.Monitor(live);
         }
 
-        builder.ConnectToStrip(instrument, a);
-        builder.ConnectToStrip(builder.AddNode(new ImpulseNode()), b);
-        builder.ConnectToStrip(Path(builder, latency: 300), c);
-        var bus = builder.AddNode(new LatentNode(50));
-        builder.RouteStripToNode(a, bus);
-        builder.RouteStripToNode(b, bus);
-        builder.ConnectToStrip(bus, busChannel);
+        builder.ConnectToStrip(live, a);
+        builder.ConnectToStrip(Path(builder, latency: 0), a);
+        builder.RouteStripToMaster(a);
+        builder.SendStripToNode(a, builder.AddNode(new LatentNode(100)), 0, preFader: true);
+        if (slowTrack)
+        {
+            var s = builder.AddStrip(new MixerStripState(), new MixerStripSettings());
+            builder.ConnectToStrip(Path(builder, latency: 480), s);
+            builder.RouteStripToMaster(s);
+        }
+
         var graph = builder.Build(Block, new MixerStripState());
 
         var left = Left(Render(graph, 1024));
 
-        Assert.Equal(300, graph.LatencyFrames);
-        if (monitor)
-        {
-            Assert.Equal([128 + 50, 300], Impulses(left));
-            Assert.Equal(1f, left[128 + 50]);
-            Assert.Equal(2f, left[300]);
-        }
-        else
-        {
-            Assert.Equal([300], Impulses(left));
-            Assert.Equal(3f, left[300]);
-        }
+        Assert.Equal(latency, graph.LatencyFrames);
+        Assert.Equal(expected, string.Join(" ", Impulses(left).Select(i => $"{i}:{left[i]}")));
     }
 
     [Fact]

@@ -524,13 +524,14 @@ intended to be app-wide; their persistence is not yet implemented.
 
 ### Delay compensation
 
-Every path through the render graph is delay-compensated (ADR 0035). A node's output lags by its own
+With low-latency monitoring off, paths through the render graph are delay-compensated (ADR 0035). A node's output lags by its own
 latency (for a plugin, its pipelining plus the plugin's reported latency; 0 for clips) plus its slowest
 input's. At every summing point (a node's input, a track/Group/Effect strip, the Master, through outputs and sends)
 faster arrivals are delayed to match, by delay lines kept across graph rebuilds. The engine renders the
 master's latency ahead of the transport, so audio, plugin instruments, and external MIDI line up. A plugin
 that reports a new latency gets the graph rebuilt. With low-latency monitoring (Audio Settings), the
-instrument played live skips its compensation delay.
+instrument played live skips its compensation delay. Mixed live and playback paths have known alignment limitations,
+including with a Master chain and unequal branches; see [#147](https://github.com/djflan/Bluestone/issues/147).
 
 ### Live input
 
