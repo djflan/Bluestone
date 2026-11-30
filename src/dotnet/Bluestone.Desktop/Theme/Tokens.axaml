@@ -191,21 +191,24 @@
   <Color x:Key="Control.DangerBorderColor">#6B2C2F</Color>
   <Color x:Key="Control.DangerForegroundColor">#E8797C</Color>
   <Color x:Key="Control.PanicColor">#E07A7D</Color>
-  <Color x:Key="Transport.PlayColor">#1A3A44</Color>
   <Color x:Key="Transport.PlayForegroundColor">#3CCBF4</Color>
-  <Color x:Key="Transport.RecordColor">#4A1C1F</Color>
   <Color x:Key="Transport.RecordIdleColor">#D9484D</Color>
   <Color x:Key="Transport.RecordForegroundColor">#E5484D</Color>
   <Color x:Key="Transport.CycleOnColor">#1A3A44</Color>
   <Color x:Key="Transport.CycleForegroundColor">#3CCBF4</Color>
   <Color x:Key="Transport.ModeForegroundColor">#3CCBF4</Color>
-  <Color x:Key="Transport.LampOnEdgeColor">#244955</Color>
   <Color x:Key="Transport.KeysColor">#1A3A44</Color>
   <Color x:Key="Transport.KeysForegroundColor">#3CCBF4</Color>
   <Color x:Key="Transport.KeysEdgeColor">#07090C</Color>
   <Color x:Key="Transport.KeysIdleColor">#1C2A30</Color>
   <!-- The transport's MIDI input lamp: its own amber (shipped equal to Signal.Note), so incoming MIDI never reads as a cyan mode lamp. -->
   <Color x:Key="Transport.MidiLampColor">#D7A24A</Color>
+  <!-- How bright the transport lamps' LED light is (LedLight intensity; a lit key is 0.9): a line glyph lights less of its
+       lens than a solid one, and the beat trail glows less than the current beat. -->
+  <x:Double x:Key="Lamp.LineLight">0.45</x:Double>
+  <x:Double x:Key="Lamp.SolidLight">0.8</x:Double>
+  <x:Double x:Key="Transport.BeatLight">0.9</x:Double>
+  <x:Double x:Key="Transport.PastBeatLight">0.4</x:Double>
   <Color x:Key="Track.OfflineColor">#9A6B6D</Color>
   <Color x:Key="Track.SoloForegroundColor">#2A2300</Color>
   <Color x:Key="Track.ArmIdleColor">#A0A4AB</Color>
@@ -316,15 +319,12 @@
   <SolidColorBrush x:Key="Control.DangerBorder" Color="{StaticResource Control.DangerBorderColor}" />
   <SolidColorBrush x:Key="Control.DangerForeground" Color="{StaticResource Control.DangerForegroundColor}" />
   <SolidColorBrush x:Key="Control.Panic" Color="{StaticResource Control.PanicColor}" />
-  <SolidColorBrush x:Key="Transport.Play" Color="{StaticResource Transport.PlayColor}" />
   <SolidColorBrush x:Key="Transport.PlayForeground" Color="{StaticResource Transport.PlayForegroundColor}" />
-  <SolidColorBrush x:Key="Transport.Record" Color="{StaticResource Transport.RecordColor}" />
   <SolidColorBrush x:Key="Transport.RecordIdle" Color="{StaticResource Transport.RecordIdleColor}" />
   <SolidColorBrush x:Key="Transport.RecordForeground" Color="{StaticResource Transport.RecordForegroundColor}" />
   <SolidColorBrush x:Key="Transport.CycleOn" Color="{StaticResource Transport.CycleOnColor}" />
   <SolidColorBrush x:Key="Transport.CycleForeground" Color="{StaticResource Transport.CycleForegroundColor}" />
   <SolidColorBrush x:Key="Transport.ModeForeground" Color="{StaticResource Transport.ModeForegroundColor}" />
-  <SolidColorBrush x:Key="Transport.LampOnEdge" Color="{StaticResource Transport.LampOnEdgeColor}" />
   <SolidColorBrush x:Key="Transport.Keys" Color="{StaticResource Transport.KeysColor}" />
   <SolidColorBrush x:Key="Transport.KeysForeground" Color="{StaticResource Transport.KeysForegroundColor}" />
   <SolidColorBrush x:Key="Transport.KeysEdge" Color="{StaticResource Transport.KeysEdgeColor}" />
@@ -631,4 +631,6 @@
   <sys:TimeSpan x:Key="Motion.Normal">0:0:0.16</sys:TimeSpan>
   <!-- A note lamp lets go softly (an eased LED fade, as every LED's), so short notes still read as a pulse. -->
   <sys:TimeSpan x:Key="Motion.LampRelease">0:0:0.14</sys:TimeSpan>
+  <!-- How long a momentary lamp (the transport's locate keys) holds its light after a click, fading out. -->
+  <sys:TimeSpan x:Key="Motion.ActionFlash">0:0:0.3</sys:TimeSpan>
 </ResourceDictionary>

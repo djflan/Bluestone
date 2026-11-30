@@ -476,8 +476,7 @@ public sealed class WorkspaceShowcaseTests
 
         var segments = app.Find<ItemsControl>("BeatSegments")
             .GetVisualDescendants()
-            .OfType<Border>()
-            .Where(b => b.Classes.Contains("beatSegment"))
+            .OfType<LedBar>()
             .ToList();
         var expectedSegments = Math.Min(16, beats);
         Assert.Equal(expectedSegments, segments.Count);

@@ -273,6 +273,121 @@ public sealed class TransportFadeTests
         Assert.NotEqual((Color)Avalonia.Application.Current!.FindResource("Accent.Color")!, midi);
     });
 
+    // The transport's lamps and beat bars light like the meters' and keys' LEDs (LedLight's spill and bloom), each in its
+    // own colour; unlit, or with the glow off, they throw none.
+    [Fact]
+    public Task TransportLampsAndBeatBars_ThrowLedLight_OnlyWhileLitAndTheGlowIsOn() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+        var loop = FadeIn(Toggle(app, "Loop"));
+        var record = FadeIn(app.Find<ToggleButton>("RecordButton"));
+        var midi = app.Find<LedFade>("InputActivityLamp");
+        var beat = Assert.Single(app.Find<ItemsControl>("BeatSegments").GetVisualDescendants().OfType<LedBar>(), b => b.Classes.Contains("current"));
+        Color Token(string key) => (Color)Avalonia.Application.Current!.FindResource(key)!;
+        Assert.Equal(Token("Accent.Color"), loop.LightColor);
+        Assert.Equal(Token("Transport.RecordForegroundColor"), record.LightColor);
+        Assert.Equal(Token("Transport.MidiLampColor"), midi.LightColor);
+        Assert.Equal(Token("Transport.PlayForegroundColor"), beat.LightColor);
+        // The strip the beat bars sit in must not cut their light off at its edges.
+        Assert.False(app.Find<ItemsControl>("BeatSegments").ClipToBounds);
+
+        Draw(loop);
+        Assert.Null(loop.DrawnLight);
+        try
+        {
+            app.ViewModel.Loop.ToggleCommand.Execute(null);
+            midi.IsLit = true;
+            app.Settle();
+            foreach (var lamp in new Control[] { loop, midi, beat })
+            {
+                Draw(lamp);
+                Assert.NotNull(lamp is LedFade fade ? fade.DrawnLight : ((LedBar)lamp).DrawnLight);
+            }
+
+            Desktop.Theme.Glow.Use(false, 1);
+            Draw(loop);
+            Draw(beat);
+            Assert.Null(loop.DrawnLight);
+            Assert.Null(beat.DrawnLight);
+        }
+        finally
+        {
+            Desktop.Theme.Glow.Use(true, 1);
+        }
+
+        static void Draw(Control lamp)
+        {
+            using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(Math.Max(1, (int)lamp.Bounds.Width), Math.Max(1, (int)lamp.Bounds.Height)));
+            using var context = bitmap.CreateDrawingContext();
+            lamp.Render(context);
+        }
+    });
+
+    // Go to start sits just left of Play; a click lights it at once and it holds the light a moment after release.
+    [Fact]
+    public Task GoToStart_SitsLeftOfPlay_AndFlashesLitWhenClicked() => HeadlessApp.RunAsync(async () =>
+    {
+        using var clock = new ManualLedClock();
+        await using var app = await AppUnderTest.OpenAsync();
+        Motion(fade: true, reduce: false);
+        var start = AppUnderTest.Within<Button>(app.Find<Border>("TransportBar"), b => AutomationProperties.GetName(b) == "Go to start");
+        var play = app.Find<ToggleButton>("PlayStopButton");
+        var group = Assert.IsType<StackPanel>(play.Parent);
+        Assert.Equal(group.Children.IndexOf(play) - 1, group.Children.IndexOf(start));
+        Assert.True(app.InWindow(start, default).X < app.InWindow(play, default).X);
+
+        var fade = FadeIn(start);
+        Assert.Equal(TimeSpan.FromMilliseconds(300), fade.FadeDuration);
+        AssertDark(fade);
+        var centre = app.InWindow(start, new Point(start.Bounds.Width / 2, start.Bounds.Height / 2));
+        clock.Time = 1000;
+        app.Window.MouseDown(centre, MouseButton.Left);
+        AssertLit(fade);
+        app.Window.MouseUp(centre, MouseButton.Left);
+        clock.Frame(1150);
+        Assert.True(fade.Children[1].IsVisible);
+        Assert.Equal(0.25, fade.Lamp.Level(0), 6);
+        clock.Frame(1300);
+        AssertDark(fade);
+    });
+
+    [Fact]
+    public Task TransportButtons_AreUnframedLamps_IdleLitAndDisabled() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+        var bar = app.Find<Border>("TransportBar");
+
+        void AssertUnframed(string state)
+        {
+            app.Settle();
+            var buttons = bar.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
+            Assert.NotEmpty(buttons);
+            Assert.All(buttons, button =>
+            {
+                var face = Assert.Single(button.GetVisualDescendants().OfType<ContentPresenter>(), p => p.Name == "PART_ContentPresenter");
+                var name = button.Name ?? AutomationProperties.GetName(button);
+                Assert.True(face.BorderThickness == default, $"{name} has an outline while {state}.");
+                Assert.True(face.Background is null or ISolidColorBrush { Color.A: 0 }, $"{name} has a fill while {state}.");
+            });
+            Assert.All(bar.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("transportChip")),
+                chip => Assert.True(chip.BorderThickness == default && chip.Background is null or ISolidColorBrush { Color.A: 0 }, $"A lamp chip is framed while {state}."));
+        }
+
+        AssertUnframed("idle");
+        app.ViewModel.Loop.ToggleCommand.Execute(null);
+        app.ViewModel.ToggleCountInCommand.Execute(null);
+        app.ViewModel.Keyboard?.ToggleCommand.Execute(null);
+        app.ViewModel.PlayPauseCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Playback.Engine.Pump();
+            app.Settle();
+            return app.ViewModel.IsPlaying;
+        }, "playback to start for lit transport lamps");
+        Assert.True(app.Find<ToggleButton>("PlayStopButton").IsChecked == true && app.Find<ToggleButton>("LoopButton").IsChecked == true);
+        AssertUnframed("lit");
+    });
+
     private static readonly bool[] OffOnOff = [false, true, false];
 
     public static TheoryData<string> Faces => ["play", "record", "cycle", "mode text"];

@@ -69,6 +69,12 @@
         <Border x:Name="TransportBar" Grid.Column="1" Classes="transportBar" HorizontalAlignment="Center">
           <StackPanel x:Name="TransportControls" Orientation="Horizontal" VerticalAlignment="Center" Classes="transportRow topTransportRow">
             <StackPanel Classes="transportGroup playRecordGroup" Orientation="Horizontal" Spacing="3">
+              <Button Classes="transportLamp locate" Command="{Binding ReturnToStartCommand}" ToolTip.Tip="Go to start (Home)" AutomationProperties.Name="Go to start">
+                <controls:LedFade FadeDuration="{StaticResource Motion.ActionFlash}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                  <PathIcon Data="{StaticResource Icon.Start}" Width="10" Height="10" />
+                  <PathIcon Classes="lit" Data="{StaticResource Icon.Start}" Width="10" Height="10" />
+                </controls:LedFade>
+              </Button>
               <ToggleButton x:Name="PlayStopButton" Classes="transportLamp playStop" Classes.recording="{Binding IsRecordLampLit}" IsChecked="{Binding IsTransportRolling, Mode=OneWay}" Command="{Binding PlayPauseCommand}"
                             ToolTip.Tip="Play or stop (Space)" AutomationProperties.Name="{Binding PlayButtonText}">
                 <controls:LedFade IsLit="{Binding IsTransportRolling}">
@@ -88,14 +94,17 @@
             <Border Classes="transportRule" />
 
             <StackPanel Classes="transportGroup locateGroup" Orientation="Horizontal" Spacing="2">
-              <Button Classes="transportLamp locate" Command="{Binding ReturnToStartCommand}" ToolTip.Tip="Go to start (Home)" AutomationProperties.Name="Go to start">
-                <PathIcon Data="{StaticResource Icon.Start}" Width="10" Height="10" />
-              </Button>
               <Button Classes="transportLamp locate" Command="{Binding PreviousBarCommand}" ToolTip.Tip="Back one bar (,)" AutomationProperties.Name="Back one bar">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" Width="12" Height="12" />
+                <controls:LedFade FadeDuration="{StaticResource Motion.ActionFlash}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" Width="12" Height="12" />
+                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.ChevronLeft}" Width="12" Height="12" />
+                </controls:LedFade>
               </Button>
               <Button Classes="transportLamp locate" Command="{Binding NextBarCommand}" ToolTip.Tip="Forward one bar (.)" AutomationProperties.Name="Forward one bar">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronRight}" Width="12" Height="12" />
+                <controls:LedFade FadeDuration="{StaticResource Motion.ActionFlash}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronRight}" Width="12" Height="12" />
+                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.ChevronRight}" Width="12" Height="12" />
+                </controls:LedFade>
               </Button>
             </StackPanel>
 
@@ -125,7 +134,7 @@
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:TransportBeatSegment">
-                      <Border Classes="beatSegment" Classes.past="{Binding IsPast}" Classes.current="{Binding IsCurrent}" />
+                      <controls:LedBar Classes="beatSegment" Classes.past="{Binding IsPast}" Classes.current="{Binding IsCurrent}" />
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>

@@ -172,9 +172,15 @@ Lit things behave like real light, restrained and purposeful.
   flyout and no control that drops out at a width. This is the selected direction in
   [issue #148](https://github.com/djflan/Bluestone/issues/148), round 5 concept 03, "All lamps", with adaptive
   stress-test card 03 sizing.
-  - **Lamps.** Play becomes Stop in the same target while playing, recording, or counting in. Record glows red during
-    count-in and recording. Go to start, back one bar, and forward one bar are permanent lamps. A momentary lamp
-    lights on hover or press; a mode lamp stays lit while its mode is on. Loop, metronome, Pre (count-in), and the
+  - **Lamps.** Every transport control is a lamp button: no frame, fill, or outline at rest or when lit. The glyph is
+    the lamp, lighting in its state color when on and throwing the same LED light as the meters and keys
+    (`Theme/LedLight.cs`: spill and bloom, baked in the glyph's own shape, fading with it; `Lamp.LineLight` for line
+    glyphs, `Lamp.SolidLight` for solid ones). The current beat bar lights the same way, and the beats already
+    passed glow dimmer (`Transport.BeatLight`, `Transport.PastBeatLight`). Hover and press give a soft fill, and keyboard focus
+    keeps its ring. Play becomes Stop in the same target while playing, recording, or counting in. Record glows red during
+    count-in and recording. Go to start sits just left of Play; it and back and forward one bar are permanent momentary lamps:
+    hover brightens the glyph, and a press lights it, holding a moment after release (`Motion.ActionFlash`) so even a
+    quick click visibly lights; a mode lamp stays lit while its mode is on. Loop, metronome, Pre (count-in), and the
     computer keyboard are small illuminated icons in the same unit. The MIDI input light is status-only, not a mode:
     an unframed lamp that lights amber (`Transport.MidiLamp`, shipped equal to `Signal.Note`) on incoming MIDI, so it
     never reads as a cyan mode lamp.

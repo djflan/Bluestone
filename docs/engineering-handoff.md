@@ -296,8 +296,9 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
    - The track header's level line: tracks have no volume to show.
    - Track header height: 66 px in the mockup, about 50 px today.
    - Still open from the earlier identity work: theme presets (Studio Blue, Amber, Mono), which need `DynamicResource`
-     plumbing, and a user glow-intensity setting. The transport glyph glows still use Avalonia's blur
-     (`DropShadowEffect`), not `Theme/Glow`.
+     plumbing, and a user glow-intensity setting. The top bar's transport lamps, beat bars, and workspace toggles now
+     throw `Theme/LedLight` light (issue #148); the legacy `GutterPanel.transport` styles still use Avalonia's blur
+     (`DropShadowEffect`, `Theme/GlowEffects`).
 10. **LED motion verification (ADRs 0037, 0043, 0050):** measure the real
     `TopLevel.RequestAnimationFrame`/compositor path and hardware timing, and verify macOS `NSWorkspace` Reduce
     motion and Windows client-area animation preference reads. These preferences refresh at startup and
@@ -429,7 +430,7 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       with adaptive stress-test card 03 sizing. The transport is in the top bar, with responsive counter sizing,
       mode/status lamps, and preserved loop and keyboard interactions. The initial application captures were rejected;
       the corrected version has the continuous recessed frame, reference-sized glyphs, stacked left-aligned tempo/meter,
-      shared loop/keyboard chips, and MIDI status last. Tempo/meter editing opens a labeled flyout; all transport
+      shared loop/keyboard lamp-and-value pairs, and MIDI status last. Tempo/meter editing opens a labeled flyout; all transport
       editors follow their anchors on resize and preserve commit/cancel and focus return.
       Final local gates passed: Release solution build (zero warnings/errors), formatting, unit 2225 passed/7 skipped,
       integration 197 passed/13 skipped, and UI 472 passed/6 skipped. Native Release captures at exact 1040/1440 DIP
@@ -438,7 +439,10 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       loop and octave values sit beside their icons, MIDI status has no extra divider, enabled count-in is a cyan
       lamp that turns red only while counting in, and counter/tempo digits use regular weight, as in the reference. The
       fixed control allocation is 453 DIP, making the unit 1 DIP wider than the mockup to preserve readable loop text
-      and 24-DIP targets; approved counter widths are unchanged. Final user approval, PR readiness, and PR creation remain pending.
+      and 24-DIP targets; approved counter widths are unchanged. At the user's request, every transport control is
+      now an unframed lamp button (no frame, fill, or outline idle or lit; the glyph lights, hover and press give a
+      soft fill, focus keeps its ring), departing from the reference's framed keys, and the MIDI input lamp lights
+      in its own amber `Transport.MidiLamp`. Final user approval, PR readiness, and PR creation remain pending.
       Screen-reader and cross-platform rendering have not been verified.
       Support beyond 16 beat segments and bar numbers of five or more digits is deferred without clamping the musical
       model. Physical MIDI, audio, and timing verification is outside this option and is not claimed.

@@ -778,11 +778,17 @@
   </Style>
   <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph controls|LedFade > PathIcon.lit">
     <Setter Property="Foreground" Value="{StaticResource Accent}" />
-    <Setter Property="Effect" Value="{Binding Accent, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <!-- Lit like the transport's lamps beside them: a physical LED's light in the glyph's shape (LedLight). -->
+  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph controls|LedFade">
+    <Setter Property="LightColor" Value="{DynamicResource Accent.Color}" />
+    <Setter Property="LightIntensity" Value="{StaticResource Lamp.LineLight}" />
   </Style>
   <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph:disabled controls|LedFade > PathIcon">
     <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
-    <Setter Property="Effect" Value="{x:Null}" />
+  </Style>
+  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph:disabled controls|LedFade">
+    <Setter Property="LightColor" Value="Transparent" />
   </Style>
   <Style Selector="controls|GutterPanel.transport > StackPanel > :is(Button)">
     <Setter Property="Width" Value="{StaticResource Width.TransportKey}" />
@@ -1036,11 +1042,26 @@
     <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
     <Setter Property="Opacity" Value="0.45" />
   </Style>
+  <Style Selector="Border.transportBar :is(Button):disabled /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <!--
+    Lamp buttons: no frame, fill, or outline at rest or when lit. The glyph is the lamp (it lights and glows when on);
+    hover and press give a soft fill, and keyboard focus keeps its ring.
+  -->
   <Style Selector="Border.transportBar :is(Button).transportLamp /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Surface.Field}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Line.Border}" />
-    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource Radius.Panel}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton:checked:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource State.Hover}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton:checked:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource State.Pressed}" />
   </Style>
 
   <!-- Shared play/stop is the focal target; the icon changes in place without changing geometry. -->
@@ -1050,28 +1071,22 @@
     <Setter Property="MinHeight" Value="{StaticResource Height.TransportLampLarge}" />
     <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
   </Style>
-  <Style Selector="Border.transportBar ToggleButton.playStop:checked /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Transport.Play}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Transport.LampOnEdge}" />
-    <Setter Property="BorderThickness" Value="1" />
-  </Style>
   <Style Selector="Border.transportBar ToggleButton.record">
     <Setter Property="Width" Value="{StaticResource Width.TransportKey}" />
     <Setter Property="Height" Value="{StaticResource Height.TransportLampLarge}" />
     <Setter Property="MinHeight" Value="{StaticResource Height.TransportLampLarge}" />
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordIdle}" />
   </Style>
-  <Style Selector="Border.transportBar ToggleButton.record:checked /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Transport.Record}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Control.DangerBorder}" />
-    <Setter Property="BorderThickness" Value="1" />
-  </Style>
   <Style Selector="Border.transportBar controls|LedFade > PathIcon">
     <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
   </Style>
   <Style Selector="Border.transportBar controls|LedFade > PathIcon.lit">
     <Setter Property="Foreground" Value="{StaticResource Accent}" />
-    <Setter Property="Effect" Value="{Binding Accent, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <!-- Lit transport lamps throw a physical LED's light (LedLight), as the meters and keys do; a line glyph lights less of its lens than a solid one. -->
+  <Style Selector="Border.transportBar controls|LedFade">
+    <Setter Property="LightColor" Value="{DynamicResource Accent.Color}" />
+    <Setter Property="LightIntensity" Value="{StaticResource Lamp.LineLight}" />
   </Style>
   <Style Selector="Border.transportBar ToggleButton.record controls|LedFade > PathIcon">
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordIdle}" />
@@ -1079,23 +1094,35 @@
   <Style Selector="Border.transportBar ToggleButton.record controls|LedFade > PathIcon.lit">
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
   </Style>
-  <Style Selector="Border.transportBar ToggleButton.record controls|LedFade > PathIcon.lit">
-    <Setter Property="Effect" Value="{Binding Record, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  <Style Selector="Border.transportBar ToggleButton.record controls|LedFade">
+    <Setter Property="LightColor" Value="{DynamicResource Transport.RecordForegroundColor}" />
+    <Setter Property="LightIntensity" Value="{StaticResource Lamp.SolidLight}" />
   </Style>
-  <Style Selector="Border.transportBar ToggleButton.playStop.recording /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Surface.Field}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Line.BorderStrong}" />
+  <Style Selector="Border.transportBar ToggleButton.playStop controls|LedFade">
+    <Setter Property="LightIntensity" Value="{StaticResource Lamp.SolidLight}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.playStop.recording controls|LedFade">
+    <Setter Property="LightColor" Value="{DynamicResource Text.PrimaryColor}" />
   </Style>
   <Style Selector="Border.transportBar ToggleButton.playStop.recording controls|LedFade > PathIcon.lit">
     <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
   </Style>
 
-  <!-- Locate lamps are permanent momentary actions; hover and press supply their illumination. -->
-  <Style Selector="StackPanel.locateGroup :is(Button)">
+  <!--
+    Locate lamps (go to start, back and forward one bar) are momentary: hover brightens the glyph, and a press lights it,
+    the lamp holding a moment after release (Motion.ActionFlash) so even a quick click visibly lights.
+  -->
+  <Style Selector="Border.transportBar Button.locate controls|LedFade > PathIcon">
     <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
   </Style>
+  <Style Selector="Border.transportBar Button.locate:pointerover controls|LedFade > PathIcon">
+    <Setter Property="Foreground" Value="{StaticResource Accent.Hover}" />
+  </Style>
+  <Style Selector="Border.transportBar Button.locate controls|LedFade > PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Accent}" />
+  </Style>
   <!-- Locate chevrons use a heavier stroke so they read at the same weight as the filled start glyph. -->
-  <Style Selector="StackPanel.locateGroup PathIcon.stroke">
+  <Style Selector="Border.transportBar Button.locate PathIcon.stroke">
     <Setter Property="Template">
       <ControlTemplate>
         <Viewbox Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
@@ -1104,9 +1131,6 @@
         </Viewbox>
       </ControlTemplate>
     </Setter>
-  </Style>
-  <Style Selector="StackPanel.locateGroup :is(Button):pointerover">
-    <Setter Property="Foreground" Value="{StaticResource Accent.Hover}" />
   </Style>
 
   <!-- Position and beat lamps share one fixed-width well whose width changes only with layout and meter. -->
@@ -1130,34 +1154,37 @@
     <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
   </Style>
   <Style Selector="ItemsControl.beatSegments">
+    <!-- The beat lamps' light reaches past the strip. -->
+    <Setter Property="ClipToBounds" Value="False" />
     <Setter Property="Height" Value="{StaticResource Space.XS}" />
     <Setter Property="Margin" Value="0,1,0,0" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
-  <Style Selector="Border.beatSegment">
+  <Style Selector="controls|LedBar.beatSegment">
     <Setter Property="Margin" Value="1,0" />
     <Setter Property="CornerRadius" Value="{StaticResource Radius.Round}" />
     <Setter Property="Background" Value="{StaticResource Lcd.Rule}" />
   </Style>
-  <Style Selector="Border.beatSegment.past">
+  <Style Selector="controls|LedBar.beatSegment.past">
     <Setter Property="Background" Value="{StaticResource Transport.PlayForeground}" />
     <Setter Property="Opacity" Value="0.55" />
+    <Setter Property="LightColor" Value="{DynamicResource Transport.PlayForegroundColor}" />
+    <Setter Property="LightIntensity" Value="{StaticResource Transport.PastBeatLight}" />
   </Style>
-  <Style Selector="Border.beatSegment.current">
+  <Style Selector="controls|LedBar.beatSegment.current">
     <Setter Property="Background" Value="{StaticResource Transport.PlayForeground}" />
     <Setter Property="Opacity" Value="1" />
-    <Setter Property="Effect" Value="{Binding Accent, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+    <Setter Property="LightColor" Value="{DynamicResource Transport.PlayForegroundColor}" />
+    <Setter Property="LightIntensity" Value="{StaticResource Transport.BeatLight}" />
   </Style>
   <Style Selector="Border.transportBar.countingIn TextBlock.lcd.position,
                    Border.transportBar.countingIn TextBlock.countInText">
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
   </Style>
-  <Style Selector="Border.transportBar.countingIn Border.beatSegment.past,
-                   Border.transportBar.countingIn Border.beatSegment.current">
+  <Style Selector="Border.transportBar.countingIn controls|LedBar.beatSegment.past,
+                   Border.transportBar.countingIn controls|LedBar.beatSegment.current">
     <Setter Property="Background" Value="{StaticResource Transport.RecordForeground}" />
-  </Style>
-  <Style Selector="Border.transportBar.countingIn Border.beatSegment.current">
-    <Setter Property="Effect" Value="{Binding Record, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+    <Setter Property="LightColor" Value="{DynamicResource Transport.RecordForegroundColor}" />
   </Style>
   <Style Selector="Border.transportBar.compact Viewbox#TimeFitBox,
                    Border.transportBar.countingIn Viewbox#TimeFitBox">
@@ -1207,21 +1234,9 @@
   <Style Selector="Border.tempoEditor">
     <Setter Property="Padding" Value="{StaticResource Inset.Panel}" />
   </Style>
+  <!-- A lamp with its value (loop range, keyboard octave): unframed like every transport lamp; the value brightens when on. -->
   <Style Selector="Border.transportChip">
     <Setter Property="Height" Value="{StaticResource Height.Control}" />
-    <Setter Property="Background" Value="{StaticResource Surface.Field}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Line.Border}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}" />
-  </Style>
-  <Style Selector="Border.transportChip.on">
-    <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Transport.LampOnEdge}" />
-  </Style>
-  <Style Selector="Border.transportChip :is(Button)">
-    <Setter Property="BorderThickness" Value="0" />
-  </Style>
-  <Style Selector="Border.transportChip :is(Button) /template/ ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
@@ -1240,15 +1255,6 @@
   <Style Selector="TextBlock.octaveText">
     <Setter Property="LineHeight" Value="{StaticResource Height.TransportOctaveDisplay}" />
   </Style>
-  <Style Selector="Border.transportBar ToggleButton.mode:checked /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Transport.LampOnEdge}" />
-    <Setter Property="BorderThickness" Value="1" />
-  </Style>
-  <Style Selector="Border.transportChip ToggleButton.mode:checked /template/ ContentPresenter">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-  </Style>
   <Style Selector="Border.transportChip TextBlock.loopRangeText,
                    Border.transportChip TextBlock.octaveText">
     <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
@@ -1260,11 +1266,6 @@
   <!-- Enabled count-in uses the shared cyan mode lamp; red is reserved for an active count-in, as in the reference. -->
   <Style Selector="Border.transportBar ToggleButton#CountInButton.countingIn controls|LedFade > PathIcon.lit">
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
-    <Setter Property="Effect" Value="{Binding Record, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
-  </Style>
-  <Style Selector="Border.transportBar ToggleButton#CountInButton.countingIn /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Transport.Record}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Control.DangerBorder}" />
   </Style>
   <!-- MIDI input is status, not an action: an unframed lamp (no fill or outline) so it never reads as a button. -->
   <Style Selector="Border.inputActivity">
@@ -1276,12 +1277,16 @@
   </Style>
   <Style Selector="Border.inputActivity controls|LedFade > PathIcon.lit">
     <Setter Property="Foreground" Value="{StaticResource Transport.MidiLamp}" />
-    <Setter Property="Effect" Value="{Binding MidiLamp, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.inputActivity controls|LedFade">
+    <Setter Property="LightColor" Value="{DynamicResource Transport.MidiLampColor}" />
   </Style>
   <Style Selector="Border.transportBar ToggleButton.mode.countingIn controls|LedFade > PathIcon,
                    Border.transportBar ToggleButton.mode.countingIn controls|LedFade > PathIcon.lit">
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
-    <Setter Property="Effect" Value="{Binding Record, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.mode.countingIn controls|LedFade">
+    <Setter Property="LightColor" Value="{DynamicResource Transport.RecordForegroundColor}" />
   </Style>
   <Style Selector="Border.transportBar Button.octaveReadout">
     <Setter Property="Width" Value="{StaticResource Width.TransportOctave}" />

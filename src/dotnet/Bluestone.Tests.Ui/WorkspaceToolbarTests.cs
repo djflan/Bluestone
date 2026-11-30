@@ -360,7 +360,8 @@ public sealed class WorkspaceToolbarTests
         var icon = Assert.IsType<PathIcon>(light.Children[1]);
         Assert.True(icon.IsVisible);
         Assert.Equal(ResourceColor(app, "Accent"), ColorOf(icon.Foreground));
-        Assert.Same(Desktop.Theme.GlowEffects.Current.Accent, icon.Effect);
+        Assert.Null(icon.Effect);
+        Assert.Equal((Color)app.Window.FindResource("Accent.Color")!, light.LightColor);
     }
 
     private static void AssertRenderedGlyph(AppUnderTest app, SKBitmap image, ToggleButton tool)
