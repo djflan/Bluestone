@@ -8,10 +8,11 @@ namespace Bluestone.Tests.Unit.Engine;
 public sealed class EngineChannelTests
 {
     [Fact]
-    public void Protocol13_RejectsThePreAudioClickProtocol()
+    public void Protocol14_RejectsProtocolsWithoutClipEventTimestamps()
     {
-        Assert.Equal(13, EngineLimits.Version);
-        Assert.True(EngineLimits.IsCompatible(13));
+        Assert.Equal(14, EngineLimits.Version);
+        Assert.True(EngineLimits.IsCompatible(14));
+        Assert.False(EngineLimits.IsCompatible(13));
         Assert.False(EngineLimits.IsCompatible(12));
     }
 
