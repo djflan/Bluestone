@@ -117,8 +117,6 @@ public partial class MainWindow : Window
         MeterBox.LostFocus += (_, _) => viewModel.CommitMeter(MeterBox.Text ?? string.Empty);
         LoopStartBox.LostFocus += (_, _) => CommitLoopField(LoopStartBox, viewModel.Loop.StartText, viewModel.Loop.CommitStart);
         LoopLengthBox.LostFocus += (_, _) => CommitLoopField(LoopLengthBox, viewModel.Loop.LengthText, viewModel.Loop.CommitLength);
-        AttachTransportOverflow(viewModel);
-
         var command = CommandModifier;
         var nativeMenuBar = UseNativeMenuBar;
         AppMenu.Install(this, viewModel, command, nativeMenuBar);
@@ -131,124 +129,7 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnDrop);
     }
 
-    private readonly Dictionary<Control, double> _transportWidths = [];
     private bool _transportMoreFromKeyboard;
-    private Control[] _transportItems = [];
-    private Control[] _transportOverflowOrder = [];
-    private double _minimumSupportedWindowWidth;
-    private bool _transportPaneCollapsePending;
-
-    /// <summary>
-    /// Keeps the transport one row: what doesn't fit moves, least needed first, into the More flyout and comes back, in its
-    /// original order, when there is room again. Position, the transport keys and tempo never move.
-    /// </summary>
-    private void AttachTransportOverflow(MainViewModel viewModel)
-    {
-        TransportOverflow.DataContext = viewModel;
-        _minimumSupportedWindowWidth = MinWidth;
-        _transportItems = [.. TransportControls.Children];
-        _transportOverflowOrder = [KeysGroup, LoopWell, InputActivity, ModeGutter, MeterWell];
-        SizeChanged += (_, _) => FitTransport();
-        TransportFooter.SizeChanged += (_, _) => FitTransport();
-        TransportControls.SizeChanged += (_, _) => FitTransport();
-    }
-
-    private void FitTransport()
-    {
-        var spacing = TransportControls.Spacing;
-        foreach (var item in TransportControls.Children)
-        {
-            if (item.IsVisible && item.Bounds.Width > 0)
-            {
-                _transportWidths[item] = item.Bounds.Width;
-            }
-        }
-
-        if (TransportMoreGutter.IsVisible && TransportMoreGutter.Bounds.Width > 0)
-        {
-            _transportWidths[TransportMoreGutter] = TransportMoreGutter.Bounds.Width;
-        }
-
-        double WidthOf(Control c) => _transportWidths.TryGetValue(c, out var w) ? w : c.DesiredSize.Width;
-        var available = TransportFooter.Bounds.Width;
-        var overflow = new HashSet<Control>();
-        bool Fits()
-        {
-            var shown = _transportItems.Where(i => i.IsVisible && !overflow.Contains(i)).ToList();
-            var width = shown.Sum(WidthOf) + (spacing * Math.Max(0, shown.Count - 1));
-            return width + (overflow.Count > 0 ? WidthOf(TransportMoreGutter) + spacing : 0) <= available;
-        }
-
-        foreach (var candidate in _transportOverflowOrder)
-        {
-            if (Fits())
-            {
-                break;
-            }
-
-            if (candidate.IsVisible)
-            {
-                overflow.Add(candidate);
-            }
-        }
-
-        // The first layout pass arranges the footer before the window has a width: that is not a narrow window. Once the
-        // window has a width, a footer squeezed to nothing by the side panes is the narrowest case, not an unmeasured one.
-        var measured = Bounds.Width > 0;
-        if (measured && !Fits() && Bounds.Width < _minimumSupportedWindowWidth && !_transportPaneCollapsePending && _viewModel is { } viewModel)
-        {
-            var collapsedPane = false;
-            if (viewModel.IsInspectorVisible)
-            {
-                viewModel.Workspace.Inspector.CollapseCommand.Execute(null);
-                collapsedPane = true;
-            }
-            else if (viewModel.Workspace.Browser.IsDocked)
-            {
-                viewModel.Workspace.Browser.CollapseCommand.Execute(null);
-                collapsedPane = true;
-            }
-
-            if (collapsedPane)
-            {
-                _transportPaneCollapsePending = true;
-                Dispatcher.UIThread.Post(() =>
-                {
-                    _transportPaneCollapsePending = false;
-                    FitTransport();
-                }, DispatcherPriority.Background);
-                return;
-            }
-        }
-
-        var inRow = _transportItems.Where(i => !overflow.Contains(i)).ToList();
-        var inMore = _transportItems.Where(overflow.Contains).ToList();
-        if (inRow.SequenceEqual(TransportControls.Children) && inMore.SequenceEqual(TransportOverflow.Children))
-        {
-            return;
-        }
-
-        // Move only what changes places, so a control that stays (a Tempo box being typed in) is never detached and keeps focus.
-        foreach (var item in TransportControls.Children.Where(overflow.Contains).ToList())
-        {
-            TransportControls.Children.Remove(item);
-        }
-
-        foreach (var item in TransportOverflow.Children.Where(c => !overflow.Contains(c)).ToList())
-        {
-            TransportOverflow.Children.Remove(item);
-        }
-
-        PlaceInOrder(TransportControls.Children, inRow);
-        PlaceInOrder(TransportOverflow.Children, inMore);
-
-        TransportMoreGutter.IsVisible = overflow.Count > 0;
-        if (overflow.Count == 0)
-        {
-            TransportMore.Flyout?.Hide();
-        }
-    }
-
     /// <summary>Opened from the keyboard, More takes focus at its first control (the loop start), so Tab moves through it.</summary>
     private void OnTransportMoreOpened(object? sender, EventArgs e)
     {
@@ -269,21 +150,6 @@ public partial class MainWindow : Window
             if (TransportMore.IsEffectivelyVisible)
             {
                 TransportMore.Focus(NavigationMethod.Tab);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Inserts each wanted control missing from <paramref name="children"/> at its index. What is already there is a subsequence
-    /// of <paramref name="wanted"/> in the same order, so nothing already in place moves.
-    /// </summary>
-    private static void PlaceInOrder(Avalonia.Controls.Controls children, List<Control> wanted)
-    {
-        for (var i = 0; i < wanted.Count; i++)
-        {
-            if (i >= children.Count || !ReferenceEquals(children[i], wanted[i]))
-            {
-                children.Insert(i, wanted[i]);
             }
         }
     }

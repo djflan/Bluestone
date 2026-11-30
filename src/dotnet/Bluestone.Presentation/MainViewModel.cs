@@ -55,6 +55,28 @@ public sealed record MessageItem(MessageSeverity Severity, string Source, string
     public string SeverityText => Severity.ToString();
 }
 
+/// <summary>A beat displayed by the transport.</summary>
+public sealed class TransportBeatSegment : ObservableObject
+{
+    private bool _isCurrent;
+
+    internal TransportBeatSegment(int beatNumber, bool isCurrent)
+    {
+        BeatNumber = beatNumber;
+        _isCurrent = isCurrent;
+    }
+
+    public int BeatNumber { get; }
+
+    public bool IsCurrent
+    {
+        get => _isCurrent;
+        private set => SetProperty(ref _isCurrent, value);
+    }
+
+    internal void SetCurrent(bool isCurrent) => IsCurrent = isCurrent;
+}
+
 /// <summary>
 /// The main window's state and commands. A thin client of <see cref="ProjectSession"/> and
 /// <see cref="PlaybackController"/>: it owns no musical data and never schedules MIDI.
@@ -71,6 +93,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly PluginDeviceHost? _plugins;
     private readonly IUiDispatcher _dispatcher;
     private readonly MidiMonitor? _monitor;
+    private readonly ObservableCollection<TransportBeatSegment> _transportBeatSegments = CreateTransportBeatSegments(4, 1);
     private IReadOnlyList<EndpointDescriptor> _outputDescriptors = [];
     private int _refreshing;
     private int _refreshAgain;
@@ -91,6 +114,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _monitor = monitor;
+        TransportBeatSegments = new ReadOnlyObservableCollection<TransportBeatSegment>(_transportBeatSegments);
         Project = session.Project;
         Selection = new SelectionViewModel(this);
         Browser = new BrowserViewModel(this);
@@ -503,6 +527,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public partial long PlayheadTick { get; private set; }
 
     [ObservableProperty]
+    public partial int TransportBeatCount { get; private set; } = 4;
+
+    [ObservableProperty]
+    public partial int TransportCurrentBeat { get; private set; } = 1;
+
+    public ReadOnlyObservableCollection<TransportBeatSegment> TransportBeatSegments { get; }
+
+    [ObservableProperty]
     public partial string PositionText { get; private set; } = "1.1.000";
 
     [ObservableProperty]
@@ -886,10 +918,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PlayheadTick = tick.Value;
         SoundingNotes = _playback.Recorder.HeldNotes
             | (IsPlaying && !IsCountingIn && Editor.Track is { } edited && IsAudible(sequence, edited) ? NotesAt(edited, tick.Value) : 0);
-        PositionText = Formatting.Position(sequence.MeterMap.ToBarBeatTick(tick));
+        var barBeat = sequence.MeterMap.ToBarBeatTick(tick);
+        var meter = sequence.MeterMap.SignatureAt(tick);
+        PositionText = Formatting.Position(barBeat);
+        TransportBeatCount = meter.Numerator;
+        TransportCurrentBeat = barBeat.Beat;
+        UpdateTransportBeatSegments(meter.Numerator, barBeat.Beat);
         TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));
         TempoText = Formatting.Tempo(sequence.TempoMap.TempoAt(tick));
-        MeterText = sequence.MeterMap.SignatureAt(tick).ToString();
+        MeterText = meter.ToString();
 
         var stats = engine.SnapshotStatistics();
         TimingText = stats.Dispatched == 0
@@ -907,6 +944,36 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 MonitorEntries.RemoveAt(0);
             }
+        }
+    }
+
+    private static ObservableCollection<TransportBeatSegment> CreateTransportBeatSegments(int count, int currentBeat)
+    {
+        var segments = new ObservableCollection<TransportBeatSegment>();
+        for (var beat = 1; beat <= count; beat++)
+        {
+            segments.Add(new TransportBeatSegment(beat, beat == currentBeat));
+        }
+
+        return segments;
+    }
+
+    private void UpdateTransportBeatSegments(int count, int currentBeat)
+    {
+        if (_transportBeatSegments.Count != count)
+        {
+            _transportBeatSegments.Clear();
+            foreach (var segment in CreateTransportBeatSegments(count, currentBeat))
+            {
+                _transportBeatSegments.Add(segment);
+            }
+
+            return;
+        }
+
+        foreach (var segment in _transportBeatSegments)
+        {
+            segment.SetCurrent(segment.BeatNumber == currentBeat);
         }
     }
 
