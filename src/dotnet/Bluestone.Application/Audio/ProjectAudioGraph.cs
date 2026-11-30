@@ -404,7 +404,7 @@ public sealed class ProjectAudioGraph : IDisposable
             {
                 var device = chain.Devices[i];
                 var definition = device.IsBypassed ? null : devices.Find(device.Definition.Id);
-                if (definition?.Id == BuiltInDevices.AudioReceiver.Id)
+                if (definition?.Id == BuiltInDevices.AudioSource.Id)
                 {
                     audio = Receive(chain, points, i, device, audio);
                 }
@@ -457,7 +457,7 @@ public sealed class ProjectAudioGraph : IDisposable
             return points;
         }
 
-        // An Audio Receiver at chain index `at` (ADR 0037): what its input receives, at its gain, mixed with the chain's audio
+        // An Audio Source at chain index `at` (ADR 0037): what its input receives, at its gain, mixed with the chain's audio
         // or replacing it. A source earlier in the same chain is that junction's audio; validation keeps it earlier.
         private List<int> Receive(DeviceChain chain, List<int>[] points, int at, DeviceInstance device, List<int> audio)
         {

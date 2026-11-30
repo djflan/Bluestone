@@ -15,7 +15,7 @@ public enum DescribedNodeKind : byte
     /// <summary>A running plugin instrument or effect (<see cref="PluginNode"/>).</summary>
     Plugin = 2,
 
-    /// <summary>Its input at <see cref="DescribedNode.Gain"/> (<see cref="GainNode"/>): what an Audio Receiver brings in.</summary>
+    /// <summary>Its input at <see cref="DescribedNode.Gain"/> (<see cref="GainNode"/>): what an Audio Source brings in.</summary>
     Gain = 3,
 }
 

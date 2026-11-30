@@ -16,7 +16,9 @@ namespace Bluestone.Desktop.Views;
 /// <summary>
 /// Settings ▸ Display's gradient editor: a recessed well of LED cells drawn in the signal gradient, as a meter draws them,
 /// with a draggable, focusable handle under it for each stop. Dragging a handle (or Left/Right on it: 1%, Shift for 5%)
-/// changes that stop's position. All state is in <see cref="GradientEditorViewModel"/>, its data context. A drag previews as it
+/// changes that stop's position. A meter family on the console dB scale (<see cref="GradientEditorViewModel.UsesDbScale"/>)
+/// gets a dB ruler above the bar, drawn with the meters' own taper, and a 0 dB hairline through it; there Left/Right move a
+/// stop 1 dB, Shift jumps to the next ruler mark, and Shift-drag snaps to the marks. All state is in <see cref="GradientEditorViewModel"/>, its data context. A drag previews as it
 /// goes and saves once, on release; each key press saves. The editor's colours are its own brushes, not the shared caches,
 /// so editing never grows them.
 /// </summary>
@@ -27,6 +29,7 @@ public sealed class SignalGradientEditor : Panel
 
     private const double BarHeight = 22;
     private const double HandleTop = BarHeight + 2;
+    private const double RulerHeight = 16;
     private const double HandleWidth = 14;
     private const double HandleHeight = 20;
     private const double CellPitch = 7;
@@ -50,6 +53,15 @@ public sealed class SignalGradientEditor : Panel
     private StopHandle HandleAt(int index) => (StopHandle)Children[index + 1];
 
     private int HandleCount => Children.Count - 1;
+
+    /// <summary>The dB marks the ruler labels, on the meters' shared taper; 0 dB is drawn brighter and named.</summary>
+    internal static readonly double[] RulerMarks = [-48, -36, -24, -12, -6, 0];
+
+    /// <summary>Whether the ruler shows: the edited gradient is placed on the console dB scale.</summary>
+    internal bool ShowsRuler => _display?.UsesDbScale == true;
+
+    /// <summary>How far the bar sits below the editor's top: the ruler's height, when it shows.</summary>
+    private double BarTop => ShowsRuler ? RulerHeight : 0;
 
     /// <summary>Where <paramref name="position"/> (0 to 1) falls across the bar, in the editor's coordinates.</summary>
     public double XAt(double position) => Inset + (position * Math.Max(0, Bounds.Width - (2 * Inset)));
@@ -93,6 +105,9 @@ public sealed class SignalGradientEditor : Panel
             {
                 _display.PropertyChanged += OnDisplayChanged;
             }
+
+            // The ruler comes and goes with the family, so the editor's height does too.
+            InvalidateMeasure();
         }
 
         if (sync)
@@ -147,19 +162,19 @@ public sealed class SignalGradientEditor : Panel
             handle.Measure(new Size(HandleWidth, HandleHeight));
         }
 
-        _bar.Measure(new Size(availableSize.Width, BarHeight));
+        _bar.Measure(new Size(availableSize.Width, BarTop + BarHeight));
 
-        return new Size(double.IsInfinity(availableSize.Width) ? 320 : availableSize.Width, HandleTop + HandleHeight);
+        return new Size(double.IsInfinity(availableSize.Width) ? 320 : availableSize.Width, BarTop + HandleTop + HandleHeight);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        _bar.Arrange(new Rect(0, 0, finalSize.Width, BarHeight));
+        _bar.Arrange(new Rect(0, 0, finalSize.Width, BarTop + BarHeight));
         var width = Math.Max(0, finalSize.Width - (2 * Inset));
         foreach (var handle in Children.OfType<StopHandle>())
         {
             var x = Inset + (handle.Position * width);
-            handle.Arrange(new Rect(Math.Round(x - (HandleWidth / 2)), HandleTop, HandleWidth, HandleHeight));
+            handle.Arrange(new Rect(Math.Round(x - (HandleWidth / 2)), BarTop + HandleTop, HandleWidth, HandleHeight));
         }
 
         return finalSize;
@@ -189,6 +204,12 @@ public sealed class SignalGradientEditor : Panel
 
         var width = Math.Max(1, Bounds.Width - (2 * Inset));
         var position = Math.Clamp((e.GetPosition(this).X - Inset) / width, 0, 1);
+        if (ShowsRuler && e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            // Shift-drag snaps to the nearest ruler mark (or the scale's ends).
+            position = SnapPositions().MinBy(p => Math.Abs(p - position));
+        }
+
         _display.MoveAndSelectGradientStop(_dragIndex, Math.Round(position * 1000) / 1000);
         _dragIndex = _display.SelectedGradientStopIndex;
         e.Handled = true;
@@ -222,6 +243,38 @@ public sealed class SignalGradientEditor : Panel
         }
     }
 
+    /// <summary>
+    /// On the dB scale, moves a stop one whole dB (<paramref name="toMark"/>: to the next ruler mark) in
+    /// <paramref name="direction"/> (−1 or +1), within the scale's floor and ceiling.
+    /// </summary>
+    internal void NudgeDb(StopHandle handle, int direction, bool toMark)
+    {
+        if (_display is null)
+        {
+            return;
+        }
+
+        double target;
+        if (toMark)
+        {
+            var here = handle.Position;
+            var marks = SnapPositions();
+            target = direction > 0
+                ? marks.Where(p => p > here + 0.0005).DefaultIfEmpty(1).Min()
+                : marks.Where(p => p < here - 0.0005).DefaultIfEmpty(0).Max();
+        }
+        else
+        {
+            var db = Math.Round(ConsoleMeterScale.Db(handle.Position)) + direction;
+            target = ConsoleMeterScale.Position(Math.Clamp(db, ConsoleMeterScale.MinimumDb, ConsoleMeterScale.MaximumDb));
+        }
+
+        _display.MoveAndSelectGradientStop(handle.Index, Math.Round(target * 1000) / 1000);
+    }
+
+    // Where a Shift move or drag may land on the dB scale: each ruler mark and both ends of the scale.
+    private static double[] SnapPositions() => [0, .. RulerMarks.Select(ConsoleMeterScale.Position), 1];
+
     internal void MoveTo(StopHandle handle, double position)
     {
         if (_display is not null)
@@ -251,8 +304,15 @@ public sealed class SignalGradientEditor : Panel
                 return;
             }
 
-            ConsolePaint.Well(context, new Rect(0, 0, Bounds.Width, BarHeight), 3);
+            var top = editor.BarTop;
             var width = Math.Max(0, Bounds.Width - (2 * Inset));
+            if (editor.ShowsRuler)
+            {
+                DrawRuler(context, width);
+            }
+
+            using var below = context.PushTransform(Matrix.CreateTranslation(0, top));
+            ConsolePaint.Well(context, new Rect(0, 0, Bounds.Width, BarHeight), 3);
             var count = Math.Max(1, (int)Math.Floor((width + CellGap) / CellPitch));
             var cell = ((width + CellGap) / count) - CellGap;
             var gradient = display.Gradient;
@@ -272,6 +332,58 @@ public sealed class SignalGradientEditor : Panel
                 var on = i == selected;
                 ConsolePaint.VLine(context, ConsolePaint.Alpha(on ? Palette.Accent : ConsolePaint.White, on ? 0.9 : 0.35), x, WellPad - 2, BarHeight - WellPad + 2);
             }
+
+            if (editor.ShowsRuler)
+            {
+                // 0 dBFS through the bar, so the stop at the clip point reads as one.
+                var zero = Math.Round(Inset + (ConsoleMeterScale.Position(0) * width)) + 0.5;
+                ConsolePaint.VLine(context, ConsolePaint.Alpha(Palette.Text, 0.7), zero, 1, BarHeight - 1);
+            }
+        }
+
+        // Above the bar: a tick and mono label at each mark, 0 dB brighter and named, and the over zone from 0 dB to +6
+        // underlined in the clip colour, captioned "over".
+        private void DrawRuler(DrawingContext context, double width)
+        {
+            var baseline = RulerHeight - 2;
+            var zero = Inset + (ConsoleMeterScale.Position(0) * width);
+            context.DrawRectangle(ConsolePaint.Brush(ConsolePaint.Alpha(Palette.Clip, 0.55)), null,
+                new Rect(Math.Round(zero), baseline - 0.5, Math.Max(0, Inset + width - Math.Round(zero)), 1.5));
+            var over = Text("over", "Font.Ui", FontWeight.Normal, CaptionSize, Palette.TextMuted);
+            var overX = Math.Round(((zero + Inset + width) / 2) - (over.Width / 2));
+            context.DrawText(over, new Point(overX, Math.Round(baseline - 3 - over.Height)));
+
+            foreach (var mark in RulerMarks)
+            {
+                var reference = mark == 0;
+                var x = Math.Round(Inset + (ConsoleMeterScale.Position(mark) * width)) + 0.5;
+                ConsolePaint.VLine(context, ConsolePaint.Alpha(reference ? Palette.Text : Palette.TextSecondary, reference ? 1 : 0.6), x, baseline - 3, baseline);
+                var label = Text(reference ? "0 dB" : Label(mark), "Font.Mono", reference ? FontWeight.SemiBold : FontWeight.Normal, ScaleSize,
+                    reference ? Palette.Text : Palette.TextSecondary);
+                context.DrawText(label, new Point(Math.Round(x - (label.Width / 2)), Math.Round(baseline - 3 - label.Height)));
+            }
+        }
+
+        private static string Label(double mark) =>
+            mark.ToString("0", System.Globalization.CultureInfo.InvariantCulture).Replace("-", "\u2212", StringComparison.Ordinal);
+
+        private static double ScaleSize => ThemeResources.Find("Console.FontSize.Scale") is double size ? size : 8;
+
+        private static double CaptionSize => ThemeResources.Find("Console.FontSize.Caption") is double size ? size : 7.5;
+
+        // The ruler's few labels, cached by what they say.
+        private readonly Dictionary<string, FormattedText> _labels = [];
+
+        private FormattedText Text(string text, string font, FontWeight weight, double size, Color colour)
+        {
+            if (!_labels.TryGetValue(text, out var formatted))
+            {
+                formatted = new FormattedText(text, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                    ConsolePaint.Typeface(font, weight), size, ConsolePaint.Brush(colour));
+                _labels[text] = formatted;
+            }
+
+            return formatted;
         }
 
         // The cells' brushes, rebuilt only when the gradient or the cell count changes.
@@ -341,8 +453,12 @@ public sealed class SignalGradientEditor : Panel
                 _swatch = new ImmutableSolidColorBrush(Color.Parse(stop.Colour));
             }
 
-            AutomationProperties.SetName(this, $"Gradient stop {index + 1} at {GradientEditorViewModel.FormatPercent(stop.Position)}");
-            AutomationProperties.SetHelpText(this, $"{stop.Colour}. Left or Right to move; Shift for 5%.");
+            var dbScale = _editor.ShowsRuler;
+            var at = dbScale ? GradientEditorViewModel.FormatDb(ConsoleMeterScale.Db(stop.Position)) : GradientEditorViewModel.FormatPercent(stop.Position);
+            AutomationProperties.SetName(this, $"Gradient stop {index + 1} at {at}");
+            AutomationProperties.SetHelpText(this, dbScale
+                ? $"{stop.Colour}. Left or Right to move 1 dB; Shift for the next mark."
+                : $"{stop.Colour}. Left or Right to move; Shift for 5%.");
             InvalidateVisual();
         }
 
@@ -396,7 +512,15 @@ public sealed class SignalGradientEditor : Panel
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            var step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0.05 : 0.01;
+            var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            if (_editor.ShowsRuler && e.Key is Key.Left or Key.Right)
+            {
+                _editor.NudgeDb(this, e.Key == Key.Right ? 1 : -1, toMark: shift);
+                e.Handled = true;
+                return;
+            }
+
+            var step = shift ? 0.05 : 0.01;
             switch (e.Key)
             {
                 case Key.Left:

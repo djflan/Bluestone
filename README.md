@@ -67,7 +67,7 @@ Read the full [guiding principle](docs/product-vision.md#guiding-principle) and 
 ### Devices and routing
 
 - Hybrid, instrument, audio, effect, and group tracks with nondestructive role conversion.
-- Track and rack device chains with built-in Transpose, Event Filter, Arpeggiator, and Note and Audio Receiver devices; any point in a chain can be routed from.
+- Track and rack device chains with built-in Transpose, Event Filter, Arpeggiator, and Note and Audio Source devices; any point in a chain can be routed from.
 - A Browser and Device View for inserting, replacing, reordering, bypassing, and editing devices.
 - Parallel note, control, protocol, and audio signals through a chain, allowing layered instruments and effects in either domain.
 - Shared racks, track-owned mixer strips, Group buses, Effect returns, Output/Send/Internal routing, mandatory Master processing, and validation that refuses feedback loops.

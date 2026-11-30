@@ -12,7 +12,7 @@ public sealed class SignalGradientTests
     public void Default_HasThePaleBlueToPinkStops()
     {
         Assert.Equal<SignalGradientStop>(
-            [new("#B2E0F4", 0), new("#3FE0D8", 0.136), new("#34C6F4", 0.323), new("#7C6BFF", 0.571), new("#B65CFF", 0.719), new("#FF2E93", 1.0)],
+            [new("#B2E0F4", 0), new("#3FE0D8", 0.25), new("#34C6F4", 0.4), new("#7C6BFF", 0.6), new("#B65CFF", 0.72), new("#FF2E93", 0.86)],
             SignalGradient.Default.Stops);
     }
 

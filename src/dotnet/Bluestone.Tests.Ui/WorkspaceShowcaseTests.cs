@@ -775,8 +775,8 @@ public sealed class WorkspaceShowcaseTests
         var view = app.ViewModel.DeviceView!;
         view.InsertAt(0, PluginDeviceHost.DefinitionOf(Sine));
         view.InsertAt(1, PluginDeviceHost.DefinitionOf(Gain));
-        view.InsertAt(2, BuiltIn("Audio Receiver"));
-        view.InsertAt(3, BuiltIn("Note Receiver"));
+        view.InsertAt(2, BuiltIn("Audio Source"));
+        view.InsertAt(3, BuiltIn("Note Source"));
         app.Settle();
         await AppUnderTest.WaitUntilAsync(() => view.Devices.Count == 4 && view.Devices[0].Parameters.Count > 0, "the chain and the plugin's parameters");
         var deviceView = app.Find<ContentControl>("DockedDeviceView");
@@ -793,7 +793,7 @@ public sealed class WorkspaceShowcaseTests
         var keyed = deviceView.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("scChip") && b.IsEffectivelyVisible);
         Assert.Contains("keyed", keyed.Classes);
 
-        // The Audio Receiver takes the Pad's output; the Note Receiver has no source yet, and invites one.
+        // The Audio Source takes the Pad's output; the Note Source has no source yet, and invites one.
         var audio = view.Devices[2].Receiver!;
         audio.Picker.Open();
         audio.Picker.ChooseCommand.Execute(audio.Picker.Rows.First(r => r.Owner == "Pad" && r.Name == "Output"));
@@ -815,9 +815,119 @@ public sealed class WorkspaceShowcaseTests
         // Its own chain before it (never itself or later), and the other tracks.
         var rows = view.Devices[3].Receiver!.Picker.Rows;
         Assert.Contains(rows, r => r.Owner == "Lead" && r.Name == "Input");
-        Assert.DoesNotContain(rows, r => r.Owner == "Lead" && r.Name is "After Note Receiver" or "Output");
+        Assert.DoesNotContain(rows, r => r.Owner == "Lead" && r.Name is "After Note Source" or "Output");
         Assert.Contains(rows, r => r.Owner == "Bass" && r.Name == "Output");
         Assert.True(File.Exists(app.SaveFrame("device-inputs-picker")));
+    });
+
+    /// <summary>
+    /// The Out strip (ADR 0055): a track's chain ends in its channel strip, shared with the Mixer, playing and then clipped
+    /// (its lamp's tooltip and menu), and cleared; Master's chain ends in the Master strip; a MIDI track keeps the Out card.
+    /// </summary>
+    [Theory]
+    [InlineData(1100, 720, "compact")]
+    [InlineData(1440, 900, "normal")]
+    public Task TheOutStrip_EndsEachAudioChain_AndClearsEveryClipInIt(double width, double height, string size) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var plugins = Plugins();
+        await using var app = await OpenSongAsync(s => new PluginDeviceHost(plugins, s, [Sine, Gain]));
+        app.Window.Width = width;
+        app.Window.Height = height;
+        app.ViewModel.Select(app.ViewModel.Tracks[0]);
+        app.Settle();
+        var view = app.ViewModel.DeviceView!;
+        view.InsertAt(0, BuiltIn("Arpeggiator"));
+        view.InsertAt(1, PluginDeviceHost.DefinitionOf(Sine));
+        view.InsertAt(2, PluginDeviceHost.DefinitionOf(Gain));
+        app.Settle();
+        await AppUnderTest.WaitUntilAsync(() => view.Devices.Count == 3 && view.Devices[1].Parameters.Count > 0, "the chain and the plugin's parameters");
+        await AppUnderTest.WaitUntilAsync(() => view.OutStrip is not null, "the track's Out strip");
+        view.SelectedDevice = view.Devices[2];
+        await app.SettleTransitionsAsync();
+        var deviceView = app.Find<ContentControl>("DockedDeviceView");
+        var stripCard = AppUnderTest.Within<Border>(deviceView, b => b.Name == "OutStripCard");
+        Assert.True(stripCard.IsEffectivelyVisible);
+
+        // Playing: the seams carry the chain's own level and the strip its channel's, after the fader.
+        var levels = new Dictionary<Guid, Bluestone.Audio.MeterReading>
+        {
+            [view.Devices[1].Output.Key] = new(0.62f, 0.55f, 0.32f, 0.28f),
+            [view.Devices[2].Output.Key] = new(0.71f, 0.66f, 0.4f, 0.36f),
+        };
+        app.ViewModel.JunctionLevelSource = key => levels.TryGetValue(key, out var reading) ? reading : null;
+        var strip = new Bluestone.Audio.MeterReading(0.5f, 0.46f, 0.3f, 0.27f);
+        app.ViewModel.MixerConsole.MeterSource = _ => strip;
+        var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        app.ViewModel.MixerConsole.RefreshMeters(timestamp);
+        app.ViewModel.MixerConsole.RefreshMeters(timestamp + 1);
+        app.ViewModel.OnFrame();
+        app.ViewModel.OnFrame();
+        stripCard.BringIntoView();
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-playing")));
+
+        // Clipped: an over on the channel lights the strip's lamp; one on the synth lights its seam.
+        strip = new Bluestone.Audio.MeterReading(1.1f, 0.9f, 0.6f, 0.5f);
+        levels[view.Devices[1].Output.Key] = new(1.2f, 1.0f, 0.6f, 0.5f);
+        app.ViewModel.MixerConsole.RefreshMeters(timestamp + 2);
+        app.ViewModel.OnFrame();
+        strip = new Bluestone.Audio.MeterReading(0.5f, 0.46f, 0.3f, 0.27f);
+        levels[view.Devices[1].Output.Key] = new(0.62f, 0.55f, 0.32f, 0.28f);
+        app.ViewModel.MixerConsole.RefreshMeters(timestamp + 3);
+        app.ViewModel.OnFrame();
+        await app.SettleTransitionsAsync();
+        Assert.True(view.OutStrip!.IsClipped);
+        Assert.True(view.Devices[1].Output.Levels.Clipped);
+        var lamp = deviceView.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("outClip") && b.IsEffectivelyVisible);
+        Assert.StartsWith("Clipped · peak +", ToolTip.GetTip(lamp) as string, StringComparison.Ordinal);
+        stripCard.BringIntoView();
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-clipped")));
+        var lampCenter = app.InWindow(lamp, new Point(lamp.Bounds.Width / 2, lamp.Bounds.Height / 2));
+        ToolTip.SetShowDelay(lamp, 0);
+        app.Window.MouseMove(lampCenter);
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-clipped-tooltip")));
+        ToolTip.SetIsOpen(lamp, false);
+        app.Window.MouseDown(lampCenter, MouseButton.Right);
+        app.Window.MouseUp(lampCenter, MouseButton.Right);
+        await app.SettleTransitionsAsync();
+        Assert.True(lamp.ContextMenu!.IsOpen);
+        Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-clip-menu")));
+        var clearAll = lamp.ContextMenu.Items.OfType<MenuItem>().Single(i => i.Classes.Contains("clearAllClips"));
+        Assert.Same(view.ClearAllClipsCommand, clearAll.Command);
+        lamp.ContextMenu.Close();
+
+        // Alt-click on the strip's lamp clears every clip in the chain: the seam's too.
+        app.Window.MouseDown(app.InWindow(lamp, new Point(lamp.Bounds.Width / 2, lamp.Bounds.Height / 2)), MouseButton.Left, RawInputModifiers.Alt);
+        app.Window.MouseUp(app.InWindow(lamp, new Point(lamp.Bounds.Width / 2, lamp.Bounds.Height / 2)), MouseButton.Left, RawInputModifiers.Alt);
+        app.Settle();
+        Assert.False(view.OutStrip.IsClipped);
+        Assert.False(view.Devices[1].Output.Levels.Clipped);
+        await app.SettleTransitionsAsync();
+        Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-cleared")));
+
+        // A MIDI track has no channel strip: its chain keeps the meter-only Out card.
+        app.ViewModel.Select(app.ViewModel.Tracks[1]);
+        await app.SettleTransitionsAsync();
+        Assert.Null(app.ViewModel.DeviceView!.OutStrip);
+        Assert.True(AppUnderTest.Within<Border>(deviceView, b => b.Name == "OutMeterCard").IsEffectivelyVisible);
+        Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-midi-fallback")));
+
+        // Master's own chain ends in the Master strip, its footer the project's output, with no picker.
+        app.Session.Execute(new ProjectCommand("Add a Master insert", p => p.WithChain(DeviceChain.Create(ChainOwner.Master) with
+        {
+            Devices = [DeviceInstance.Create(PluginDeviceHost.DefinitionOf(Gain).ToReference())],
+        })));
+        await AppUnderTest.WaitUntilAsync(() => app.ViewModel.MixerConsole.Master.Inserts.Count > 0, "the Master insert");
+        app.ViewModel.MixerConsole.Master.Inserts[0].OpenCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(() => app.ViewModel.DeviceView?.OutMasterStrip is not null, "the Master chain's Out strip");
+        app.ViewModel.MixerConsole.RefreshMeters(timestamp + 4);
+        app.ViewModel.MixerConsole.RefreshMeters(timestamp + 5);
+        app.ViewModel.OnFrame();
+        await app.SettleTransitionsAsync();
+        Assert.Contains(deviceView.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "→ Project out");
+        Assert.True(File.Exists(app.SaveFrame($"out-strip-{size}-master")));
     });
 
     // The docked Device View alone, at twice the size, for looking at the seams closely.

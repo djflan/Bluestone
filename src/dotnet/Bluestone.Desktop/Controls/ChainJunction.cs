@@ -36,6 +36,9 @@ public sealed class ChainJunction : Control, ICustomHitTest
 
     public static readonly StyledProperty<ICommand?> RouteCommandProperty = AvaloniaProperty.Register<ChainJunction, ICommand?>(nameof(RouteCommand));
 
+    /// <summary>Clears every clip lamp in the chain: Alt-click on a lit ladder, Alt+Delete, or the context menu.</summary>
+    public static readonly StyledProperty<ICommand?> ClearAllClipsCommandProperty = AvaloniaProperty.Register<ChainJunction, ICommand?>(nameof(ClearAllClipsCommand));
+
     /// <summary>
     /// A caption on the cards' header midline above the ladder, drawn only while <see cref="ShowCaptions"/> is on and no
     /// routed tap is there. No product view sets one, so the Device View currently shows none.
@@ -148,12 +151,16 @@ public sealed class ChainJunction : Control, ICustomHitTest
         route.Click += (_, _) => Run(RouteCommand);
         var clear = new MenuItem { Header = "Clear Clip", InputGesture = new KeyGesture(Key.Delete) };
         clear.Click += (_, _) => ClearClip();
-        ContextMenu = new ContextMenu { Items = { insert, route, new Separator(), clear } };
+        var clearAll = new MenuItem { Header = ClipLamp.ClearAllHeader, InputGesture = ClipLamp.ClearAllGesture };
+        clearAll.Click += (_, _) => ClearAllClips();
+        ContextMenu = new ContextMenu { Items = { insert, route, new Separator(), clear, clearAll } };
         ContextMenu.Opening += (_, _) =>
         {
             insert.IsEnabled = InsertCommand?.CanExecute(Signal) == true;
             route.IsEnabled = RouteCommand?.CanExecute(Signal) == true;
             clear.IsEnabled = Signal?.Levels.Clipped == true;
+            clearAll.IsVisible = ClearAllClipsCommand is not null;
+            clearAll.IsEnabled = ClearAllClipsCommand?.CanExecute(null) == true;
         };
     }
 
@@ -172,6 +179,8 @@ public sealed class ChainJunction : Control, ICustomHitTest
     public ICommand? InsertCommand { get => GetValue(InsertCommandProperty); set => SetValue(InsertCommandProperty, value); }
 
     public ICommand? RouteCommand { get => GetValue(RouteCommandProperty); set => SetValue(RouteCommandProperty, value); }
+
+    public ICommand? ClearAllClipsCommand { get => GetValue(ClearAllClipsCommandProperty); set => SetValue(ClearAllClipsCommandProperty, value); }
 
     public string? Caption { get => GetValue(CaptionProperty); set => SetValue(CaptionProperty, value); }
 
@@ -214,7 +223,7 @@ public sealed class ChainJunction : Control, ICustomHitTest
     /// <summary>What the seam carries now, in words, for its tooltip and screen readers.</summary>
     internal string Describe() => Signal is not { } signal ? string.Empty
         : SignalDescription.Describe(signal.Label, signal.CanCarryNotes, signal.NotesHeld, signal.CanCarryAudio, signal.Levels, signal.IsRouted ? signal.Routes : null)
-            + (signal.CanCarryAudio && signal.Levels.Clipped ? "; clip latched (Delete clears it)" : string.Empty);
+            + (signal.CanCarryAudio && signal.Levels.Clipped ? "; clip latched (Delete clears it; Alt+Delete clears every clip in the chain)" : string.Empty);
 
     /// <summary>Clears a latched clip; true if there was one.</summary>
     internal bool ClearClip()
@@ -225,6 +234,19 @@ public sealed class ChainJunction : Control, ICustomHitTest
         }
 
         signal.Levels.ResetClip();
+        OnFrame();
+        return true;
+    }
+
+    /// <summary>Clears every clip in the chain through <see cref="ClearAllClipsCommand"/>; true if it ran.</summary>
+    internal bool ClearAllClips()
+    {
+        if (ClearAllClipsCommand?.CanExecute(null) != true)
+        {
+            return false;
+        }
+
+        ClearAllClipsCommand.Execute(null);
         OnFrame();
         return true;
     }
@@ -321,7 +343,11 @@ public sealed class ChainJunction : Control, ICustomHitTest
     }
 
     // The MIDI LED's lens comes from LedColours and its bloom from Glow, both cached there; a new colour or glow redraws.
-    private void OnLedColoursChanged(object? sender, EventArgs e) => InvalidateVisual();
+    private void OnLedColoursChanged(object? sender, EventArgs e)
+    {
+        _ladder.ShowZeroDbNotch = LedColours.ShowZeroDbNotch;
+        InvalidateVisual();
+    }
 
     protected override void OnPointerEntered(PointerEventArgs e)
     {
@@ -343,7 +369,7 @@ public sealed class ChainJunction : Control, ICustomHitTest
             {
                 Part.Plus => "Insert a device here: opens the Browser aimed at this gap",
                 Part.Routed => $"Also sent to {Signal?.Routes}. Click to open the connections from here.",
-                Part.Clip => "Clipped: click to clear",
+                Part.Clip => ClipLamp.Tip(Math.Max(Signal?.Levels.HoldLeft ?? double.NegativeInfinity, Signal?.Levels.HoldRight ?? double.NegativeInfinity)),
                 _ => Describe(),
             });
             Redraw();
@@ -378,7 +404,11 @@ public sealed class ChainJunction : Control, ICustomHitTest
                 e.Handled = true;
                 break;
             case Part.Clip:
-                ClearClip();
+                if (!ClipLamp.IsClearAll(e.KeyModifiers) || !ClearAllClips())
+                {
+                    ClearClip();
+                }
+
                 e.Handled = true;
                 break;
         }
@@ -393,6 +423,10 @@ public sealed class ChainJunction : Control, ICustomHitTest
             e.Handled = true;
         }
         else if (e.Key is Key.Delete or Key.Back && e.KeyModifiers == KeyModifiers.None && ClearClip())
+        {
+            e.Handled = true;
+        }
+        else if (e.Key is Key.Delete or Key.Back && e.KeyModifiers == KeyModifiers.Alt && ClearAllClips())
         {
             e.Handled = true;
         }
@@ -444,8 +478,9 @@ public sealed class ChainJunction : Control, ICustomHitTest
             return Part.Plus;
         }
 
-        // A latched clip clears with a click on the ladder, as on a console's peak lamp.
-        return signal.Levels.Clipped && LadderRect.Inflate(3).Contains(point) ? Part.Clip : Part.None;
+        // A latched clip clears with a click on the ladder, as on a console's peak lamp. A bare gap draws no ladder, so it
+        // offers no invisible target there.
+        return !IsCompact && signal.Levels.Clipped && LadderRect.Inflate(3).Contains(point) ? Part.Clip : Part.None;
     }
 
     public override void Render(DrawingContext context)

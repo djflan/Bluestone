@@ -5,12 +5,12 @@ using Bluestone.Domain.Sequencing;
 namespace Bluestone.Signal.BuiltIn;
 
 /// <summary>
-/// Runs <see cref="BuiltInDevices.NoteReceiver"/>'s own part: it passes the chain's events (mix) or drops them
+/// Runs <see cref="BuiltInDevices.NoteSource"/>'s own part: it passes the chain's events (mix) or drops them
 /// (replace). What it receives is added by <see cref="ChainRunner"/>, which knows where the connections come from. A
 /// sustain or sostenuto pedal-up still passes in replace for a pedal-down it passed, so Replace switched on by
 /// automation while a pedal is down never leaves notes sustained.
 /// </summary>
-public sealed class NoteReceiverProcessor : ISignalProcessor
+public sealed class NoteSourceProcessor : ISignalProcessor
 {
     private readonly bool[] _sustainDown = new bool[16];
     private readonly bool[] _sostenutoDown = new bool[16];

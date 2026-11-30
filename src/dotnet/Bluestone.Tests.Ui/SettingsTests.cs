@@ -53,33 +53,48 @@ public sealed class SettingsTests : IDisposable
             var editor = AppUnderTest.Within<SignalGradientEditor>(page, _ => true);
             TextKey ActionKey(string name) => AppUnderTest.Within<TextKey>(page, k => Avalonia.Automation.AutomationProperties.GetName(k) == name);
             string[] Names() => [.. editor.Handles.Select(h => Avalonia.Automation.AutomationProperties.GetName(h) ?? string.Empty)];
-            Assert.Equal(["Gradient stop 1 at 0%", "Gradient stop 2 at 14%", "Gradient stop 3 at 32%", "Gradient stop 4 at 57%", "Gradient stop 5 at 72%", "Gradient stop 6 at 100%"], Names());
+            // The mixer's gradient sits on the console dB scale, so its stops are named, nudged, and typed in dB.
+            Assert.True(editor.ShowsRuler);
+            Assert.Equal(["Gradient stop 1 at -60 dB", "Gradient stop 2 at -36 dB", "Gradient stop 3 at -24 dB", "Gradient stop 4 at -12 dB", "Gradient stop 5 at -6 dB", "Gradient stop 6 at 0 dB"], Names());
             Assert.Same(display.Mixer, editor.DataContext);
 
             // Add: a stop in the widest gap (purple to pink), selected, saved, and on every meter.
             app.Click(ActionKey("Add gradient stop"));
             Assert.False(ActionKey("Add gradient stop").IsChecked, "An action key springs back.");
             Assert.Equal(7, themes.Load().Theme.MixerGradient.Stops.Length);
-            Assert.Equal("Gradient stop 6 at 86%", Names()[5]);
-            Assert.Equal("86%", AppUnderTest.Within<TextBlock>(page, t => t.Name == "StopPositionText").Text);
+            var added = display.Mixer.SelectedGradientStopIndex;
+            var dbBox = AppUnderTest.Within<TextBox>(page, t => t.Name == "StopDbBox");
+            Assert.True(dbBox.IsEffectivelyVisible);
+            Assert.False(AppUnderTest.Within<TextBlock>(page, t => t.Name == "StopPositionText").IsVisible);
+            Assert.Equal(display.Mixer.SelectedGradientStopDb, dbBox.Text);
+            Assert.EndsWith(dbBox.Text, Names()[added], StringComparison.Ordinal);
             Assert.Equal(7, Desktop.Theme.MeterGradient.Mixer.Stops.Count);
 
-            // Move: drag the new stop to 20%, then nudge it with the keyboard (1%, and 5% with Shift).
-            var handle = editor.Handles[5];
+            // Move: drag the new stop to 20% of the bar (about -40.6 dB), then nudge it a whole dB, then Shift to the next mark.
+            var handle = editor.Handles[added];
             var from = new Point(handle.Bounds.Center.X, handle.Bounds.Center.Y);
             app.Drag(editor, from, new Point(editor.XAt(0.2), from.Y));
-            Assert.Equal(0.2, themes.Load().Theme.MixerGradient.Stops[2].Position, 2);
-            Assert.True(editor.Handles[2].IsFocused);
+            var moved = display.Mixer.SelectedGradientStopIndex;
+            Assert.Equal(0.2, themes.Load().Theme.MixerGradient.Stops[moved].Position, 2);
+            Assert.True(editor.Handles[moved].IsFocused);
             app.Press(Key.Right);
-            Assert.Equal(0.21, themes.Load().Theme.MixerGradient.Stops[2].Position, 3);
+            Assert.Equal(-40, ConsoleMeterScale.Db(themes.Load().Theme.MixerGradient.Stops[moved].Position), 1);
             app.Press(Key.Right, RawInputModifiers.Shift);
-            Assert.Equal(0.26, themes.Load().Theme.MixerGradient.Stops[2].Position, 3);
-            Assert.Equal("Gradient stop 3 at 26%", Names()[2]);
-            Assert.Equal(0.26, Desktop.Theme.MeterGradient.Mixer.Stops[2].Position, 3);
+            Assert.Equal(ConsoleMeterScale.Position(-36), themes.Load().Theme.MixerGradient.Stops[moved].Position, 3);
+            Assert.Equal($"Gradient stop {moved + 1} at -36 dB", Names()[moved]);
+
+            // dB entry: a typed level moves the selected stop when Return commits it.
+            dbBox.Focus();
+            dbBox.Text = "-18";
+            app.Press(Key.Enter);
+            var typed = display.Mixer.SelectedGradientStopIndex;
+            Assert.Equal(ConsoleMeterScale.Position(-18), themes.Load().Theme.MixerGradient.Stops[typed].Position, 3);
+            Assert.Equal("-18 dB", dbBox.Text);
+            Assert.Equal(ConsoleMeterScale.Position(-18), Desktop.Theme.MeterGradient.Mixer.Stops[typed].Position, 3);
 
             // A swatch recolours the selected stop.
             app.Click(AppUnderTest.Within<Button>(page, b => Avalonia.Automation.AutomationProperties.GetName(b) == "Color #4CB873"));
-            Assert.Equal(new SignalGradientStop("#4CB873", 0.26), themes.Load().Theme.MixerGradient.Stops[2]);
+            Assert.Equal("#4CB873", themes.Load().Theme.MixerGradient.Stops[typed].Colour);
             app.Window.MouseMove(new Point(1300, 800), RawInputModifiers.None);
             await app.SettleTransitionsAsync();
             var frame = app.SaveFrame("settings-display-gradient-editor");
@@ -261,25 +276,25 @@ public sealed class SettingsTests : IDisposable
             app.Settle();
             Assert.Equal(0.20, themes.Load().Theme.MixerGradient.Stops[1].Position, 2);
 
-            // Nudges stop at the ends of the scale, by 1% or by 5% with Shift.
+            // Nudges stop at the ends of the scale, by 1 dB or a mark with Shift.
             editor.Handles[0].Focus();
             app.Press(Key.Left);
             app.Press(Key.Left, RawInputModifiers.Shift);
             Assert.Equal(0, themes.Load().Theme.MixerGradient.Stops[0].Position);
-            Assert.Equal("Gradient stop 1 at 0%", Avalonia.Automation.AutomationProperties.GetName(editor.Handles[0]));
+            Assert.Equal("Gradient stop 1 at -60 dB", Avalonia.Automation.AutomationProperties.GetName(editor.Handles[0]));
             var last = editor.Handles.Count - 1;
             editor.Handles[last].Focus();
             app.Press(Key.Right);
             app.Press(Key.Right, RawInputModifiers.Shift);
             Assert.Equal(1, themes.Load().Theme.MixerGradient.Stops[last].Position);
-            Assert.Equal($"Gradient stop {last + 1} at 100%", Avalonia.Automation.AutomationProperties.GetName(editor.Handles[last]));
+            Assert.Equal($"Gradient stop {last + 1} at 6 dB", Avalonia.Automation.AutomationProperties.GetName(editor.Handles[last]));
 
             // A stop is a slider over 0 to 100 described by its colour; setting it moves the stop.
             var stopPeer = ControlAutomationPeer.CreatePeerForElement(editor.Handles[2]);
             Assert.Equal(AutomationControlType.Slider, stopPeer.GetAutomationControlType());
             Assert.StartsWith(display.Mixer.Gradient.Stops[2].Colour + ". Left or Right to move", stopPeer.GetHelpText(), StringComparison.Ordinal);
             var range = Assert.IsAssignableFrom<IRangeValueProvider>(stopPeer);
-            Assert.Equal((0, 100, 32.3), (range.Minimum, range.Maximum, range.Value));
+            Assert.Equal((0, 100, 40), (range.Minimum, range.Maximum, range.Value));
             range.SetValue(50);
             Assert.Equal(0.5, themes.Load().Theme.MixerGradient.Stops[2].Position, 3);
 

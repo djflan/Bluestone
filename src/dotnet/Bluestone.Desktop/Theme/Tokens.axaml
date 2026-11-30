@@ -130,6 +130,9 @@
   <SolidColorBrush x:Key="Surface.Overlay" Color="{StaticResource Surface.OverlayColor}" />
   <SolidColorBrush x:Key="Surface.Field" Color="{StaticResource Surface.FieldColor}" />
   <SolidColorBrush x:Key="State.Hover" Color="{StaticResource State.HoverColor}" />
+  <!-- A wash over a lit clip lamp's meter under the pointer: translucent, so the lamp and the level stay visible. -->
+  <Color x:Key="State.HoverWashColor">#24FFFFFF</Color>
+  <SolidColorBrush x:Key="State.HoverWash" Color="{StaticResource State.HoverWashColor}" />
   <SolidColorBrush x:Key="State.Pressed" Color="{StaticResource State.PressedColor}" />
   <SolidColorBrush x:Key="State.Selected" Color="{StaticResource State.SelectedColor}" />
   <SolidColorBrush x:Key="State.SelectedSubtle" Color="{StaticResource State.SelectedSubtleColor}" />
@@ -546,6 +549,14 @@
   <x:Double x:Key="DevicePanel.InWidth">26</x:Double>
   <x:Double x:Key="DevicePanel.OutWidth">86</x:Double>
   <x:Double x:Key="DevicePanel.FooterHeight">22</x:Double>
+  <!-- The Out strip (a channel's mini strip on the Out card): the Mixer strip's columns, inset to the card. -->
+  <Thickness x:Key="Inset.OutStripHeader">8,0,2,0</Thickness>
+  <Thickness x:Key="Inset.OutStripPan">4,2,4,4</Thickness>
+  <Thickness x:Key="Inset.OutStripPanValue">1,0</Thickness>
+  <x:Double x:Key="OutStrip.PanKnobRadius">9</x:Double>
+  <Thickness x:Key="Inset.OutStripRails">8,4,4,4</Thickness>
+  <Thickness x:Key="Inset.OutStripReadouts">5,0,5,4</Thickness>
+  <Thickness x:Key="Inset.OutStripRoute">8,0,6,0</Thickness>
   <!--
     The LED grid the mixer's level scale lines up with (MixerRail): segment edges land on whole dB from -60 to +6, so the
     0 dB colour change and the scale's ticks fall in the gaps.

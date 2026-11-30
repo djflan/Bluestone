@@ -39,7 +39,19 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
     internal MixerConsoleViewModel(MainViewModel owner)
     {
         _owner = owner;
-        Master = new MixerMasterStripViewModel(this);
+        Master = new MixerMasterStripViewModel(this) { ShowZeroDbNotch = ShowZeroDbNotch };
+        _owner.Display.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DisplayViewModel.ShowZeroDbNotch))
+            {
+                OnPropertyChanged(nameof(ShowZeroDbNotch));
+                Master.ShowZeroDbNotch = ShowZeroDbNotch;
+                foreach (var row in Tracks)
+                {
+                    row.ShowZeroDbNotch = ShowZeroDbNotch;
+                }
+            }
+        };
         _owner.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(MainViewModel.ArmedTrack))
@@ -64,6 +76,12 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
 
     public WorkspaceView Host => _owner.Workspace.Mixer;
 
+    /// <summary>Whether meters mark 0 dBFS (Settings ▸ Display); each strip carries it too, as <see cref="MixerMeterStripViewModel.ShowZeroDbNotch"/>.</summary>
+    public bool ShowZeroDbNotch => _owner.Display.ShowZeroDbNotch;
+
+    /// <summary>Raised after <see cref="Reveal"/> selects a strip and shows the Mixer, so the view can scroll the strip into sight.</summary>
+    public event EventHandler<MixerMeterStripViewModel>? RevealRequested;
+
     public static IReadOnlyList<MixerMeterModeOption> MeterModes { get; } =
     [
         new(MixerMeterMode.PeakRms, "Peak + RMS"),
@@ -76,6 +94,15 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
 
     public static IReadOnlyList<int> VuReferenceChoices { get; } = Enumerable.Range(-36, 37).ToArray();
 
+    /// <summary>Choices for the application-wide clip indicator hold.</summary>
+    public static IReadOnlyList<ClipIndicatorHoldOption> ClipHoldChoices { get; } =
+    [
+        new(ClipIndicatorHold.OneSecond, "1 second"),
+        new(ClipIndicatorHold.TwoSeconds, "2 seconds"),
+        new(ClipIndicatorHold.ThreeSeconds, "3 seconds"),
+        new(ClipIndicatorHold.UntilCleared, "Until cleared"),
+    ];
+
     /// <summary>Legacy peak/RMS source for isolated projections that are not attached to an audio API.</summary>
     public Func<TrackId?, MeterReading?>? MeterSource { get; set; }
 
@@ -84,6 +111,18 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
 
     [ObservableProperty]
     public partial int VuReferenceDbfs { get; set; } = -18;
+
+    /// <summary>How long mixer and chain clip indicators stay lit after the last over-level reading.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ClipHoldChoice))]
+    public partial ClipIndicatorHold ClipHold { get; set; } = ClipIndicatorHold.ThreeSeconds;
+
+    /// <summary><see cref="ClipHold"/> as a list choice.</summary>
+    public ClipIndicatorHoldOption ClipHoldChoice
+    {
+        get => ClipHoldChoices.First(choice => choice.Hold == ClipHold);
+        set => ClipHold = value?.Hold ?? ClipIndicatorHold.ThreeSeconds;
+    }
 
     public string Summary => Tracks.Count switch
     {
@@ -102,6 +141,7 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
         {
             MeterMode = settings.Mode;
             VuReferenceDbfs = settings.VuReferenceDbfs;
+            ClipHold = settings.ClipHold;
         }
         finally
         {
@@ -134,7 +174,7 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
             var row = Tracks.FirstOrDefault(candidate => candidate.Id == wanted[i].Id);
             if (row is null)
             {
-                row = new MixerTrackStripViewModel(this, wanted[i].Id);
+                row = new MixerTrackStripViewModel(this, wanted[i].Id) { ShowZeroDbNotch = ShowZeroDbNotch };
                 Tracks.Insert(Math.Min(i, Tracks.Count), row);
             }
             else if (Tracks.IndexOf(row) != i)
@@ -171,12 +211,46 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
     /// <summary>Updates the selected display reading and keeps the separate Peak + RMS meter current while visible.</summary>
     public void RefreshMeters(long timestamp)
     {
-        Master.UpdateMeter(MixerMeterOf(null), MeterMode, timestamp);
+        RefreshMeter(Master, timestamp);
         for (var i = 0; i < Tracks.Count; i++)
         {
-            var row = Tracks[i];
-            row.UpdateMeter(row.HasAudioStrip ? MixerMeterOf(row.Id) : null, MeterMode, timestamp);
+            RefreshMeter(Tracks[i], timestamp);
         }
+    }
+
+    /// <summary>
+    /// Updates one strip's meter, as <see cref="RefreshMeters"/> does for every strip: the Device View's Out strip uses it
+    /// while that view is visible, whether or not the Mixer is.
+    /// </summary>
+    internal void RefreshMeter(MixerMeterStripViewModel strip, long timestamp)
+    {
+        strip.Meter.ClipHold = ClipHold;
+        var reading = strip switch
+        {
+            MixerTrackStripViewModel row => row.HasAudioStrip ? MixerMeterOf(row.Id) : null,
+            _ => MixerMeterOf(null),
+        };
+        strip.UpdateMeter(reading, MeterMode, timestamp);
+    }
+
+    /// <summary>Whether the Mixer is on screen (detached, or the docked detail tab in front), so its frame refresh runs.</summary>
+    internal bool IsShown => Host.IsDetached || (_owner.IsEditorVisible && _owner.LowerPane == LowerPane.Mixer && Host.IsDocked);
+
+    /// <summary>Selects <paramref name="strip"/>, shows the Mixer, and asks the view to bring the strip into sight.</summary>
+    internal void Reveal(MixerMeterStripViewModel strip)
+    {
+        switch (strip)
+        {
+            case MixerTrackStripViewModel track:
+                SelectTrack(track.Id);
+                break;
+            case MixerMasterStripViewModel:
+                SelectMaster();
+                break;
+        }
+
+        Host.ShowCommand.Execute(null);
+        RevealRequested?.Invoke(this, strip);
     }
 
     private MixerMeterReading? MixerMeterOf(TrackId? track)
@@ -208,6 +282,17 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
         }
 
         ApplyAudioSettings();
+    }
+
+    partial void OnClipHoldChanged(ClipIndicatorHold value)
+    {
+        if (!Enum.IsDefined(value))
+        {
+            ClipHold = ClipIndicatorHold.ThreeSeconds;
+            return;
+        }
+
+        SaveSettings();
     }
 
     partial void OnVuReferenceDbfsChanged(int value)
@@ -249,6 +334,7 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
             {
                 Mode = MeterMode,
                 VuReferenceDbfs = VuReferenceDbfs,
+                ClipHold = ClipHold,
             });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -284,6 +370,20 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
         _owner.Workspace.RevealSelectedChain(device);
     }
 
+    /// <summary>
+    /// Reveals the Master chain in a Device View with <paramref name="device"/> selected, then selects the Master. The view is
+    /// bound to the Master first, so clearing the track selection does not take the chain away.
+    /// </summary>
+    internal void OpenMasterChain(DeviceId? device = null)
+    {
+        var view = _owner.Workspace.RevealMasterChain(device);
+        SelectMaster();
+        if (device is { } id && view?.Devices.FirstOrDefault(d => d.Id == id) is { } panel)
+        {
+            view.SelectedDevice = panel;
+        }
+    }
+
     internal static string FormatGain(double decibels) =>
         string.Create(CultureInfo.InvariantCulture, $"{decibels:+0.0;-0.0;0.0} dB");
 
@@ -304,6 +404,10 @@ public sealed partial class MixerConsoleViewModel : ObservableObject
 public abstract partial class MixerMeterStripViewModel : ObservableObject
 {
     public MeterLevels Meter { get; } = new();
+
+    /// <summary>Whether this strip's meter marks 0 dBFS (Settings ▸ Display ▸ Show 0 dB notch), as the chain meters do.</summary>
+    [ObservableProperty]
+    public partial bool ShowZeroDbNotch { get; internal set; } = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsMeterWarmingUp), nameof(MeterStatus))]
@@ -1088,8 +1192,8 @@ public sealed partial class MixerMasterStripViewModel : MixerMeterStripViewModel
     [RelayCommand]
     private void Select() => _owner.SelectMaster();
 
-    // The Device View has no Master reveal yet, so opening a Master insert selects the Master (its inspector scope).
-    internal override void OpenInsert(DeviceId device) => _owner.SelectMaster();
+    /// <summary>Selects the Master and reveals its chain in a Device View at <paramref name="device"/>.</summary>
+    internal override void OpenInsert(DeviceId device) => _owner.OpenMasterChain(device);
 
     /// <summary>Returns the Master fader to unity as its own undo step.</summary>
     [RelayCommand]

@@ -188,8 +188,10 @@
             <Run x:Name="EditorDescription" FontSize="{StaticResource FontSize.Small}" Foreground="{StaticResource Text.Muted}" />
           </TextBlock>
 
-          <!-- The gradient as a meter draws it, its stops' handles under it. -->
+          <!-- The gradient as a meter draws it, its stops' handles under it (and, on the dB scale, its ruler above it). -->
           <views:SignalGradientEditor x:Name="GradientEditor" VerticalAlignment="Top" />
+          <TextBlock x:Name="MixerScaleHint" Classes="settingHint" TextWrapping="Wrap" IsVisible="False"
+                     Text="The ruler is the Peak + RMS scale. VU, K, and LUFS spread these colors over their own ranges." />
 
           <!-- The selected stop: its color (the chip opens the color picker) and position, and the gradient's actions. -->
           <Grid ColumnDefinitions="Auto,*,Auto" Classes="settingRow">
@@ -204,7 +206,11 @@
               <TextBox x:Name="StopColourBox" Classes="hex" Text="{Binding SelectedGradientStopColour}" MaxLength="7"
                        AutomationProperties.Name="Selected stop color (hex)" />
               <TextBlock x:Name="StopPositionText" Classes="readout" Text="{Binding SelectedGradientStopPercent}"
-                         AutomationProperties.Name="Selected stop position" />
+                         IsVisible="{Binding !UsesDbScale}" AutomationProperties.Name="Selected stop position" />
+              <!-- On the dB scale the stop is placed in dB: type a value, then Return or Tab. -->
+              <TextBox x:Name="StopDbBox" Classes="hex" Text="{Binding SelectedGradientStopDb, UpdateSourceTrigger=LostFocus}"
+                       IsVisible="{Binding UsesDbScale}" MaxLength="9" ToolTip.Tip="Type a level from −60 to +6 dB, then press Return"
+                       AutomationProperties.Name="Selected stop level (dB)" />
             </StackPanel>
             <StackPanel Grid.Column="2" Classes="gradientTools">
               <controls:TextKey x:Name="AddStopKey" Classes="action" IsAction="True" Text="Add stop" Command="{Binding AddGradientStopInLargestGapCommand}"
@@ -273,6 +279,19 @@
               </ItemsControl>
             </WrapPanel>
           </Grid>
+        </StackPanel>
+
+        <!-- The 0 dB notch marks every dBFS meter (mixer strips, the chain's seams and Out), so both families offer it. -->
+        <StackPanel x:Name="ZeroDbPanel" Spacing="{StaticResource Space.M}">
+          <Border Classes="rule" />
+          <Grid ColumnDefinitions="140,*" Classes="settingRow">
+            <TextBlock Classes="label" Text="0 dB notch" VerticalAlignment="Center" />
+            <CheckBox x:Name="ZeroDbNotchCheck" Grid.Column="1" Classes="settingCheck" Content="Mark 0 dBFS on level meters"
+                      IsChecked="{Binding ShowZeroDbNotch}" AutomationProperties.Name="Show 0 dB notch"
+                      AutomationProperties.HelpText="A quiet tick either side of each level meter at 0 dBFS, so the space above it reads as headroom." />
+          </Grid>
+          <TextBlock Classes="settingHint" TextWrapping="Wrap"
+                     Text="A quiet tick either side of every mixer strip's meter, each meter between devices, and the Out card; the space above it is headroom." />
         </StackPanel>
 
         <!-- The MIDI light lives on the device chain's seams, so it is offered with the chain. -->

@@ -29,7 +29,7 @@ public sealed class ThemeStoreTests : IDisposable
         Assert.Equal(ThemeVariant.Dark, Shipped.Variant);
         Assert.Equal("#12151A", Shipped.Colors["Surface.BaseColor"]);
         Assert.Equal(["#B2E0F4", "#3FE0D8", "#34C6F4", "#7C6BFF", "#B65CFF", "#FF2E93"], Shipped.MixerGradient.Stops.Select(s => s.Colour));
-        Assert.Equal([0, 0.136, 0.323, 0.571, 0.719, 1], Shipped.MixerGradient.Stops.Select(s => s.Position));
+        Assert.Equal([0, 0.25, 0.4, 0.6, 0.72, 0.86], Shipped.MixerGradient.Stops.Select(s => s.Position));
         Assert.Equal(Shipped.MixerGradient, Shipped.ChainGradient);
         Assert.Equal(["#6B4BE0", "#A45CF2", "#E070C8", "#FFA3C4"], Shipped.GainGradient.Stops.Select(s => s.Colour));
         Assert.Equal("#3CCBF4", Shipped.MidiColor);

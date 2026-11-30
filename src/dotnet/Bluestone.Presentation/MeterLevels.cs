@@ -3,11 +3,27 @@ using Bluestone.Audio;
 
 namespace Bluestone.Presentation;
 
+/// <summary>How long a meter's clip indicator remains lit after the last over-level reading.</summary>
+public enum ClipIndicatorHold
+{
+    /// <summary>One second.</summary>
+    OneSecond,
+
+    /// <summary>Two seconds.</summary>
+    TwoSeconds,
+
+    /// <summary>Three seconds.</summary>
+    ThreeSeconds,
+
+    /// <summary>Keep the indicator lit until it is explicitly cleared.</summary>
+    UntilCleared,
+}
+
 /// <summary>
 /// What a level meter shows, in dBFS: the engine's falling peak and its RMS per side, a peak hold that stays at the
-/// highest peak for <see cref="HoldTime"/> before following the peak down, and a clip light that stays on once a
-/// peak passes 0 dBFS until <see cref="ResetClip"/>. Updated in place on the UI thread, with no allocation, so a meter
-/// view can redraw from it about 30 times a second.
+/// highest peak for <see cref="HoldTime"/> before following the peak down, and a clip light that stays on for the
+/// configured <see cref="ClipHold"/> after the last over-level reading, or until <see cref="ResetClip"/>. Updated in
+/// place on the UI thread, with no allocation, so a meter view can redraw from it about 30 times a second.
 /// </summary>
 public sealed class MeterLevels
 {
@@ -21,6 +37,7 @@ public sealed class MeterLevels
 
     private long _heldLeftAt;
     private long _heldRightAt;
+    private long _lastClipAt;
 
     /// <summary>Raised after every <see cref="Update"/> or <see cref="Reset"/>, and when <see cref="ResetClip"/> clears a latched clip.</summary>
     public event EventHandler? Updated;
@@ -40,8 +57,11 @@ public sealed class MeterLevels
 
     public double HoldRight { get; private set; } = FloorDecibels;
 
-    /// <summary>A peak went over 0 dBFS since the last <see cref="ResetClip"/>.</summary>
+    /// <summary>Whether the clip indicator is still lit after an over-level reading or until <see cref="ResetClip"/>.</summary>
     public bool Clipped { get; private set; }
+
+    /// <summary>How long the clip indicator stays lit after the last reading over 0 dBFS.</summary>
+    public ClipIndicatorHold ClipHold { get; set; } = ClipIndicatorHold.ThreeSeconds;
 
     /// <summary>Where <paramref name="decibels"/> falls on the scale: 0 at the floor, 1 at the ceiling.</summary>
     public static double Fraction(double decibels) => Math.Clamp((decibels - FloorDecibels) / (CeilingDecibels - FloorDecibels), 0, 1);
@@ -56,7 +76,16 @@ public sealed class MeterLevels
         PeakRight = Decibels(value.PeakRight);
         RmsLeft = Decibels(value.RmsLeft);
         RmsRight = Decibels(value.RmsRight);
-        Clipped |= value.PeakLeft > 1f || value.PeakRight > 1f;
+        if (value.PeakLeft > 1f || value.PeakRight > 1f)
+        {
+            Clipped = true;
+            _lastClipAt = timestamp;
+        }
+        else if (Clipped && ClipHoldTicks() is { } clipHold && timestamp - _lastClipAt >= clipHold)
+        {
+            Clipped = false;
+        }
+
         (HoldLeft, _heldLeftAt) = Hold(PeakLeft, HoldLeft, _heldLeftAt, timestamp);
         (HoldRight, _heldRightAt) = Hold(PeakRight, HoldRight, _heldRightAt, timestamp);
         Updated?.Invoke(this, EventArgs.Empty);
@@ -70,6 +99,7 @@ public sealed class MeterLevels
         }
 
         Clipped = false;
+        _lastClipAt = 0;
         Updated?.Invoke(this, EventArgs.Empty);
     }
 
@@ -80,8 +110,17 @@ public sealed class MeterLevels
         PeakLeft = PeakRight = RmsLeft = RmsRight = HoldLeft = HoldRight = FloorDecibels;
         _heldLeftAt = _heldRightAt = 0;
         Clipped = false;
+        _lastClipAt = 0;
         Updated?.Invoke(this, EventArgs.Empty);
     }
+
+    private long? ClipHoldTicks() => ClipHold switch
+    {
+        ClipIndicatorHold.OneSecond => Stopwatch.Frequency,
+        ClipIndicatorHold.TwoSeconds => 2 * Stopwatch.Frequency,
+        ClipIndicatorHold.ThreeSeconds => 3 * Stopwatch.Frequency,
+        _ => null,
+    };
 
     private static (double Hold, long At) Hold(double peak, double hold, long heldAt, long timestamp) =>
         peak >= hold || Stopwatch.GetElapsedTime(heldAt, timestamp) >= HoldTime ? (peak, timestamp) : (hold, heldAt);

@@ -363,7 +363,7 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
   <Style Selector="Button.mixerClip:pointerover /template/ ContentPresenter, Button.mixerClip:pressed /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource State.Hover}" />
+    <Setter Property="Background" Value="{StaticResource State.HoverWash}" />
   </Style>
   <Style Selector="Button.mixerClip:focus-visible /template/ ContentPresenter">
     <Setter Property="BorderBrush" Value="{StaticResource State.Focus}" />
@@ -1709,6 +1709,70 @@
   <Style Selector="controls|ChainOutMeter.outMeter">
     <Setter Property="Margin" Value="10,10,8,0" />
   </Style>
+  <!--
+    The Out strip: the chain's channel at the Mixer's pitch. Name and the Mixer link in the header, then pan and M/S on one
+    row, the fader and post-fader meter on the console scale, the gain and peak wells, and the output picker in the footer.
+  -->
+  <Style Selector="Border.outHeader.strip">
+    <Setter Property="Padding" Value="{StaticResource Inset.OutStripHeader}" />
+  </Style>
+  <Style Selector="TextBlock.outTitle.strip">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="Margin" Value="0" />
+  </Style>
+  <Style Selector="Grid.outPanRow">
+    <Setter Property="Margin" Value="{StaticResource Inset.OutStripPan}" />
+    <Setter Property="Height" Value="{StaticResource Mixer.KeyRowHeight}" />
+  </Style>
+  <Style Selector="Grid.outPanRow controls|PanKnob">
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Radius" Value="{StaticResource OutStrip.PanKnobRadius}" />
+  </Style>
+  <Style Selector="TextBlock.outPanValue">
+    <Setter Property="Margin" Value="{StaticResource Inset.OutStripPanValue}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Micro}" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+    <Setter Property="TextAlignment" Value="Center" />
+  </Style>
+  <Style Selector="StackPanel.outKeys">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="Spacing" Value="{StaticResource Space.XXS}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Grid.outRails">
+    <Setter Property="Margin" Value="{StaticResource Inset.OutStripRails}" />
+  </Style>
+  <Style Selector="Grid.outReadouts">
+    <Setter Property="Margin" Value="{StaticResource Inset.OutStripReadouts}" />
+  </Style>
+  <Style Selector="Button.mixerRow.outRoute">
+    <Setter Property="Height" Value="{StaticResource DevicePanel.FooterHeight}" />
+    <Setter Property="Padding" Value="{StaticResource Inset.OutStripRoute}" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.None}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Micro}" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+  </Style>
+  <Style Selector="Button.mixerRow.outRoute:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
+  </Style>
+  <Style Selector="Button.mixerRow.outRoute:disabled /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.mixerRow.outRoute:disabled PathIcon.outRouteChevron">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="PathIcon.outRouteChevron">
+    <Setter Property="Width" Value="{StaticResource Icon.SizeSmall}" />
+    <Setter Property="Height" Value="{StaticResource Icon.SizeSmall}" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
+  </Style>
+  <Style Selector="TextBlock.outRoute">
+    <Setter Property="Height" Value="{StaticResource DevicePanel.FooterHeight}" />
+    <Setter Property="Padding" Value="{StaticResource Inset.OutStripRoute}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Micro}" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+    <Setter Property="LineHeight" Value="{StaticResource DevicePanel.FooterHeight}" />
+  </Style>
   <Style Selector="Border.chainNode.output TextBlock.nodeDetail">
     <Setter Property="Margin" Value="4,6,4,8" />
   </Style>
@@ -2084,6 +2148,8 @@
     <Setter Property="Padding" Value="{StaticResource Inset.Section}" />
     <Setter Property="Width" Value="{StaticResource MixerMeter.SettingsFlyoutWidth}" />
     <Setter Property="MinWidth" Value="0" />
+    <!-- Hints wrap at the flyout's width rather than scrolling sideways. -->
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="Background" Value="{StaticResource Surface.Overlay}" />
     <Setter Property="BorderBrush" Value="{StaticResource Line.Border}" />
     <Setter Property="BorderThickness" Value="1" />

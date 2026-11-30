@@ -804,25 +804,51 @@ public sealed class MixerConsoleViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ClipHoldPreference_AppliesToTrackAndMasterMeters()
+    {
+        var audio = Track.Create("Audio", TrackRole.Audio);
+        await SeedAsync(audio);
+        _vm.MixerConsole.ClipHold = ClipIndicatorHold.OneSecond;
+
+        _vm.MixerConsole.RefreshMeters(Stopwatch.GetTimestamp());
+
+        Assert.Equal(ClipIndicatorHold.OneSecond, _vm.MixerConsole.Tracks.Single().Meter.ClipHold);
+        Assert.Equal(ClipIndicatorHold.OneSecond, _vm.MixerConsole.Master.Meter.ClipHold);
+    }
+
+    [Fact]
     public void MeterSettings_FromBeforeTheSingleLedMeter_StillLoad_AndSaveWithoutAPresentation()
     {
         var directory = Directory.CreateTempSubdirectory("bluestone-mixer-settings-");
         try
         {
             var path = Path.Combine(directory.FullName, "mixer-meters.json");
-            File.WriteAllText(path, """{ "mode": "vu", "presentation": "round", "vuReferenceDbfs": -14 }""");
+            File.WriteAllText(path, """{ "mode": "vu", "presentation": "round", "vuReferenceDbfs": -14, "clipHold": "twoSeconds" }""");
             var store = new MixerMeterDisplaySettingsStore(path);
 
             var loaded = store.Load();
-            Assert.Equal((MixerMeterMode.Vu, -14), (loaded.Mode, loaded.VuReferenceDbfs));
+            Assert.Equal((MixerMeterMode.Vu, -14, ClipIndicatorHold.TwoSeconds), (loaded.Mode, loaded.VuReferenceDbfs, loaded.ClipHold));
 
             File.WriteAllText(path, """{ "mode": "k14", "presentation": "sparkle" }""");
-            Assert.Equal(MixerMeterMode.K14, store.Load().Mode);
+            Assert.Equal((MixerMeterMode.K14, ClipIndicatorHold.ThreeSeconds), (store.Load().Mode, store.Load().ClipHold));
 
+            File.WriteAllText(path, """{ "mode": "k14", "clipHold": 99 }""");
+            Assert.Equal((MixerMeterMode.K14, ClipIndicatorHold.ThreeSeconds), (store.Load().Mode, store.Load().ClipHold));
+
+            foreach (var hold in Enum.GetValues<ClipIndicatorHold>())
+            {
+                store.Save(new MixerMeterDisplaySettings { ClipHold = hold });
+                Assert.Equal(hold, store.Load().ClipHold);
+            }
+
+            store.Save(new MixerMeterDisplaySettings { Mode = MixerMeterMode.K14, ClipHold = ClipIndicatorHold.ThreeSeconds });
             _vm.MixerConsole.UseSettingsStore(store);
+            Assert.Equal(ClipIndicatorHold.ThreeSeconds, _vm.MixerConsole.ClipHold);
+            _vm.MixerConsole.ClipHoldChoice = MixerConsoleViewModel.ClipHoldChoices.Single(option => option.Hold == ClipIndicatorHold.UntilCleared);
+            Assert.Equal(ClipIndicatorHold.UntilCleared, _vm.MixerConsole.ClipHold);
             _vm.MixerConsole.VuReferenceDbfs = -20;
             Assert.DoesNotContain("presentation", File.ReadAllText(path), StringComparison.OrdinalIgnoreCase);
-            Assert.Equal((MixerMeterMode.K14, -20), (store.Load().Mode, store.Load().VuReferenceDbfs));
+            Assert.Equal((MixerMeterMode.K14, -20, ClipIndicatorHold.UntilCleared), (store.Load().Mode, store.Load().VuReferenceDbfs, store.Load().ClipHold));
         }
         finally
         {

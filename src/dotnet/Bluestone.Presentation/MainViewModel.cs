@@ -1754,11 +1754,36 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         // During a count-in the transport plays but the song has not started: only live notes light the lamps.
         var playing = IsPlaying && !IsCountingIn ? _playback.Routing?.Graph : null;
         var levels = JunctionLevelSource ?? (_noLevels ??= _ => null);
+        var mixerShown = MixerConsole.IsShown;
         foreach (var view in Workspace.DeviceViews)
         {
+            view.Input.Levels.ClipHold = MixerConsole.ClipHold;
+            for (var i = 0; i < view.Devices.Count; i++)
+            {
+                view.Devices[i].Output.Levels.ClipHold = MixerConsole.ClipHold;
+            }
+
             view.RefreshSignals(playing, tick, _liveHeld ??= _playback.Live.HasHeldNotes, levels, timestamp);
+
+            // The Out strip shares the Mixer's strip; while the Mixer is on screen its own refresh covers it.
+            if (!mixerShown && IsShown(view))
+            {
+                if (view.OutStrip is { } strip)
+                {
+                    MixerConsole.RefreshMeter(strip, timestamp);
+                }
+                else if (view.OutMasterStrip is { } master)
+                {
+                    MixerConsole.RefreshMeter(master, timestamp);
+                }
+            }
         }
     }
+
+    // A Device View is on screen when it is detached, or is the docked one in front of the detail region.
+    private bool IsShown(DeviceViewViewModel view) =>
+        view.Host is { IsDetached: true }
+        || (view.Host is { IsDocked: true } host && host == Workspace.DetailDeviceView && IsEditorVisible && LowerPane == LowerPane.Devices);
 
     private void UpdateWatchedJunctions()
     {
@@ -1785,6 +1810,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Racks.Sync(Project, rack);
         Browser.Sync(Devices, Project, _playback.Profiles);
         MixerConsole.Sync(Project);
+        foreach (var view in Workspace.DeviceViews)
+        {
+            view.SyncOutStrip();
+        }
+
         UpdateWatchedJunctions();
         OnPropertyChanged(nameof(DeviceView));
     }

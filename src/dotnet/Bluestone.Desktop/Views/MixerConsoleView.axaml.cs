@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Bluestone.Presentation;
 
 namespace Bluestone.Desktop.Views;
@@ -17,6 +18,8 @@ public partial class MixerConsoleView : UserControl
     private const string TightClass = "tight";
     private const string ShortClass = "short";
 
+    private MixerConsoleViewModel? _console;
+
     static MixerConsoleView()
     {
         // A class handler, not one on the view: the chain and Master flyouts render their rows in a popup outside the view.
@@ -27,6 +30,58 @@ public partial class MixerConsoleView : UserControl
     {
         InitializeComponent();
         StripsArea.SizeChanged += (_, e) => UpdateHeightClasses(e.NewSize.Height);
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        Listen(IsAttachedToVisualTree() ? DataContext as MixerConsoleViewModel : null);
+    }
+
+    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        Listen(DataContext as MixerConsoleViewModel);
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        Listen(null);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    // Only while shown, so a closed detached Mixer is not kept alive by the console it showed.
+    private void Listen(MixerConsoleViewModel? console)
+    {
+        if (ReferenceEquals(console, _console))
+        {
+            return;
+        }
+
+        if (_console is not null)
+        {
+            _console.RevealRequested -= OnRevealRequested;
+        }
+
+        _console = console;
+        if (_console is not null)
+        {
+            _console.RevealRequested += OnRevealRequested;
+        }
+    }
+
+    private bool IsAttachedToVisualTree() => TopLevel.GetTopLevel(this) is not null;
+
+    // "Show in Mixer" (the Device View's Out strip ↗): scroll that track's strip into sight. Master is pinned, always in
+    // sight. Posted so a Mixer that was just shown has laid its strips out first.
+    private void OnRevealRequested(object? sender, MixerMeterStripViewModel strip)
+    {
+        if (strip is not MixerTrackStripViewModel)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() => TrackStrips.ContainerFromItem(strip)?.BringIntoView(), DispatcherPriority.Loaded);
     }
 
     private void UpdateHeightClasses(double height)

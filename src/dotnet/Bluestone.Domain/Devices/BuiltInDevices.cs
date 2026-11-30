@@ -99,17 +99,17 @@ public static class BuiltInDevices
     /// input, or the point after any device, connected to its <see cref="DeviceInputPort.Receive"/> input. With Replace
     /// off it mixes them with the chain's own events; with Replace on only the received events continue. Audio passes.
     /// </summary>
-    public static DeviceDefinition NoteReceiver { get; } = new()
+    public static DeviceDefinition NoteSource { get; } = new()
     {
-        Id = new DeviceDefinitionId("bluestone.routing.note-receiver"),
-        Name = "Note Receiver",
+        Id = new DeviceDefinitionId("bluestone.routing.note-source"),
+        Name = "Note Source",
         Origin = DeviceOrigin.BuiltIn,
         Vendor = "Bluestone",
         Version = "1",
         Consumes = SignalKinds.Events,
         Produces = SignalKinds.Events,
         Handles = EventClass.Transmitted,
-        Inputs = [new DeviceInputPort(DeviceInputPort.Receive, "Source", SignalKind.Events)],
+        Inputs = [new DeviceInputPort(DeviceInputPort.Receive, "From", SignalKind.Events)],
         Parameters = [new ParameterDescriptor(ReceiverReplace, "Replace", 0, 1, 0, steps: 1)],
     };
 
@@ -117,16 +117,16 @@ public static class BuiltInDevices
     /// Brings audio from anywhere in the project into the chain at its place (ADR 0037), at <see cref="ReceiverGain"/>:
     /// mixed with the chain's audio, or replacing it. Events pass.
     /// </summary>
-    public static DeviceDefinition AudioReceiver { get; } = new()
+    public static DeviceDefinition AudioSource { get; } = new()
     {
-        Id = new DeviceDefinitionId("bluestone.routing.audio-receiver"),
-        Name = "Audio Receiver",
+        Id = new DeviceDefinitionId("bluestone.routing.audio-source"),
+        Name = "Audio Source",
         Origin = DeviceOrigin.BuiltIn,
         Vendor = "Bluestone",
         Version = "1",
         Consumes = SignalKinds.Audio,
         Produces = SignalKinds.Audio,
-        Inputs = [new DeviceInputPort(DeviceInputPort.Receive, "Source", SignalKind.Audio)],
+        Inputs = [new DeviceInputPort(DeviceInputPort.Receive, "From", SignalKind.Audio)],
         Parameters =
         [
             new ParameterDescriptor(ReceiverReplace, "Replace", 0, 1, 0, steps: 1),
@@ -134,18 +134,18 @@ public static class BuiltInDevices
         ],
     };
 
-    /// <summary>Whether a receiver (Note or Audio Receiver) replaces the chain's signal rather than mixing with it.</summary>
+    /// <summary>Whether a receiver (Note or Audio Source) replaces the chain's signal rather than mixing with it.</summary>
     public static bool ReplacesOf(DeviceInstance device)
     {
         ArgumentNullException.ThrowIfNull(device);
         return (device.ValueOf(ReceiverReplace) ?? ControlValue.Min).ToFraction() >= 0.5;
     }
 
-    /// <summary>An Audio Receiver's gain in dB.</summary>
+    /// <summary>An Audio Source's gain in dB.</summary>
     public static double ReceiverGainOf(DeviceInstance device)
     {
         ArgumentNullException.ThrowIfNull(device);
-        var descriptor = AudioReceiver.Parameters[1];
+        var descriptor = AudioSource.Parameters[1];
         return descriptor.ToPlain(device.ValueOf(ReceiverGain) ?? descriptor.DefaultValue);
     }
 
@@ -158,7 +158,7 @@ public static class BuiltInDevices
         (FilterSystemExclusive, EventClass.SystemExclusive),
     ];
 
-    public static IReadOnlyList<DeviceDefinition> All { get; } = [Transpose, EventFilter, Arpeggiator, NoteReceiver, AudioReceiver];
+    public static IReadOnlyList<DeviceDefinition> All { get; } = [Transpose, EventFilter, Arpeggiator, NoteSource, AudioSource];
 
     public static DeviceDefinition? Find(DeviceDefinitionId id)
     {

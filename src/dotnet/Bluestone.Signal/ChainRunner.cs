@@ -19,7 +19,7 @@ public interface IChainObserver
 }
 
 /// <summary>
-/// Supplies what a device's event input receives (a Note Receiver's source, ADR 0037). An <see cref="IChainObserver"/> that
+/// Supplies what a device's event input receives (a Note Source's source, ADR 0037). An <see cref="IChainObserver"/> that
 /// also implements this is asked once per run for each device with an event input, at that device, so it can hand over
 /// points of the same chain it has just seen.
 /// </summary>

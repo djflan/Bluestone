@@ -10,6 +10,12 @@ public sealed record MixerMeterModeOption(MixerMeterMode Mode, string Name)
     public override string ToString() => Name;
 }
 
+/// <summary>A clip-indicator hold time that can be shown as a list choice.</summary>
+public sealed record ClipIndicatorHoldOption(ClipIndicatorHold Hold, string Name)
+{
+    public override string ToString() => Name;
+}
+
 
 /// <summary>
 /// Application-local mixer meter preferences; these never belong to a project. Files written before the single LED meter
@@ -19,6 +25,7 @@ public sealed record MixerMeterDisplaySettings
 {
     public MixerMeterMode Mode { get; init; } = MixerMeterMode.PeakRms;
 
+    public ClipIndicatorHold ClipHold { get; init; } = ClipIndicatorHold.ThreeSeconds;
 
     public int VuReferenceDbfs { get; init; } = -18;
 
@@ -53,6 +60,7 @@ public sealed class MixerMeterDisplaySettingsStore(string path)
             return new MixerMeterDisplaySettings
             {
                 Mode = Enum.IsDefined(settings.Mode) ? settings.Mode : defaults.Mode,
+                ClipHold = Enum.IsDefined(settings.ClipHold) ? settings.ClipHold : defaults.ClipHold,
                 VuReferenceDbfs = settings.VuReferenceDbfs is >= -36 and <= 0 ? settings.VuReferenceDbfs : defaults.VuReferenceDbfs,
             };
         }
@@ -66,7 +74,7 @@ public sealed class MixerMeterDisplaySettingsStore(string path)
     public void Save(MixerMeterDisplaySettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        if (!Enum.IsDefined(settings.Mode) || settings.VuReferenceDbfs is < -36 or > 0)
+        if (!Enum.IsDefined(settings.Mode) || !Enum.IsDefined(settings.ClipHold) || settings.VuReferenceDbfs is < -36 or > 0)
         {
             throw new ArgumentOutOfRangeException(nameof(settings), "Mixer meter settings are outside the supported choices.");
         }

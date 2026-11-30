@@ -52,6 +52,28 @@ public sealed class IndicatorPreview : Panel
         }
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        LedColours.Changed += OnLedColoursChanged;
+        OnLedColoursChanged(this, EventArgs.Empty);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        LedColours.Changed -= OnLedColoursChanged;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    // The mixer-family sample ladders are built here, unbound, so they follow Settings ▸ Display's 0 dB notch from here.
+    private void OnLedColoursChanged(object? sender, EventArgs e)
+    {
+        foreach (var ladder in _row.Children.OfType<LedLadderMeter>())
+        {
+            ladder.ShowZeroDbNotch = LedColours.ShowZeroDbNotch;
+        }
+    }
+
     private void Build()
     {
         _row.Children.Clear();
@@ -77,6 +99,7 @@ public sealed class IndicatorPreview : Panel
                     RightRmsValue = i == 1 ? right + 6 : right - 8,
                     IsReady = true,
                     IsClipped = clip,
+                    ShowZeroDbNotch = LedColours.ShowZeroDbNotch,
                     Width = 16,
                 },
             });
@@ -133,6 +156,7 @@ internal sealed class ChainSeamPreview : Control
         base.OnAttachedToVisualTree(e);
         LedColours.Changed += OnMidiChanged;
         Glow.Changed += OnMidiChanged;
+        OnMidiChanged(this, EventArgs.Empty);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -158,5 +182,9 @@ internal sealed class ChainSeamPreview : Control
     public override void Render(DrawingContext context) =>
         ChainJunction.DrawMidiLamp(context, LampCentre, _notesHeld ? LedLevels.Steps : 0, canCarryNotes: true, new Rect(Bounds.Size));
 
-    private void OnMidiChanged(object? sender, EventArgs e) => InvalidateVisual();
+    private void OnMidiChanged(object? sender, EventArgs e)
+    {
+        _ladder.ShowZeroDbNotch = LedColours.ShowZeroDbNotch;
+        InvalidateVisual();
+    }
 }

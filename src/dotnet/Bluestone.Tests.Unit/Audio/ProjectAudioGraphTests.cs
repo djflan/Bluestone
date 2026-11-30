@@ -113,7 +113,7 @@ public sealed class ProjectAudioGraphTests : IDisposable
         var (project, vocal) = ProjectWithClip(start: 0, length: 480, offset: 0);
         var effect = Track.Create("Reverb", TrackRole.Effect)
             .WithAudioStrip(new AudioStrip { IsSoloed = true });
-        var receiver = AudioReceiver(0);
+        var receiver = AudioSourceDevice(0);
         var chain = DeviceChain.Create(ChainOwner.ForTrack(effect.Id)) with { Devices = [receiver] };
         project = project with
         {
@@ -178,9 +178,9 @@ public sealed class ProjectAudioGraphTests : IDisposable
         var effect = Track.Create("Reverb", TrackRole.Effect)
             .WithAudioStrip(new AudioStrip { GainDecibels = -6, Pan = 0.25 });
 
-        var vocalReceiver = AudioReceiver(-3);
-        var effectReceiver = AudioReceiver(-6);
-        var masterReceiver = AudioReceiver(-9);
+        var vocalReceiver = AudioSourceDevice(-3);
+        var effectReceiver = AudioSourceDevice(-6);
+        var masterReceiver = AudioSourceDevice(-9);
         var vocalChain = DeviceChain.Create(ChainOwner.ForTrack(vocal.Id)) with { Devices = [vocalReceiver] };
         var effectChain = DeviceChain.Create(ChainOwner.ForTrack(effect.Id)) with { Devices = [effectReceiver] };
         var masterChain = DeviceChain.Create(ChainOwner.Master) with { Devices = [masterReceiver] };
@@ -593,7 +593,7 @@ public sealed class ProjectAudioGraphTests : IDisposable
     public void AChainsInput_CanBeRoutedAsAudio()
     {
         var (project, track) = ProjectWithClip(start: 0, length: 480, offset: 0);
-        var receiver = DeviceInstance.Create(BuiltInDevices.AudioReceiver.ToReference());
+        var receiver = DeviceInstance.Create(BuiltInDevices.AudioSource.ToReference());
         var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [receiver] };
         var routed = project.WithChain(chain) with
         {
@@ -613,14 +613,14 @@ public sealed class ProjectAudioGraphTests : IDisposable
     [Theory]
     [InlineData(true, 0.5)]
     [InlineData(false, 1.5)]
-    public void AnAudioReceiver_BringsAnotherTracksAudioIn_AtItsGain_MixedOrReplacing(bool replace, double expected)
+    public void AnAudioSource_BringsAnotherTracksAudioIn_AtItsGain_MixedOrReplacing(bool replace, double expected)
     {
         // Vocal's clip plays only through Bus's receiver at -6 dB; Bus also plays the same clip itself.
         var (project, vocal) = ProjectWithClip(start: 0, length: 480, offset: 0);
         vocal = vocal.WithAudioStrip(new AudioStrip { GainDecibels = AudioStrip.MinGainDecibels });
-        var receiver = DeviceInstance.Create(BuiltInDevices.AudioReceiver.ToReference())
+        var receiver = DeviceInstance.Create(BuiltInDevices.AudioSource.ToReference())
             .WithParameter(BuiltInDevices.ReceiverReplace, replace ? ControlValue.Max : ControlValue.Min)
-            .WithParameter(BuiltInDevices.ReceiverGain, BuiltInDevices.AudioReceiver.Parameters[1].ToStored(-6.0206));
+            .WithParameter(BuiltInDevices.ReceiverGain, BuiltInDevices.AudioSource.Parameters[1].ToStored(-6.0206));
         var bus = Track.Create("Bus", TrackRole.Audio).WithClip(project.Sequence.FindTrack(vocal.Id)!.Clips[0].CopyTo(Tick.Zero));
         project = project.WithChain(DeviceChain.Create(ChainOwner.ForTrack(bus.Id)) with { Devices = [receiver] }) with
         {
@@ -643,11 +643,11 @@ public sealed class ProjectAudioGraphTests : IDisposable
     }
 
     [Fact]
-    public void AnAudioReceiversGain_IsOneNodePerSource_SoAMonitoredSourceNeverSharesOneWithACompensatedSource()
+    public void AnAudioSourcesGain_IsOneNodePerSource_SoAMonitoredSourceNeverSharesOneWithACompensatedSource()
     {
         var (project, vocal) = ProjectWithClip(start: 0, length: 480, offset: 0);
-        var receiver = DeviceInstance.Create(BuiltInDevices.AudioReceiver.ToReference())
-            .WithParameter(BuiltInDevices.ReceiverGain, BuiltInDevices.AudioReceiver.Parameters[1].ToStored(-6.0206));
+        var receiver = DeviceInstance.Create(BuiltInDevices.AudioSource.ToReference())
+            .WithParameter(BuiltInDevices.ReceiverGain, BuiltInDevices.AudioSource.Parameters[1].ToStored(-6.0206));
         vocal = vocal.WithAudioStrip(new AudioStrip { GainDecibels = AudioStrip.MinGainDecibels });
         var other = Track.Create("Other", TrackRole.Audio).WithClip(project.Sequence.FindTrack(vocal.Id)!.Clips[0].CopyTo(Tick.Zero))
             .WithAudioStrip(new AudioStrip { GainDecibels = AudioStrip.MinGainDecibels });
@@ -680,10 +680,10 @@ public sealed class ProjectAudioGraphTests : IDisposable
     }
 
     [Fact]
-    public void AnAudioReceiver_MixingItsOwnChainsInput_AtUnityGain_HearsItTwice_AsAtAnyOtherGain()
+    public void AnAudioSource_MixingItsOwnChainsInput_AtUnityGain_HearsItTwice_AsAtAnyOtherGain()
     {
         var (project, track) = ProjectWithClip(start: 0, length: 480, offset: 0);
-        var receiver = DeviceInstance.Create(BuiltInDevices.AudioReceiver.ToReference());
+        var receiver = DeviceInstance.Create(BuiltInDevices.AudioSource.ToReference());
         var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [receiver] };
         project = project.WithChain(chain) with
         {
@@ -703,7 +703,7 @@ public sealed class ProjectAudioGraphTests : IDisposable
         // The chain's input and the point after a Transpose carry the same clip; the receiver takes both and mixes them in.
         var (project, track) = ProjectWithClip(start: 0, length: 480, offset: 0);
         var transpose = BuiltInDevices.CreateTranspose(12);
-        var receiver = DeviceInstance.Create(BuiltInDevices.AudioReceiver.ToReference());
+        var receiver = DeviceInstance.Create(BuiltInDevices.AudioSource.ToReference());
         var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [transpose, receiver] };
         var inlet = SignalNode.DeviceInput(receiver.Id, DeviceInputPort.Receive);
         project = project.WithChain(chain) with
@@ -723,8 +723,8 @@ public sealed class ProjectAudioGraphTests : IDisposable
     public void RemovingOneOfAReceiversSources_LeavesTheOtherSourcesGainNode_AsItWas()
     {
         var (project, vocal) = ProjectWithClip(start: 0, length: 480, offset: 0);
-        var receiver = DeviceInstance.Create(BuiltInDevices.AudioReceiver.ToReference())
-            .WithParameter(BuiltInDevices.ReceiverGain, BuiltInDevices.AudioReceiver.Parameters[1].ToStored(-6.0206));
+        var receiver = DeviceInstance.Create(BuiltInDevices.AudioSource.ToReference())
+            .WithParameter(BuiltInDevices.ReceiverGain, BuiltInDevices.AudioSource.Parameters[1].ToStored(-6.0206));
         vocal = vocal.WithAudioStrip(new AudioStrip { GainDecibels = AudioStrip.MinGainDecibels });
         var other = Track.Create("Other", TrackRole.Audio).WithClip(project.Sequence.FindTrack(vocal.Id)!.Clips[0].CopyTo(Tick.Zero))
             .WithAudioStrip(new AudioStrip { GainDecibels = AudioStrip.MinGainDecibels });
@@ -768,10 +768,10 @@ public sealed class ProjectAudioGraphTests : IDisposable
 
     private static float[] Right(float[] interleaved) => [.. interleaved.Where((_, i) => i % 2 != 0)];
 
-    private static DeviceInstance AudioReceiver(double gainDecibels) =>
-        DeviceInstance.Create(BuiltInDevices.AudioReceiver.ToReference())
+    private static DeviceInstance AudioSourceDevice(double gainDecibels) =>
+        DeviceInstance.Create(BuiltInDevices.AudioSource.ToReference())
             .WithParameter(BuiltInDevices.ReceiverReplace, ControlValue.Max)
-            .WithParameter(BuiltInDevices.ReceiverGain, BuiltInDevices.AudioReceiver.Parameters[1].ToStored(gainDecibels));
+            .WithParameter(BuiltInDevices.ReceiverGain, BuiltInDevices.AudioSource.Parameters[1].ToStored(gainDecibels));
 
     private static AutomationLane Lane(AutomationTarget target, ControlValue start, ControlValue end) =>
         new AutomationLane(

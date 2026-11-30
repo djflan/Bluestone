@@ -66,10 +66,10 @@
     <DataTemplate x:Key="MixerSendsPanel" x:DataType="vm:MixerTrackStripViewModel">
       <StackPanel Spacing="{StaticResource Space.S}">
         <TextBlock Text="SENDS" Classes="overline" />
-        <TextBlock Text="Send to an Effect track" Classes="muted" IsVisible="{Binding !Sends.Count}" />
+        <TextBlock Text="Send to an FX return" Classes="muted" IsVisible="{Binding !Sends.Count}" />
         <ItemsControl ItemsSource="{Binding Sends}" ItemTemplate="{StaticResource MixerSendEditor}" />
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{StaticResource Space.XS}">
-          <ComboBox ItemsSource="{Binding SendTargets}" SelectedItem="{Binding NewSendTarget}" PlaceholderText="Effect track…"
+          <ComboBox ItemsSource="{Binding SendTargets}" SelectedItem="{Binding NewSendTarget}" PlaceholderText="FX return…"
                     HorizontalAlignment="Stretch" AutomationProperties.Name="New send destination" />
           <Button Grid.Column="1" Classes="raised compact" Command="{Binding AddSendCommand}" IsEnabled="{Binding CanAddSend}"
                   ToolTip.Tip="Add an audio send">Add</Button>
@@ -150,6 +150,20 @@
                   <TextBlock Text="A sine at this RMS level reads 0 VU." Classes="muted" TextWrapping="Wrap" />
                   <Border Classes="hairline" Height="1" />
                 </StackPanel>
+                <StackPanel Spacing="{StaticResource Space.XS}">
+                  <TextBlock Text="CLIP INDICATOR HOLD" Classes="overline" />
+                  <ComboBox ItemsSource="{x:Static vm:MixerConsoleViewModel.ClipHoldChoices}" SelectedItem="{Binding ClipHoldChoice, Mode=TwoWay}"
+                            Width="{StaticResource MixerMeter.ReferenceWidth}" AutomationProperties.Name="Clip indicator hold">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ClipIndicatorHoldOption">
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <TextBlock Text="How long a clip lamp stays lit. A fresh clip restarts the timer; Until cleared waits for a click."
+                             Classes="muted" TextWrapping="Wrap" />
+                  <Border Classes="hairline" Height="1" />
+                </StackPanel>
                 <Button Classes="link" HorizontalAlignment="Stretch" Command="{Binding Host.DetachCommand}" IsVisible="{Binding !Host.IsDetached}">
                   <TextBlock Text="Detach to Window" />
                 </Button>
@@ -168,7 +182,7 @@
       <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
                     AutomationProperties.Name="Track mixer strips">
         <StackPanel Orientation="Horizontal" Margin="{StaticResource Inset.MixerConsole}">
-          <ItemsControl ItemsSource="{Binding Tracks}">
+          <ItemsControl x:Name="TrackStrips" ItemsSource="{Binding Tracks}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <StackPanel Orientation="Horizontal" Spacing="{StaticResource Mixer.StripGap}" />
@@ -302,7 +316,7 @@
                                                  LeftValue="{Binding MeterLeftValue}" RightValue="{Binding MeterRightValue}"
                                                  LeftRmsValue="{Binding MeterLeftRmsValue, Mode=OneWay}" RightRmsValue="{Binding MeterRightRmsValue, Mode=OneWay}"
                                                  LeftPeakHold="{Binding MeterLeftPeakHold}" RightPeakHold="{Binding MeterRightPeakHold}"
-                                                 IsReady="{Binding IsMeterReady}" IsClipped="{Binding IsClipped}"
+                                                 IsReady="{Binding IsMeterReady}" IsClipped="{Binding IsClipped}" ShowZeroDbNotch="{Binding ShowZeroDbNotch}"
                                                  AutomationProperties.Name="Track level meter"
                                                  ToolTip.Tip="Level in the chosen meter mode; the readout above holds the peak in dBFS (louder of left and right). The lamp on top shows a clip." />
                         <!-- While the clip lamp is lit, the whole meter column resets it. -->
@@ -468,7 +482,7 @@
                                        LeftValue="{Binding Master.MeterLeftValue}" RightValue="{Binding Master.MeterRightValue}"
                                        LeftRmsValue="{Binding Master.MeterLeftRmsValue, Mode=OneWay}" RightRmsValue="{Binding Master.MeterRightRmsValue, Mode=OneWay}"
                                        LeftPeakHold="{Binding Master.MeterLeftPeakHold}" RightPeakHold="{Binding Master.MeterRightPeakHold}"
-                                       IsReady="{Binding Master.IsMeterReady}" IsClipped="{Binding Master.IsClipped}"
+                                       IsReady="{Binding Master.IsMeterReady}" IsClipped="{Binding Master.IsClipped}" ShowZeroDbNotch="{Binding Master.ShowZeroDbNotch}"
                                        AutomationProperties.Name="Master level meter"
                                        ToolTip.Tip="Level in the chosen meter mode; the readout above holds the peak in dBFS (louder of left and right). The lamp on top shows a clip." />
               <Button Grid.Column="3" Classes="mixerClip" IsVisible="{Binding Master.IsClipped}" Command="{Binding Master.ResetClipCommand}"

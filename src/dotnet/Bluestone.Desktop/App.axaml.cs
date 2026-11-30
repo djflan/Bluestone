@@ -296,6 +296,7 @@ public partial class App : Avalonia.Application
         Follow(display.Gain, Theme.MeterGradient.Gain);
         Theme.LedColours.UseMidi(display.MidiColour);
         Theme.LedColours.UsePeakMarker(display.ShowPeakMarker, display.PeakMarkerColour);
+        Theme.LedColours.UseZeroDbNotch(display.ShowZeroDbNotch);
         Controls.LedMotion.Fade = display.LedFade;
         Controls.LedMotion.Warmup = display.LedWarmup;
         Theme.Glow.Use(display.LedGlow, display.GlowStrength / 100.0);
@@ -308,6 +309,10 @@ public partial class App : Avalonia.Application
             else if (e.PropertyName is nameof(DisplayViewModel.PeakMarkerColour) or nameof(DisplayViewModel.ShowPeakMarker))
             {
                 Theme.LedColours.UsePeakMarker(display.ShowPeakMarker, display.PeakMarkerColour);
+            }
+            else if (e.PropertyName == nameof(DisplayViewModel.ShowZeroDbNotch))
+            {
+                Theme.LedColours.UseZeroDbNotch(display.ShowZeroDbNotch);
             }
             else if (e.PropertyName == nameof(DisplayViewModel.LedFade))
             {

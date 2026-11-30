@@ -34,6 +34,11 @@ public sealed partial class ConnectionsViewModel : ObservableObject
 {
     private readonly MainViewModel _owner;
 
+    // Every destination for the selected owner; Destinations shows those the current Source can feed.
+    private readonly List<DestinationOption> _allDestinations = [];
+    private Project? _project;
+    private bool _syncing;
+
     internal ConnectionsViewModel(MainViewModel owner) => _owner = owner;
 
     public ObservableCollection<ConnectionRow> Outgoing { get; } = [];
@@ -95,6 +100,8 @@ public sealed partial class ConnectionsViewModel : ObservableObject
         else
         {
             HasTrack = false;
+            _project = null;
+            _allDestinations.Clear();
             Sources.Clear();
             Destinations.Clear();
             OnPropertyChanged(nameof(Summary));
@@ -102,6 +109,7 @@ public sealed partial class ConnectionsViewModel : ObservableObject
         }
 
         HasTrack = true;
+        _project = project;
         foreach (var connection in project.Connections)
         {
             var fromHere = connection.Source == node || (chain is not null && connection.Source.IsInside(chain));
@@ -110,7 +118,8 @@ public sealed partial class ConnectionsViewModel : ObservableObject
                 var from = connection.Source == node ? string.Empty
                     : connection.Source.Kind == SignalNodeKind.ChainInput ? "Input: "
                     : $"After {SignalRoutingValidator.Describe(project, connection.Source)}: ";
-                Outgoing.Add(new ConnectionRow(connection.Id, $"{from}{Kind(connection)} → {SignalRoutingValidator.Describe(project, connection.Destination)}", Mapping(connection), false));
+                var tap = IsTrackInputTap(connection) ? " input" : string.Empty;
+                Outgoing.Add(new ConnectionRow(connection.Id, $"{from}{Kind(connection)} → {SignalRoutingValidator.Describe(project, connection.Destination)}{tap}", Mapping(connection), false));
             }
             else if (connection.Destination == node || (chain is not null && connection.Destination.IsInside(chain)))
             {
@@ -121,6 +130,24 @@ public sealed partial class ConnectionsViewModel : ObservableObject
 
         OnPropertyChanged(nameof(Summary));
         var source = Source?.Node;
+        var destination = Destination;
+        // Rebuilding the lists can clear the selections through their bindings; the choices are restored below.
+        _syncing = true;
+        try
+        {
+            SyncOptions(project, node, chain, name, source);
+        }
+        finally
+        {
+            _syncing = false;
+        }
+
+        ShowDestinations(destination);
+        Channel ??= ChannelOption.All[0];
+    }
+
+    private void SyncOptions(Project project, SignalNode node, DeviceChain? chain, string name, SignalNode? source)
+    {
         Sources.Clear();
         // In signal order: the chain's input, the point after each device, and the output (the usual choice).
         if (chain is { Devices.Length: > 0 })
@@ -137,23 +164,29 @@ public sealed partial class ConnectionsViewModel : ObservableObject
         Sources.Add(output);
         Source = Sources.FirstOrDefault(s => s.Node == source) ?? output;
 
-        var destination = Destination;
-        Destinations.Clear();
+        _allDestinations.Clear();
         foreach (var other in project.Sequence.Tracks.Where(t => SignalNode.Track(t.Id) != node))
         {
-            Destinations.Add(new DestinationOption(SignalNode.Track(other.Id), SignalKind.Events, $"Track: {other.Name}"));
+            _allDestinations.Add(new DestinationOption(SignalNode.Track(other.Id), SignalKind.Events, $"Track: {other.Name}"));
+        }
+
+        // A track's audio input can listen to another point in the project (an internal route, ADR 0037): what arrives
+        // there joins the track's own audio before its devices. It does not change where the track outputs.
+        foreach (var other in project.Sequence.Tracks.Where(t => t.AudioStrip is not null && SignalNode.Track(t.Id) != node))
+        {
+            _allDestinations.Add(new DestinationOption(SignalNode.Track(other.Id), SignalKind.Audio, $"Track: {other.Name} · audio input"));
         }
 
         foreach (var other in project.Chains.Where(c => c.Owner.Kind == ChainOwnerKind.Rack && SignalNode.Rack(c.Id) != node))
         {
-            Destinations.Add(new DestinationOption(SignalNode.Rack(other.Id), SignalKind.Events, $"Rack: {DeviceViewViewModel.RackName(other)}"));
+            _allDestinations.Add(new DestinationOption(SignalNode.Rack(other.Id), SignalKind.Events, $"Rack: {DeviceViewViewModel.RackName(other)}"));
         }
 
         foreach (var instrument in project.Instruments)
         {
             foreach (var port in instrument.Ports)
             {
-                Destinations.Add(new DestinationOption(SignalNode.ExternalPart(instrument.Id, port.Id), SignalKind.Events, instrument.Ports.Length == 1 ? $"Instrument: {instrument.Name}" : $"Instrument: {instrument.Name} · {port.Name}"));
+                _allDestinations.Add(new DestinationOption(SignalNode.ExternalPart(instrument.Id, port.Id), SignalKind.Events, instrument.Ports.Length == 1 ? $"Instrument: {instrument.Name}" : $"Instrument: {instrument.Name} · {port.Name}"));
             }
         }
 
@@ -164,15 +197,42 @@ public sealed partial class ConnectionsViewModel : ObservableObject
             {
                 foreach (var port in _owner.Devices.Find(device.Definition.Id)?.Inputs ?? [])
                 {
-                    Destinations.Add(new DestinationOption(SignalNode.DeviceInput(device.Id, port.Id), port.Kind, $"Device: {SignalRoutingValidator.Describe(project, SignalNode.Device(device.Id))} · {port.Name}"));
+                    _allDestinations.Add(new DestinationOption(SignalNode.DeviceInput(device.Id, port.Id), port.Kind, $"Device: {SignalRoutingValidator.Describe(project, SignalNode.Device(device.Id))} · {port.Name}"));
                 }
             }
         }
 
-        Destinations.Add(new DestinationOption(SignalNode.Master, SignalKind.Audio, "Master"));
-        Destination = Destinations.FirstOrDefault(d => d == destination);
-        Channel ??= ChannelOption.All[0];
+        _allDestinations.Add(new DestinationOption(SignalNode.Master, SignalKind.Audio, "Master"));
     }
+
+    partial void OnSourceChanged(SourceOption? value)
+    {
+        if (!_syncing)
+        {
+            ShowDestinations(Destination);
+        }
+    }
+
+    // An audio destination (a track's audio input, a Note or Audio Source's, a sidechain, Master) is offered only when the
+    // source has audio there.
+    private void ShowDestinations(DestinationOption? destination)
+    {
+        var audio = Source is { } source && _project is { } project
+            && SignalFlow.PresenceOf(project, source.Node, _owner.Devices.Lookup).Carries(SignalKind.Audio);
+        Destinations.Clear();
+        foreach (var option in _allDestinations)
+        {
+            if (audio || !IsAudioInput(option))
+            {
+                Destinations.Add(option);
+            }
+        }
+
+        Destination = Destinations.FirstOrDefault(d => d == destination);
+    }
+
+    private static bool IsAudioInput(DestinationOption option) =>
+        option is { Kind: SignalKind.Audio, Node.Kind: SignalNodeKind.Track or SignalNodeKind.DeviceInput or SignalNodeKind.Master };
 
     /// <summary>Shows the inspector with <paramref name="device"/>'s output as the source of the next connection.</summary>
     internal void RouteFrom(DeviceId device) => RouteFrom(SignalNode.Device(device));
@@ -193,7 +253,7 @@ public sealed partial class ConnectionsViewModel : ObservableObject
         }
 
         var mapping = destination.Kind == SignalKind.Events && Channel?.Channel is { } forced ? ChannelMapping.ForceTo(forced) : ChannelMapping.Preserve;
-        var audioPurpose = destination.Kind == SignalKind.Audio && destination.Node.Kind == SignalNodeKind.DeviceInput
+        var audioPurpose = destination.Kind == SignalKind.Audio && destination.Node.Kind is SignalNodeKind.DeviceInput or SignalNodeKind.Track
             ? AudioRoutePurpose.Internal
             : AudioRoutePurpose.Output;
         var connection = SignalConnection.Create(destination.Kind, source.Node, destination.Node) with { Mapping = mapping, AudioPurpose = audioPurpose };
@@ -213,6 +273,9 @@ public sealed partial class ConnectionsViewModel : ObservableObject
             _owner.Execute(RoutingCommands.Disconnect(row.Id));
         }
     }
+
+    private static bool IsTrackInputTap(SignalConnection connection) =>
+        connection is { Kind: SignalKind.Audio, AudioPurpose: AudioRoutePurpose.Internal, Destination.Kind: SignalNodeKind.Track };
 
     private static string Kind(SignalConnection connection) => connection.Kind switch
     {

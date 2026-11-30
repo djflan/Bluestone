@@ -383,10 +383,10 @@ A chain carries a parallel bundle of notes, other events, and audio (ADR 0037): 
 notes it handles and passes them on, so instruments in a row layer and a note effect after an instrument
 still has notes to work on; an audio effect replaces the audio and passes events on; a note effect leaves
 audio alone. `DeviceDefinition.EventThru` lets a definition end the note path or mix its input with its output.
-The built-in note devices (Transpose, Event Filter, Arpeggiator, Note Receiver) run in
-`Bluestone.Signal` when the plan is compiled, and in a real-time form on live input. The receivers bring signal
+The built-in note devices (Transpose, Event Filter, Arpeggiator, Note Source) run in
+`Bluestone.Signal` when the plan is compiled, and in a real-time form on live input. The source devices bring signal
 from anywhere in the project into a chain at their place, mixed with the chain's or replacing it: the Note
-Receiver events, the Audio Receiver audio (built by the audio graph, at its gain). Instruments and
+Source events, the Audio Source audio (built by the audio graph, at its gain). Instruments and
 audio effects are plugins, which run in worker processes, never in Bluestone's process. Presets are
 templates without identities: loading one creates new devices.
 
@@ -607,9 +607,13 @@ layout, 18 DIP wide; ADR 0037). The LED is always drawn; the insertion + floats 
 seam is hovered or keyboard-focused. The ladder follows Settings ▸ Display's **Levels
 show** (`LadderLevels`): the peak alone (the default) or the average with the held peak above it. They update each
 frame and redraw only when what they show changes. The update does not allocate, except that while a junction is
-hovered its tooltip text is rebuilt when its signal changes. The Out card's `ChainOutMeter` shows the chain's last junction
-with a dB scale and peak readout. Only junctions a visible Device View shows are metered
-(`IAudioPlayback.WatchJunctions`). A junction also aims the Browser at its gap
+hovered its tooltip text is rebuilt when its signal changes. Under the approved Out boundary contract (ADR 0055), the
+full seam immediately before Out represents the final chain junction, before the owning Mixer strip's fader; Out
+represents that strip's post-fader output using its existing state. The Master chain uses the Master strip. Out is a
+terminal boundary concept, not an arbitrary movable chain node. The approved mini-strip is not yet implemented. Where
+there is no corresponding audio Mixer strip, including rack or MIDI-only chains, the existing `ChainOutMeter` remains
+the fallback and shows the chain's last junction with a dB scale and peak readout. A junction is metered only while
+a visible Device View watches it (`IAudioPlayback.WatchJunctions`). A junction also aims the Browser at its gap
 (`DeviceViewViewModel.InsertionGap`), opens the routing inspector from that point, and marks a junction that is routed
 on. Receivers and plugin sidechains show their source and change it through one `SourcePickerViewModel`, which offers
 only points the routing validator accepts. `Theme/MeterGradient` has independent Mixer, Chain, and Gain instances,
@@ -697,7 +701,7 @@ Deliberate for now, each with a known cost:
   input goes through the device's running instance (ADR 0035). Each render is independent, so the plan
   cannot reflect what the live instance does.
 - **Live input ignores device automation** of built-in devices: they run live at their stored values.
-- **Live input does not bring in a receiver's source**: a Note Receiver passes or stops the track's own live notes
+- **Live input does not bring in a receiver's source**: a Note Source passes or stops the track's own live notes
   only (ADR 0037).
 
 ### Not verified on hardware

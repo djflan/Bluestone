@@ -248,9 +248,12 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
    base versus modulated parameter values and control-rate modulators; optional auto-collapse of panels; samples
    and presets in the Browser once there is an index; drag from the Browser onto a track or the arranger;
    keyboard reordering of devices; and verifying detached windows and monitor recovery on real multi-monitor setups.
+   Nested effect chains with their own pre-fader and post-fader sections are also a deferred direction, not part of the
+   current chain contract or the Out boundary recorded in ADR 0055.
 7. **Professional mixer (ADR 0050, PR #95), deferred or not built:** per-strip width and spectrum analysis views
-   (they need analysis DSP; collapsed must mean no analysis runs and no reserved space); a Master chain view opened from the Master inserts (today they only select
-   Master); Ctrl+Left/Right jumps between strips; arming MIDI-only tracks from the mixer; a console-level LUFS-S
+   (they need analysis DSP; collapsed must mean no analysis runs and no reserved space);
+   Ctrl+Left/Right jumps between strips; arming MIDI-only tracks from the mixer and reviewing MIDI-only mute and solo
+   behavior; an automatic pre/post send mode; a console-level LUFS-S
    warming-up status (only Master announces it); the full-height strip at the default docked height (the 330 px
    detail region puts the strips below `Mixer.RoomyStripHeight`, 360 px, so the fader zone shrinks; the meter is held
    to at least `Mixer.TightRailsHeight`, 72 px, checked at 1440×900);

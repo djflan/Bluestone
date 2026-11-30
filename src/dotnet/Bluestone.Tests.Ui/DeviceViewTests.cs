@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -97,7 +98,12 @@ public sealed class DeviceViewTests
         Assert.Equal("Master", output.Text);
         var inNode = input.TranslatePoint(default, deviceView)!.Value;
         var slotAt = slot.TranslatePoint(default, deviceView)!.Value;
-        var outNode = output.TranslatePoint(default, deviceView)!.Value;
+        // An audio track's chain ends in its channel's Out strip, which says where the channel goes in its footer.
+        var outCard = AppUnderTest.Within<Border>(deviceView, b => b.Name == "OutStripCard");
+        Assert.True(outCard.IsEffectivelyVisible);
+        Assert.False(AppUnderTest.Within<Border>(deviceView, b => b.Name == "OutMeterCard").IsVisible);
+        Assert.Contains(outCard.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "→ Master");
+        var outNode = outCard.TranslatePoint(default, deviceView)!.Value;
         Assert.True(inNode.X < slotAt.X && slotAt.X + slot.Bounds.Width < outNode.X, "IN, the empty slot, and OUT read left to right.");
 
         app.Session.Execute(GroupCommands.SetGroup(track.Id, group.Id, Signal.DeviceCatalog.BuiltIn.Lookup));
@@ -126,6 +132,51 @@ public sealed class DeviceViewTests
         Assert.DoesNotContain("dropTarget", slot.Classes);
         Assert.False(slot.IsEffectivelyVisible);
         app.SaveFrame("device-view-unrouted");
+    });
+
+    [Fact]
+    public Task TheOutStrips_ShowInMixer_ScrollsItsStripIntoSight_AndEveryMeterFollowsTheZeroDbNotchSetting() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync(new ProjectSession());
+        app.Window.Width = 1100;
+        app.Window.Height = 720;
+        for (var i = 0; i < 14; i++)
+        {
+            app.ViewModel.AddTrackCommand.Execute(null);
+        }
+
+        app.Settle();
+        var last = app.ViewModel.Tracks[^1];
+        app.ViewModel.Select(last);
+        app.Settle();
+        var deviceView = app.Find<ContentControl>("DockedDeviceView");
+        var outCard = AppUnderTest.Within<Border>(deviceView, b => b.Name == "OutStripCard");
+        var outMeter = outCard.GetVisualDescendants().OfType<LedLadderMeter>().Single();
+        Assert.True(outMeter.ShowZeroDbNotch);
+
+        // ↗ is the view model's command: it shows the Mixer and the strip scrolls into sight there, the last of many.
+        app.Click(outCard.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Show in Mixer"));
+        app.Settle();
+        await app.SettleTransitionsAsync();
+        var mixer = AppUnderTest.Within<MixerConsoleView>(app.Window, _ => true);
+        var strips = mixer.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == "TrackStrips");
+        var scroller = strips.FindAncestorOfType<ScrollViewer>()!;
+        var strip = strips.ContainerFromItem(app.ViewModel.MixerConsole.Tracks.Single(t => t.Id == last.Id))!;
+        var at = strip.TranslatePoint(default, scroller)!.Value;
+        Assert.True(scroller.Offset.X > 0, "The Mixer scrolled.");
+        Assert.True(at.X >= 0 && at.X + strip.Bounds.Width <= scroller.Viewport.Width + 0.5, $"The strip is in sight (at {at.X}, viewport {scroller.Viewport.Width}).");
+
+        // The setting reaches every meter: the Mixer's strips (Master too) as well as the Out strip's.
+        var mixerMeters = mixer.GetVisualDescendants().OfType<LedLadderMeter>().ToList();
+        Assert.NotEmpty(mixerMeters);
+        Assert.All(mixerMeters, m => Assert.True(m.ShowZeroDbNotch));
+        app.ViewModel.Display.ShowZeroDbNotch = false;
+        app.Settle();
+        Assert.All(mixer.GetVisualDescendants().OfType<LedLadderMeter>(), m => Assert.False(m.ShowZeroDbNotch));
+        Assert.False(outMeter.ShowZeroDbNotch);
+        app.ViewModel.Display.ShowZeroDbNotch = true;
+        app.Settle();
+        Assert.True(outMeter.ShowZeroDbNotch);
     });
 
     [Fact]

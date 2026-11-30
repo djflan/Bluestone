@@ -38,6 +38,9 @@ public sealed record DisplaySettings
     /// <summary>Whether a Peak + RMS meter marks the current peak when it falls inside the lit RMS body.</summary>
     public bool ShowPeakMarker { get; init; } = true;
 
+    /// <summary>Whether chain meters show the 0 dBFS notch.</summary>
+    public bool ShowZeroDbNotch { get; init; } = true;
+
     public const int MinGlowStrength = 0;
     public const int DefaultGlowStrength = 100;
     public const int MaxGlowStrength = 200;
@@ -89,6 +92,7 @@ public sealed class DisplaySettingsStore(string path)
                     ? Math.Clamp(percent, DisplaySettings.MinGlowStrength, DisplaySettings.MaxGlowStrength)
                     : defaults.GlowStrength,
                 ShowPeakMarker = Flag(root, "showPeakMarker") ?? defaults.ShowPeakMarker,
+                ShowZeroDbNotch = Flag(root, "showZeroDbNotch") ?? defaults.ShowZeroDbNotch,
             };
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or NotSupportedException)
@@ -160,8 +164,8 @@ public sealed partial class DisplayViewModel : ObservableObject
 
     public DisplayViewModel()
     {
-        Mixer = new GradientEditorViewModel("Mixer meters", SignalGradient.Default, hasClipLamp: true);
-        Chain = new GradientEditorViewModel("Chain meters", SignalGradient.Default, hasClipLamp: true);
+        Mixer = new GradientEditorViewModel("Mixer meters", SignalGradient.Default, hasClipLamp: true, usesDbScale: true);
+        Chain = new GradientEditorViewModel("Chain meters", SignalGradient.Default, hasClipLamp: true, usesDbScale: true);
         Gain = new GradientEditorViewModel("Gain LEDs", SignalGradient.GainDefault, hasClipLamp: false);
         Editors = [Mixer, Chain, Gain];
         foreach (var editor in Editors)
@@ -259,6 +263,10 @@ public sealed partial class DisplayViewModel : ObservableObject
     /// <summary>Whether a Peak + RMS meter marks the current peak when it falls inside the lit RMS body.</summary>
     [ObservableProperty]
     public partial bool ShowPeakMarker { get; set; } = true;
+
+    /// <summary>Whether chain meters show the 0 dBFS notch.</summary>
+    [ObservableProperty]
+    public partial bool ShowZeroDbNotch { get; set; } = true;
 
     /// <summary>
     /// Whether a MIDI colour preview (a picker open on it) is open: <see cref="MidiColour"/> changes apply at once, but are
@@ -418,6 +426,7 @@ public sealed partial class DisplayViewModel : ObservableObject
             LedGlow = settings.LedGlow;
             GlowStrength = settings.GlowStrength;
             ShowPeakMarker = settings.ShowPeakMarker;
+            ShowZeroDbNotch = settings.ShowZeroDbNotch;
         }
         finally
         {
@@ -434,6 +443,7 @@ public sealed partial class DisplayViewModel : ObservableObject
         LedGlow = LedGlow,
         GlowStrength = GlowStrength,
         ShowPeakMarker = ShowPeakMarker,
+        ShowZeroDbNotch = ShowZeroDbNotch,
     };
 
     partial void OnLevelStyleChanged(JunctionLevelStyle value) => SaveDisplay();
@@ -445,6 +455,8 @@ public sealed partial class DisplayViewModel : ObservableObject
     partial void OnLedGlowChanged(bool value) => SaveDisplay();
 
     partial void OnShowPeakMarkerChanged(bool value) => SaveDisplay();
+
+    partial void OnShowZeroDbNotchChanged(bool value) => SaveDisplay();
 
     partial void OnGlowStrengthChanged(int value)
     {
