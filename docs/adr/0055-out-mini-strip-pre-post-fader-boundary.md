@@ -38,7 +38,7 @@ processing point. This ADR records the presentation and ownership contract.
   track or Master fader, without creating a second source of mixer state.
 - The Out representation must follow the same strip owner as the Mixer and must not be presented as
   an arbitrary insertion, movement, or routing point.
-- The Master chain opens in a Device View (from a Master insert). Its Out binds the shared Master strip through
+- The Master chain opens in a Device View from the Master's device-well control or an existing insert. Its Out binds the shared Master strip through
   `OutMasterStrip`, separate from a track's `OutStrip`, and has no output picker: the Master goes to the project's
   audio out.
 - Chain-meter fallback behavior remains available where there is no mixer strip. This decision does

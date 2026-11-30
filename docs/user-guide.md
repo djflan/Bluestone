@@ -137,6 +137,10 @@ A ladder that passes 0 dBFS lights its clip lamp. Click it, press Delete or Back
 
 An audio track's Out is a compact view of its Mixer strip: pan, mute, solo, fader, meter, and output controls are shared with the Mixer. The seam immediately before it is pre-fader; the strip meter is post-fader. The ↗ button opens and reveals the strip in the Mixer. The Master chain has the Master strip and shows **Project out**. Rack and MIDI-only chains retain the Out meter card instead.
 
+![Device View with its linked Mixer Out strip](images/device-chain-out-normal.png)
+
+The linked Out strip at normal size ([compact view](images/device-chain-out-compact.png)). These rendered examples use simulated meter readings.
+
 A **Note Source** or **Audio Source** brings signal from anywhere in the project into the chain at its place: click its source to choose a track or rack and the point to take (its input, after any of its devices, or its output), then choose **Mix** to add it to the chain's signal or **Replace** to use it instead. An effect plugin with a sidechain input shows an **SC** chip in its header; click it to choose what keys it. The source list only offers points that can be connected, and choosing one is a single undo step.
 
 An unlocked Device View follows the selected track. Lock it to keep its current track or rack visible. Use + beside the detail tabs for another Device View. Each Device View is a tab below the arrangement or, with **Detach to Window** from its tab's right-click menu or the ⋯ menu in its header, a window of its own; **Dock** (or closing that window) puts it back as a tab. A view that an older layout saved as collapsed, or whose detached window's monitor is missing, opens as a tab instead. E shows the Device View, bringing a hidden view back as a tab before it turns to a detached one. Several views of one chain share project device state but keep their own selection, collapse, and scroll state.
