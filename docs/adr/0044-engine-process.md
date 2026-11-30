@@ -338,7 +338,9 @@ exactly as before, and every existing test uses that path.
   at most 512 keys) replaces the set, the engine applies it at once rather than queueing it behind a device that is
   opening, and sends it again to a restarted engine; `AudioStatus` carries the watched junctions' meters. The graph
   image is version 3: it adds the meter points and the nodes each sums, gain nodes (an Audio Receiver's level; the device is now the Audio Source), sidechain
-  connections (`ConnectSidechain` steps), and each plugin link's sidechain channels.
+  connections (`ConnectSidechain` steps), and each plugin link's sidechain channels. The current graph image is version 6;
+  it also identifies meter points that measure the summed Master bus before the click and Master fader, without changing
+  the empty Master's direct routing or its delay compensation.
 - **The plugin data plane.** Plugin workers stay Bluestone's: launch, control channel, scanning, editors, state,
   restart, and supervision. Each described plugin node now carries its instance's link: the exchange's shape, the
   pipeline depth, collect wait, failure policy, latency, and the running worker's exchange file and generation (none

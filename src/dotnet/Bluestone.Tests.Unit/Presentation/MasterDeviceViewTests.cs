@@ -108,15 +108,15 @@ public sealed class MasterDeviceViewTests : IAsyncLifetime
     {
         var watched = new List<HashSet<Guid>>();
         _vm.WatchJunctions = keys => watched.Add([.. keys]);
-        _vm.JunctionLevelSource = key => key == ProjectAudioGraph.MasterInputJunction ? new MeterReading(0.5f, 0.5f, 0.25f, 0.25f) : null;
+        _vm.JunctionLevelSource = key => key == ProjectAudioGraph.MasterInputJunctionOf(_session.Project.Id) ? new MeterReading(0.5f, 0.5f, 0.25f, 0.25f) : null;
 
         _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
         await Settle();
         var view = First;
         Assert.True(view.ShowsMaster);
         Assert.Null(DeviceViewViewModel.MasterChainOf(_session.Project));
-        Assert.Equal(ProjectAudioGraph.MasterInputJunction, view.Input.Key);
-        Assert.Contains(ProjectAudioGraph.MasterInputJunction, watched[^1]);
+        Assert.Equal(ProjectAudioGraph.MasterInputJunctionOf(_session.Project.Id), view.Input.Key);
+        Assert.Contains(ProjectAudioGraph.MasterInputJunctionOf(_session.Project.Id), watched[^1]);
 
         _vm.OnFrame();
         Assert.True(view.Input.Levels.IsActive);
@@ -127,6 +127,34 @@ public sealed class MasterDeviceViewTests : IAsyncLifetime
         var chain = DeviceViewViewModel.MasterChainOf(_session.Project)!;
         Assert.Equal(chain.Id.Value, view.Input.Key);
         Assert.Contains(chain.Id.Value, watched[^1]);
+    }
+
+    [Fact]
+    public async Task AnotherProject_WatchesItsOwnEmptyMasterInput_AndShowsNothingOfTheLastOnesSignal()
+    {
+        var watched = new List<HashSet<Guid>>();
+        _vm.WatchJunctions = keys => watched.Add([.. keys]);
+        var oldKey = ProjectAudioGraph.MasterInputJunctionOf(_session.Project.Id);
+
+        // Only the old project's key still has a reading, as an engine's last status might.
+        _vm.JunctionLevelSource = key => key == oldKey ? new MeterReading(0.9f, 0.9f, 0.5f, 0.5f) : null;
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        _vm.OnFrame();
+        Assert.True(First.Input.Levels.IsActive);
+
+        _session.New();
+        await Settle();
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        var view = Assert.Single(_vm.Workspace.DeviceViews, v => v.ShowsMaster);
+        var newKey = ProjectAudioGraph.MasterInputJunctionOf(_session.Project.Id);
+        Assert.NotEqual(oldKey, newKey);
+        Assert.Equal(newKey, view.Input.Key);
+        Assert.Contains(newKey, watched[^1]);
+        Assert.DoesNotContain(oldKey, watched[^1]);
+        _vm.OnFrame();
+        Assert.False(view.Input.Levels.IsActive);
     }
 
     [Fact]
@@ -333,7 +361,7 @@ public sealed class MasterDeviceViewTests : IAsyncLifetime
         Assert.Empty(view.Devices);
         Assert.True(view.ShowsMaster);
         Assert.Same(view.Input, view.OutputJunction);
-        Assert.Equal(ProjectAudioGraph.MasterInputJunction, view.Input.Key);
+        Assert.Equal(ProjectAudioGraph.MasterInputJunctionOf(_session.Project.Id), view.Input.Key);
     }
 
     [Fact]

@@ -841,7 +841,7 @@ public sealed class ProjectAudioGraphTests : IDisposable
             return output;
         }
 
-        var before = RenderMetered(bare, ProjectAudioGraph.MasterInputJunction, out _);
+        var before = RenderMetered(bare, ProjectAudioGraph.MasterInputJunctionOf(bare.Id), out _);
         var after = RenderMetered(withChain, chain.Id.Value, out _);
 
         Assert.Equal(before, after);
@@ -883,14 +883,43 @@ public sealed class ProjectAudioGraphTests : IDisposable
     }
 
     [Fact]
-    public void AddingTheFirstMasterDevice_KeepsTheMastersInputNode()
+    public void AnEmptyMaster_TakesItsStripsStraightIntoTheMasterBus_AndMetersTheBus()
     {
         var (bare, _) = ProjectWithClip(start: 0, length: 480, offset: 0);
         using var graphs = new ProjectAudioGraph(Rate, Block, _ => null);
-        Guid MasterInputKey(Project p) =>
-            graphs.Describe(p, SignalGraph.Evaluate(p, DeviceCatalog.BuiltIn), DeviceCatalog.BuiltIn, _directory).Description.Nodes.Single(n => n.Name == "Master input").Key;
 
-        Assert.Equal(MasterInputKey(bare), MasterInputKey(bare.WithChain(DeviceChain.Create(ChainOwner.Master))));
+        var (description, _) = graphs.Describe(bare, SignalGraph.Evaluate(bare, DeviceCatalog.BuiltIn), DeviceCatalog.BuiltIn, _directory);
+
+        // No summing node before the Master: one would be exempt from compensation once any path into it is monitored.
+        Assert.DoesNotContain(description.Nodes, n => n.Name == "Master input");
+        Assert.Contains(description.Steps, s => s.Kind == DescribedStepKind.RouteStripToMaster);
+        var point = Assert.Single(description.MeterPoints, p => p.IncludesMasterBus);
+        Assert.Equal(ProjectAudioGraph.MasterInputJunctionOf(bare.Id), point.Key);
+        Assert.Empty(point.Nodes);
+    }
+
+    [Fact]
+    public void TheEmptyMastersMeter_IsTheProjectsOwn_SoTheNextProjectStartsWithoutTheLastOnesPeak()
+    {
+        var (loud, _) = ProjectWithClip(start: 0, length: 480, offset: 0);
+        var quiet = Project.CreateNew();
+        var loudKey = ProjectAudioGraph.MasterInputJunctionOf(loud.Id);
+        var quietKey = ProjectAudioGraph.MasterInputJunctionOf(quiet.Id);
+        Assert.NotEqual(loudKey, quietKey);
+        using var graphs = new ProjectAudioGraph(Rate, Block, _ => null);
+        using var engine = new AudioEngine(Rate, Block, streamFromDisk: false);
+
+        graphs.WatchJunctions([loudKey]);
+        engine.Publish(graphs.Build(loud, SignalGraph.Evaluate(loud, DeviceCatalog.BuiltIn), DeviceCatalog.BuiltIn, _directory).Graph);
+        engine.Transport.Play(0);
+        new OfflineAudioDriver(engine).Render(Rate / 10, Block);
+        Assert.True(graphs.JunctionMeterOf(loudKey)!.Read().PeakLeft > 0.4f);
+
+        // The same graph object goes on to the next project, as the engine's does: its Master meter starts at nothing.
+        graphs.WatchJunctions([quietKey]);
+        engine.Publish(graphs.Build(quiet, SignalGraph.Evaluate(quiet, DeviceCatalog.BuiltIn), DeviceCatalog.BuiltIn, _directory).Graph);
+        Assert.Null(graphs.JunctionMeterOf(loudKey));
+        Assert.Equal(0f, graphs.JunctionMeterOf(quietKey)!.Read().PeakLeft);
     }
 
     private static float[] Left(float[] interleaved) => [.. interleaved.Where((_, i) => i % 2 == 0)];

@@ -243,6 +243,7 @@ public sealed class AudioGraphImageTests : IDisposable
         builder.AddMeterPoint(Key(), []);
         builder.AddMeterPoint(Key(), [synth, clips]);
         builder.AddMeterPoint(Key(), [effect]);
+        builder.AddMasterBusMeterPoint(Key());
         return builder.Build(
             -2.5,
             [Key(), Key()],
@@ -267,7 +268,9 @@ public sealed class AudioGraphImageTests : IDisposable
             Assert.Equal(e.PanAutomation.ToArray(), a.PanAutomation.ToArray());
         }
         Assert.Equal(expected.Steps, actual.Steps);
-        Assert.Equal(expected.MeterPoints.Select(p => (p.Key, string.Join(",", p.Nodes))), actual.MeterPoints.Select(p => (p.Key, string.Join(",", p.Nodes))));
+        Assert.Equal(
+            expected.MeterPoints.Select(p => (p.Key, string.Join(",", p.Nodes), p.IncludesMasterBus)),
+            actual.MeterPoints.Select(p => (p.Key, string.Join(",", p.Nodes), p.IncludesMasterBus)));
         Assert.True(expected.Retained.SetEquals(actual.Retained));
         Assert.Equal(expected.Nodes.Length, actual.Nodes.Length);
         foreach (var (e, a) in expected.Nodes.Zip(actual.Nodes))

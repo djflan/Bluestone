@@ -131,11 +131,15 @@ public sealed class ProjectAudioGraph : IDisposable
     /// <summary>Applies mixer meter settings to the Master and current/future strips. Control thread only.</summary>
     public void SetMixerMeterSettings(MixerMeterSettings settings) => _realizer.SetMixerMeterSettings(settings);
 
+    // Names the empty Master's input junction, mixed with the project's ID so no two projects share its meter.
+    private static readonly Guid MasterInputJunction = new("4d617374-6572-496e-7075-740000000000");
+
     /// <summary>
-    /// The junction key of the Master's input while the Master has no stored chain (no devices were ever added): what the
-    /// Master receives, before its fader. Once the chain exists, its input is keyed by the chain's ID like any other.
+    /// The junction key of <paramref name="project"/>'s Master input while the Master has no stored chain (no devices were
+    /// ever added): what the Master receives, before its fader. Scoped to the project, so a meter (and its held peak or
+    /// clip) never carries into another project. Once the chain exists, its input is keyed by the chain's ID like any other.
     /// </summary>
-    public static readonly Guid MasterInputJunction = new("4d617374-6572-496e-7075-740000000000");
+    public static Guid MasterInputJunctionOf(ProjectId project) => Builder.SyntheticKey(project.Value, MasterInputJunction, 4);
 
     /// <summary>A chain junction's meter (a chain's ID for its input, a device's for the point after it), once a graph has it. Any thread.</summary>
     public AudioMeter? JunctionMeterOf(Guid junction) => _realizer.JunctionMeterOf(junction);
@@ -282,7 +286,14 @@ public sealed class ProjectAudioGraph : IDisposable
                 {
                     if (connection.Destination.Kind == SignalNodeKind.Master)
                     {
-                        _builder.RouteStripToNode(sourceStrip, MasterInputNode());
+                        if (MasterChain() is { } masterInput)
+                        {
+                            _builder.RouteStripToNode(sourceStrip, masterInput);
+                        }
+                        else
+                        {
+                            _builder.RouteStripToMaster(sourceStrip);
+                        }
                     }
                     else if (connection.Destination.Kind == SignalNodeKind.Track
                         && TrackInput(connection.Destination.AsTrack()) is { } destinationInput)
@@ -315,11 +326,10 @@ public sealed class ProjectAudioGraph : IDisposable
             }
             else
             {
-                // With no stored chain the Master's input still passes straight to its strip, and is metered by a fixed key
-                // so an empty Master Device View shows what arrives; adding the first device keeps the same input node.
-                var input = MasterInputNode();
-                _builder.ConnectToMaster(input);
-                _builder.AddMeterPoint(MasterInputJunction, [input]);
+                // With no stored chain, strips go straight to the Master bus, so latency compensation is as it always was (a
+                // summing node there would take on a monitored path's exemption). The bus itself is metered, before the
+                // Master fader, so an empty Master Device View shows what arrives.
+                _builder.AddMasterBusMeterPoint(MasterInputJunctionOf(project.Id));
             }
 
             // Nodes of every device and track in the project are kept, even those this graph does not play.
@@ -410,7 +420,7 @@ public sealed class ProjectAudioGraph : IDisposable
             var audio = chain.Owner.Kind switch
             {
                 ChainOwnerKind.Track => Start(chain.Owner.Track),
-                ChainOwnerKind.Master => [MasterInputNode()],
+                ChainOwnerKind.Master => MasterInput(chain),
                 _ => Inputs(SignalNode.Rack(chain.Id)),
             };
             points[0] = audio;
@@ -554,21 +564,25 @@ public sealed class ProjectAudioGraph : IDisposable
         private int? TrackInput(TrackId id) =>
             project.Sequence.FindTrack(id)?.AudioStrip is null ? null : Start(id)[0];
 
-        // The Master's input, whether or not it has a stored chain. Its key follows the project alone, so creating the
-        // chain (adding the first Master device) leaves the node, and the audio through it, as it was.
-        private int MasterInputNode()
+        private int? MasterChain()
+        {
+            var chain = project.Chains.FirstOrDefault(c => c.Owner.Kind == ChainOwnerKind.Master);
+            return chain is null ? null : MasterInput(chain)[0];
+        }
+
+        private List<int> MasterInput(DeviceChain chain)
         {
             if (_masterInput is { } cached)
             {
-                return cached;
+                return [cached];
             }
 
-            var input = _builder.AddNode(new DescribedNode(DescribedNodeKind.Gain, SyntheticKey(project.Id.Value, MasterInputJunction, 3), "Master input") { Gain = 1 });
+            var input = _builder.AddNode(new DescribedNode(DescribedNodeKind.Gain, SyntheticKey(project.Id.Value, chain.Id.Value, 3), "Master input") { Gain = 1 });
             _masterInput = input;
-            return input;
+            return [input];
         }
 
-        private static Guid SyntheticKey(Guid project, Guid owner, byte purpose)
+        internal static Guid SyntheticKey(Guid project, Guid owner, byte purpose)
         {
             Span<byte> input = stackalloc byte[33];
             Span<byte> hash = stackalloc byte[32];

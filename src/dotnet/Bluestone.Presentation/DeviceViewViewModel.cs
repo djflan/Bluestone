@@ -504,9 +504,9 @@ public sealed partial class DeviceViewViewModel : ObservableObject
         }
         else if (master)
         {
-            // A Master with no devices yet has no stored chain, but the engine meters its input by a fixed key, so the empty
-            // view still shows what the Master receives before its fader.
-            Junction(Input, ProjectAudioGraph.MasterInputJunction, SignalPresence.ForRole(TrackRole.Audio), "Into the chain");
+            // A Master with no devices yet has no stored chain, but the engine meters its bus by a key of the project, so the
+            // empty view still shows what the Master receives before its fader.
+            Junction(Input, ProjectAudioGraph.MasterInputJunctionOf(project.Id), SignalPresence.ForRole(TrackRole.Audio), "Into the chain");
         }
 
         var selectedId = SelectedDevice?.Id ?? _restoredSelection;

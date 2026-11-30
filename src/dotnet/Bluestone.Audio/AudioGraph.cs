@@ -246,6 +246,12 @@ public sealed class AudioGraph
                     sum.Add(StereoBuffer.Of(_nodes[node].OutputStorage, stride, frames));
                 }
 
+                // The Master bus is complete here: every node and strip has rendered, and the click and fader come after.
+                if (point.IncludesMasterBus)
+                {
+                    sum.Add(output);
+                }
+
                 point.Meter.Update(sum, context.SampleRate);
             }
         }
@@ -279,7 +285,7 @@ public sealed class AudioGraph
 
     internal readonly record struct StageEntry(bool IsStrip, int Index);
 
-    internal sealed record MeterEntry(AudioMeter Meter, int[] Nodes);
+    internal sealed record MeterEntry(AudioMeter Meter, int[] Nodes, bool IncludesMasterBus);
 
     internal sealed record NodeEntry(
         AudioNode Node,
@@ -325,7 +331,7 @@ public sealed class AudioGraphBuilder
     private readonly List<SendRoute> _sends = [];
     private readonly List<IStreamedSource> _streams = [];
     private readonly HashSet<int> _monitored = [];
-    private readonly List<(AudioMeter Meter, int[] Nodes)> _meterPoints = [];
+    private readonly List<(AudioMeter Meter, int[] Nodes, bool IncludesMasterBus)> _meterPoints = [];
 
     public int AddNode(AudioNode node)
     {
@@ -365,7 +371,11 @@ public sealed class AudioGraphBuilder
         _toMaster.Add(node);
     }
 
-    public void AddMeterPoint(AudioMeter meter, IEnumerable<int> nodes)
+    /// <summary>
+    /// Measures the sum of <paramref name="nodes"/> while <paramref name="meter"/> is watched, and with
+    /// <paramref name="includesMasterBus"/> the Master bus as summed before the click and the Master fader.
+    /// </summary>
+    public void AddMeterPoint(AudioMeter meter, IEnumerable<int> nodes, bool includesMasterBus = false)
     {
         ArgumentNullException.ThrowIfNull(meter);
         ArgumentNullException.ThrowIfNull(nodes);
@@ -375,7 +385,7 @@ public sealed class AudioGraphBuilder
             CheckNode(node);
         }
 
-        _meterPoints.Add((meter, members));
+        _meterPoints.Add((meter, members, includesMasterBus));
     }
 
     public int AddStrip(
@@ -468,15 +478,23 @@ public sealed class AudioGraphBuilder
         int LocalIndex(int vertex) => IsStrip(vertex) ? vertex - nodeCount : vertex;
 
         var built = _nodes.Select(n => n.LatencyFrames).ToArray();
+        // A monitored vertex carries live audio, which goes on undelayed. Unless it is a monitored instrument itself (whose
+        // inputs are live too), it can also be summing played audio from its other inputs: that still needs compensating,
+        // so it carries its own played latency and counts toward the graph's.
         var monitored = new bool[vertexCount];
+        var live = new bool[vertexCount];
+        var played = new bool[vertexCount];
         var inputLatency = new int[vertexCount];
         var outputLatency = new int[vertexCount];
         foreach (var vertex in order)
         {
             var incoming = edges.Where(e => e.To == vertex).ToArray();
-            monitored[vertex] = (!IsStrip(vertex) && _monitored.Contains(vertex))
-                || incoming.Any(e => !e.Sidechain && monitored[e.From]);
-            inputLatency[vertex] = incoming.Where(e => !monitored[e.From]).Select(e => outputLatency[e.From]).DefaultIfEmpty(0).Max();
+            live[vertex] = !IsStrip(vertex) && _monitored.Contains(vertex);
+            monitored[vertex] = live[vertex] || incoming.Any(e => !e.Sidechain && monitored[e.From]);
+            played[vertex] = !monitored[vertex] || (!live[vertex] && incoming.Any(e => !e.Sidechain && played[e.From]));
+            inputLatency[vertex] = monitored[vertex] && played[vertex]
+                ? incoming.Where(e => !e.Sidechain && played[e.From]).Max(e => outputLatency[e.From])
+                : incoming.Where(e => !monitored[e.From]).Select(e => outputLatency[e.From]).DefaultIfEmpty(0).Max();
             outputLatency[vertex] = inputLatency[vertex] + (IsStrip(vertex) ? 0 : built[vertex]);
         }
 
@@ -490,10 +508,11 @@ public sealed class AudioGraphBuilder
             }
         }
 
-        var latency = masterInputs.Where(v => !monitored[v]).Select(v => outputLatency[v]).DefaultIfEmpty(0).Max();
+        var latency = masterInputs.Where(v => played[v]).Select(v => outputLatency[v]).DefaultIfEmpty(0).Max();
         var (audible, soloNodeInputs) = Audible(edges, nodeCount, stripCount);
         var anySolo = _strips.Any(s => s.Settings.Soloed);
-        var delayToMaster = DelayToMaster(order, edges, vertexCount, nodeCount, stripCount, built, outputLatency, monitored, latency);
+        var downstream = DownstreamLatency(order, edges, vertexCount, nodeCount, built);
+        var delayToMaster = DelayToMaster(nodeCount, downstream, outputLatency, monitored, latency);
 
         AudioGraph.EdgeDelay Edge(object source, object destination, int kind, int frames)
         {
@@ -573,7 +592,7 @@ public sealed class AudioGraphBuilder
         }
 
         var renderOrder = order.Select(vertex => new AudioGraph.StageEntry(IsStrip(vertex), LocalIndex(vertex))).ToArray();
-        AudioGraph.MeterEntry[] meterPoints = [.. _meterPoints.Select(p => new AudioGraph.MeterEntry(p.Meter, p.Nodes))];
+        AudioGraph.MeterEntry[] meterPoints = [.. _meterPoints.Select(p => new AudioGraph.MeterEntry(p.Meter, p.Nodes, p.IncludesMasterBus))];
         compensation.EndBuild();
 
         var masterGain = PanLaw.DecibelsToGain(masterGainDecibels);
@@ -599,7 +618,11 @@ public sealed class AudioGraphBuilder
 
         int ArrivalDelay(int source, int destination)
         {
-            var due = IsStrip(destination) && monitored[destination] ? latency : inputLatency[destination];
+            // Nothing after a monitored vertex is delayed, so played audio summed into one is delayed on its way in until it
+            // reaches the master with everything else.
+            var due = monitored[destination] && !live[destination]
+                ? latency - downstream[destination] - (IsStrip(destination) ? 0 : built[destination])
+                : inputLatency[destination];
             return monitored[source] ? 0 : due - outputLatency[source];
         }
 
@@ -740,32 +763,26 @@ public sealed class AudioGraphBuilder
         return reached;
     }
 
-    private static int[] DelayToMaster(
-        int[] order,
-        List<GraphEdge> edges,
-        int vertexCount,
-        int nodeCount,
-        int stripCount,
-        int[] nodeLatency,
-        int[] outputLatency,
-        bool[] monitored,
-        int latency)
+    // The most latency between each vertex's output and the master: the nodes on its longest way there.
+    private static int[] DownstreamLatency(int[] order, List<GraphEdge> edges, int vertexCount, int nodeCount, int[] nodeLatency)
     {
-        _ = vertexCount;
-        _ = stripCount;
-        var distance = new int[nodeCount + stripCount];
+        var distance = new int[vertexCount];
         for (var i = order.Length - 1; i >= 0; i--)
         {
             var vertex = order[i];
-            var downstream = edges.Where(e => e.From == vertex && !e.Sidechain).Select(e =>
+            distance[vertex] = edges.Where(e => e.From == vertex && !e.Sidechain).Select(e =>
                 (e.To < nodeCount ? nodeLatency[e.To] : 0) + distance[e.To]).DefaultIfEmpty(0).Max();
-            distance[vertex] = downstream;
         }
 
+        return distance;
+    }
+
+    private static int[] DelayToMaster(int nodeCount, int[] downstream, int[] outputLatency, bool[] monitored, int latency)
+    {
         var result = new int[nodeCount];
         for (var i = 0; i < nodeCount; i++)
         {
-            result[i] = monitored[i] ? distance[i] : Math.Max(0, latency - outputLatency[i]);
+            result[i] = monitored[i] ? downstream[i] : Math.Max(0, latency - outputLatency[i]);
         }
 
         return result;
