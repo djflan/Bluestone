@@ -88,6 +88,7 @@ public sealed class ShortcutTests
         Assert.True(bass.IsSoloed);
         Assert.False(app.Session.Project.Sequence.Tracks[0].IsMuted);
 
+        await app.OpenTempoEditorAsync();
         var tempo = app.Find<TextBox>("TempoBox");
         app.Click(tempo);
         app.Press(Key.M);

@@ -163,16 +163,33 @@ Lit things behave like real light, restrained and purposeful.
   elsewhere is hidden by a style rather than shrunk: the track number, a ready track's status line, and the status
   line's MIDI output and input names.
 - **Side panes.** The Inspector and Browser are fixed and equal, `Width.SidePane` (240) each, and run the full height
-  from the top bar down to the status line, past the transport. They have no resize handle; a width saved by an older
+  from the top bar down to the status line. They have no resize handle; a width saved by an older
   layout is ignored. A hidden pane leaves no strip (there are no border rails); it comes back from its toggle at the
   status line's left or right end, its shortcut (I, Shift+B), or, for the Inspector, the View menu. Only the detail
   region resizes, by its top edge.
-- **One-row transport.** The transport is the center column's footer: one row, `Height.TransportBar` (44) tall, that
-  never wraps. Keys are `Width.TransportKey`, and the time well is `Width.TimeWell` so playback never moves the row.
-  When the row doesn't fit, whole groups move, in their order, into a **More** (`Icon.More`) flyout at its right end:
-  the computer keyboard first, then the loop, the MIDI input light, the click and count-in, and the time signature.
-  The position, the transport keys, and tempo never move. Don't add a control to the row without placing it in that
-  order.
+- **One-row transport in the top bar.** The transport has one continuous recessed frame, not separate counter or
+  tempo wells. It never wraps: no **More**
+  flyout and no control that drops out at a width. This is the selected direction in
+  [issue #148](https://github.com/djflan/Bluestone/issues/148), round 5 concept 03, "All lamps", with adaptive
+  stress-test card 03 sizing.
+  - **Lamps.** Play becomes Stop in the same target while playing, recording, or counting in. Record glows red during
+    count-in and recording. Go to start, back one bar, and forward one bar are permanent lamps. A momentary lamp
+    lights on hover or press; a mode lamp stays lit while its mode is on. Loop, metronome, Pre (count-in), and the
+    computer keyboard are small illuminated icons in the same unit. The MIDI input light is status-only, not a mode.
+    Every lamp keeps its focus-visible feedback.
+  - **Readouts and editing.** Tempo sits above the time signature, both left-aligned, in one shared edit target. Activating it opens
+    labeled tempo/meter fields; Enter commits, Escape cancels, and keyboard focus returns to the target. Loop-range
+    and keyboard-octave readouts stay visible in their mode chips. Their editors and full keyboard settings (channel
+    and velocity) stay reachable; open editors follow the transport when resizing.
+  - **Counter and segments.** The counter box's width depends on the meter and layout, not on the current beat, text
+    length, or play state. Approved target widths are 170 px at normal (1440) and 110 px at compact (1040) for 1–8
+    beats; 188 px and 128 px for 9–12; and 188 px and 150 px for 13–16. Beat segments share the box's inner width
+    and stretch or shorten with it.
+  - **Extreme text.** Text shrinks to fit its box, so the transport never widens, clips, or moves another control.
+    During count-in, the elapsed-time text is replaced by the count-in label at normal width; compact width keeps
+    the red position and beat indication without adding the label. The tooltip retains elapsed time.
+    At the narrowest width, elapsed time is also available in a tooltip. Count-in stays recognizable from the red
+    position and beat indication.
 - **Hit targets.** New and changed clickable controls are at least `Size.HitTarget` (24×24), header keys
   (`Button.tool.small`) included. A small key (`Size.ToolTiny`) keeps its visible plate and pads its hit area around it,
   overhanging its bar by `Inset.HitTargetOverhang` if it must. Older controls still below it (a bare `Button.tool.tiny`
@@ -238,11 +255,11 @@ surfaces: the mixer, device panels, and transport. A new control needs a reason 
 
 | Control | Use it for | Don't use it for |
 |---|---|---|
-| `GutterPanel` | Recessed strips of chromeless glyph keys (toolbar, transport, tool groups) | Forms or content panes |
+| `GutterPanel` | Recessed strips of chromeless glyph keys (toolbar, tool groups) | Forms or content panes; the transport's consolidated frame |
 | `RecessedWell` | Readouts, meter beds, insert lists | Editable fields (use `TextBox.field`) |
 | `DeviceCardPanel` | Device cards in a chain, with the lit selected state | Generic cards; Bluestone has none |
 | `ConsoleStripPanel`, `TrackFooterBand` | A console strip's face; its track-color name plate | Anything outside the console |
-| `SquareKey` | Mute, solo, record-arm, and monitor keys | Mode switches (use `TextKey`); the transport, whose toggles are styled buttons with `LedFade` glyphs in a `GutterPanel` |
+| `SquareKey` | Mute, solo, record-arm, and monitor keys | Mode switches (use `TextKey`); the transport, whose toggles are styled buttons with `LedFade` glyphs inside its consolidated frame |
 | `TextKey` | Labelled mode switches (Auto, Limiter) and page actions | Picking one of several options (use a segmented choice) |
 | `PowerGlyph` | Enable and bypass | Ordinary on/off settings (use `CheckBox`) |
 | `Knob`, `PanKnob` | Device parameters; a strip's pan | Values that must be typed exactly (add a field) |
@@ -263,7 +280,7 @@ Painting and support types, used by the controls above and not placed directly: 
 
 - **Layout:** `Border.pane`, `Border.bar`, `Border.header`, `Border.hairline`, `Border.separator`, `Border.chip`,
   `Border.badge`, `Border.lcd`, `Border.segmented`, `Border.dockHeader`, `Border.viewHeader`, `Border.statusBar`,
-  `StackPanel.transportRow`.
+  `Border.transportBar`, `Border.transportCounter`, `Border.transportChip`, `StackPanel.transportRow`.
 - **Text:** `TextBlock.title`, `TextBlock.dockTitle`, `TextBlock.overline`, `TextBlock.secondary`, `TextBlock.muted`,
   `TextBlock.label`, `TextBlock.caption`, `TextBlock.micro`, `TextBlock.fieldLabel`, `TextBlock.fieldValue`.
 - **Buttons:** `Button.raised`, `Button.ghost`, `Button.link`, `Button.primary`, `Button.danger`, `Button.tool`,
@@ -300,15 +317,15 @@ Every interactive control defines each state that applies to it, with tokens:
 ## 12. Workspace regions
 
 The window has fixed semantic regions ([ADR 0036](adr/0036-semantic-workspace-and-device-view.md)): the toolbar, the
-arrangement, the inspector, the Browser, the editors and Device View, the Mixer, the transport bar, and the status line,
-with Settings as a popover ([ADR 0051](adr/0051-settings-popover.md)). Use these names, as the
+arrangement, the inspector, the Browser, the editors and Device View, the Mixer, the transport bar (in the top bar),
+and the status line, with Settings as a popover ([ADR 0051](adr/0051-settings-popover.md)). Use these names, as the
 [user guide](user-guide.md) does. A new view joins a region; it doesn't invent free-floating docking.
 
-The layout is fixed: the top bar across the window; under it the Inspector at the left and the Browser at the right,
-each `Width.SidePane` and running down to the status line; between them the arrangement over the detail region, with
-the transport as the center column's footer; and the status line across the foot, holding the Inspector and Browser
-toggles at its ends under the panes they show. See [spacing, density, and geometry](#6-spacing-density-and-geometry)
-for the side-pane and one-row transport rules.
+The layout is fixed: the top bar across the window, holding the consolidated transport; under it the Inspector at the
+left and the Browser at the right, each `Width.SidePane` and running down to the status line; between them the
+arrangement over the detail region; and the status line across the foot, holding the Inspector and Browser toggles at
+its ends under the panes they show. See [spacing, density, and geometry](#6-spacing-density-and-geometry) for the
+side-pane and one-row transport rules.
 
 **The device seam ("Pip Foot", [ADR 0037](adr/0037-parallel-signal-bundle.md)).** Between two cards, in the
 `DevicePanel.Gap`: a routed tap (when the point is routed on) on the cards' header midline; a narrow stereo LED ladder

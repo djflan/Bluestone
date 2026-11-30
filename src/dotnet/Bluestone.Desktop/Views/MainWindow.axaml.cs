@@ -91,6 +91,7 @@ public partial class MainWindow : Window
         viewModel.SelectedTracks.CollectionChanged += (_, _) => SyncSelectedLanes();
         viewModel.Tracks.CollectionChanged += (_, _) => SyncSelectedLanes();
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        SizeChanged += (_, _) => UpdateTransportLayout();
         AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnKeyboardKeyUp, RoutingStrategies.Tunnel);
         Deactivated += (_, _) =>
@@ -112,11 +113,35 @@ public partial class MainWindow : Window
         AttachEventList(viewModel);
         AttachWorkspace(viewModel);
         ApplyEditorVisibility();
+        UpdateTransportLayout();
 
         TempoBox.LostFocus += (_, _) => viewModel.CommitTempo(TempoBox.Text ?? string.Empty);
         MeterBox.LostFocus += (_, _) => viewModel.CommitMeter(MeterBox.Text ?? string.Empty);
         LoopStartBox.LostFocus += (_, _) => CommitLoopField(LoopStartBox, viewModel.Loop.StartText, viewModel.Loop.CommitStart);
         LoopLengthBox.LostFocus += (_, _) => CommitLoopField(LoopLengthBox, viewModel.Loop.LengthText, viewModel.Loop.CommitLength);
+        foreach (var button in new[] { TempoMeterButton, LoopRangeButton, KeysReadoutButton })
+        {
+            var flyout = button.Flyout as Flyout
+                ?? throw new InvalidOperationException($"The transport flyout for {button.Name} is unavailable.");
+            flyout.Popup.AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
+            flyout.Opened += UpdatePlacement;
+            button.LayoutUpdated += UpdatePlacement;
+
+            void UpdatePlacement(object? sender, EventArgs e)
+            {
+                if (!flyout.IsOpen)
+                {
+                    return;
+                }
+
+                // Track the window-relative anchor; the centered unit moves without changing button-local bounds.
+                var origin = button.TranslatePoint(default, this)
+                    ?? throw new InvalidOperationException("The transport flyout anchor is detached.");
+                flyout.Popup.PlacementTarget = this;
+                flyout.Popup.PlacementRect = new Rect(origin, button.Bounds.Size);
+            }
+        }
+
         var command = CommandModifier;
         var nativeMenuBar = UseNativeMenuBar;
         AppMenu.Install(this, viewModel, command, nativeMenuBar);
@@ -129,28 +154,86 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnDrop);
     }
 
-    private bool _transportMoreFromKeyboard;
-    /// <summary>Opened from the keyboard, More takes focus at its first control (the loop start), so Tab moves through it.</summary>
-    private void OnTransportMoreOpened(object? sender, EventArgs e)
+    private bool _loopRangeFromKeyboard;
+    private bool _tempoMeterFromKeyboard;
+
+    private void OnTempoMeterFlyoutOpened(object? sender, EventArgs e)
     {
-        _transportMoreFromKeyboard = TransportMore.Classes.Contains(":focus-visible");
-        if (_transportMoreFromKeyboard)
+        _tempoMeterFromKeyboard = TempoMeterButton.Classes.Contains(":focus-visible");
+        TempoBox.Focus(_tempoMeterFromKeyboard ? NavigationMethod.Tab : NavigationMethod.Pointer);
+    }
+
+    private void OnTempoMeterFlyoutClosed(object? sender, EventArgs e)
+    {
+        if (_tempoMeterFromKeyboard)
         {
-            TransportOverflow.GetVisualDescendants().OfType<InputElement>()
-                .FirstOrDefault(c => c.Focusable && c.IsEffectivelyVisible && c.IsEffectivelyEnabled)?.Focus(NavigationMethod.Tab);
+            _tempoMeterFromKeyboard = false;
+            if (TempoMeterButton.IsEffectivelyVisible)
+            {
+                TempoMeterButton.Focus(NavigationMethod.Tab);
+            }
         }
     }
 
-    /// <summary>Closing More opened from the keyboard (Escape) hands focus back to More, not to the window.</summary>
-    private void OnTransportMoreClosed(object? sender, EventArgs e)
+    private void OnLoopRangeFlyoutOpened(object? sender, EventArgs e)
     {
-        if (_transportMoreFromKeyboard)
+        _loopRangeFromKeyboard = LoopRangeButton.Classes.Contains(":focus-visible");
+        if (_loopRangeFromKeyboard)
         {
-            _transportMoreFromKeyboard = false;
-            if (TransportMore.IsEffectivelyVisible)
+            LoopStartBox.Focus(NavigationMethod.Tab);
+        }
+    }
+
+    private void OnLoopRangeFlyoutClosed(object? sender, EventArgs e)
+    {
+        if (_loopRangeFromKeyboard)
+        {
+            _loopRangeFromKeyboard = false;
+            if (LoopRangeButton.IsEffectivelyVisible)
             {
-                TransportMore.Focus(NavigationMethod.Tab);
+                LoopRangeButton.Focus(NavigationMethod.Tab);
             }
+        }
+    }
+
+    private void UpdateTransportLayout()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        var compact = Bounds.Width < 1280;
+        var beats = Math.Clamp(_viewModel.TransportBeatCount, 1, 16);
+        var widthKey = compact
+            ? beats <= 8 ? "Width.TransportCounter.Compact"
+                : beats <= 12 ? "Width.TransportCounter.CompactMid"
+                : "Width.TransportCounter.CompactWide"
+            : beats <= 8 ? "Width.TransportCounter.Normal"
+                : "Width.TransportCounter.NormalWide";
+        var application = Avalonia.Application.Current
+            ?? throw new InvalidOperationException("Application resources are unavailable.");
+        var counterWidth = (double)application.FindResource(widthKey)!;
+        var fixedWidth = (double)application.FindResource("Width.TransportFixed")!;
+
+        TransportCounter.Width = counterWidth;
+        TransportBar.Width = counterWidth + fixedWidth;
+        SetClass(TransportBar, "compact", compact);
+        SetClass(TransportBar, "countingIn", _viewModel.IsCountingIn);
+    }
+
+    private static void SetClass(Control control, string name, bool enabled)
+    {
+        if (enabled)
+        {
+            if (!control.Classes.Contains(name))
+            {
+                control.Classes.Add(name);
+            }
+        }
+        else
+        {
+            control.Classes.Remove(name);
         }
     }
 
@@ -401,6 +484,11 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(MainViewModel.IsEditorVisible))
         {
             ApplyEditorVisibility();
+        }
+
+        if (e.PropertyName is nameof(MainViewModel.TransportBeatCount) or nameof(MainViewModel.IsCountingIn))
+        {
+            UpdateTransportLayout();
         }
     }
 
@@ -1050,12 +1138,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Enter activates these toolbar toggles and the transport's More rather than starting a track rename. Space remains the play shortcut.
+        // Enter activates toolbar and transport controls rather than renaming a track. Space remains the play shortcut.
         if (e.Key is Key.Return or Key.Enter && modifiers == KeyModifiers.None
             && FocusManager?.GetFocusedElement() is { } focused
             && (ReferenceEquals(focused, InspectorButton) || ReferenceEquals(focused, BrowserButton)
                 || ReferenceEquals(focused, MixerButton) || ReferenceEquals(focused, EditorsButton) || ReferenceEquals(focused, SettingsButton)
-                || ReferenceEquals(focused, TransportMore)))
+                || focused is Button transportButton && transportButton.GetVisualAncestors().Contains(TransportBar)))
         {
             return;
         }
@@ -1265,6 +1353,12 @@ public partial class MainWindow : Window
                     : editing == LoopStartBox ? vm.Loop.StartText
                     : vm.Loop.LengthText;
             }
+
+            var trigger = editing == TempoBox || editing == MeterBox ? TempoMeterButton : LoopRangeButton;
+            trigger.Focus(NavigationMethod.Tab);
+            trigger.Flyout?.Hide();
+            e.Handled = true;
+            return;
         }
         else if (editing.Classes.Contains("commit") && e.Key == Key.Escape)
         {

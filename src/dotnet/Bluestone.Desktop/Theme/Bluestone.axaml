@@ -39,6 +39,8 @@
     <StreamGeometry x:Key="Icon.Forward">M8,3.5 L14.2,8 L8,12.5 Z M1.8,3.5 L8,8 L1.8,12.5 Z</StreamGeometry>
     <StreamGeometry x:Key="Icon.Cycle">M2.5,9.5 V6.5 A2.5,2.5 0 0 1 5,4 H12.5 M10.5,2 L12.5,4 L10.5,6 M13.5,6.5 V9.5 A2.5,2.5 0 0 1 11,12 H3.5 M5.5,10 L3.5,12 L5.5,14</StreamGeometry>
     <StreamGeometry x:Key="Icon.Metronome">M4.5,13.5 L6.7,2.5 H9.3 L11.5,13.5 Z M8,10.5 L12,4 M5.4,9.5 H8.6</StreamGeometry>
+    <StreamGeometry x:Key="Icon.CountIn">M2.5,9.5 V12.5 M5.5,9.5 V12.5 M8.5,9.5 V12.5 M12.5,2.5 V13.5</StreamGeometry>
+    <StreamGeometry x:Key="Icon.MidiInput">M8,2 A6,6 0 1 1 7.99,2 Z M4.8,8.3 H4.9 M5.8,5.6 H5.9 M8,4.6 H8.1 M10.2,5.6 H10.3 M11.2,8.3 H11.3 M7,12 H9</StreamGeometry>
     <StreamGeometry x:Key="Icon.Panic">M5.6,2 H10.4 L14,5.6 V10.4 L10.4,14 H5.6 L2,10.4 V5.6 Z M8,5 V8.6 M8,11 V11.1</StreamGeometry>
     <StreamGeometry x:Key="Icon.Undo">M6,3.5 L3,6.5 L6,9.5 M3.5,6.5 H10 A3,3 0 0 1 10,12.5 H7</StreamGeometry>
     <StreamGeometry x:Key="Icon.Redo">M10,3.5 L13,6.5 L10,9.5 M12.5,6.5 H6 A3,3 0 0 0 6,12.5 H9</StreamGeometry>
@@ -627,33 +629,28 @@
   -->
   <Style Selector="Border.topBar">
     <Setter Property="Height" Value="{StaticResource Height.TopBar}" />
-    <Setter Property="Background" Value="{StaticResource Surface.Base}" />
+    <Setter Property="Background" Value="{StaticResource Gradient.Bar}" />
     <Setter Property="BorderBrush" Value="{StaticResource Line.Divider}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
   </Style>
-  <!-- The center column's footer: one row of Height.TransportBar, never wrapped; what doesn't fit moves to the More overflow. -->
+  <!-- The transport is a single consolidated unit in the top bar; it never wraps or hides controls. -->
   <Style Selector="Border.transportBar">
-    <Setter Property="Height" Value="{StaticResource Height.TransportBar}" />
-    <Setter Property="Background" Value="{StaticResource Surface.Base}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Line.Divider}" />
-    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="Height" Value="{StaticResource Height.TransportUnit}" />
+    <Setter Property="Background" Value="{StaticResource Console.Well}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Lcd.Edge}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.TransportUnit}" />
+    <Setter Property="BoxShadow" Value="{StaticResource Shadow.TransportUnit}" />
   </Style>
-  <Style Selector="Grid.transportFooter">
-    <Setter Property="Margin" Value="{StaticResource Inset.TransportFooter}" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-  <!-- One row, never wrapped: the controls stay centered; what doesn't fit is in the More flyout. -->
+  <!-- One row, never wrapped: adaptive code changes only the counter and total widths. -->
   <Style Selector="StackPanel.transportRow">
     <Setter Property="Orientation" Value="Horizontal" />
-    <Setter Property="Spacing" Value="{StaticResource Space.M}" />
+    <Setter Property="Spacing" Value="0" />
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="StackPanel.transportRow > :is(Control)">
     <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-  <Style Selector="StackPanel.transportRow.overflow">
-    <Setter Property="Margin" Value="{StaticResource Inset.Panel}" />
   </Style>
   <Style Selector="TextBlock.projectTitle">
     <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
@@ -887,6 +884,10 @@
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Margin" Value="0,1,0,0" />
   </Style>
+  <Style Selector="TextBlock.lcd">
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+    <Setter Property="Foreground" Value="{StaticResource Lcd.Text}" />
+  </Style>
   <Style Selector="TextBlock.lcd.position">
     <Setter Property="FontSize" Value="16" />
     <Setter Property="FontWeight" Value="SemiBold" />
@@ -980,6 +981,322 @@
     <Setter Property="Fill" Value="{StaticResource Transport.KeysForeground}" />
   </Style>
 
+  <!--
+    Adaptive top transport (issue 148): one stable lamp language, an elastic beat counter, and every control present at
+    compact and normal widths. The total width is set from Width.TransportFixed plus the meter-band counter token.
+  -->
+  <Style Selector="StackPanel.topTransportRow">
+    <Setter Property="Spacing" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="StackPanel.transportGroup">
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="StackPanel.playRecordGroup">
+    <Setter Property="Margin" Value="6,0,4,0" />
+  </Style>
+  <Style Selector="StackPanel.locateGroup">
+    <Setter Property="Margin" Value="6,0" />
+  </Style>
+  <Style Selector="StackPanel.modeGroup">
+    <Setter Property="Margin" Value="6,0" />
+  </Style>
+  <Style Selector="Border.transportRule">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="Height" Value="{StaticResource Height.TransportInterior}" />
+    <Setter Property="Margin" Value="{StaticResource Inset.TransportRule}" />
+    <Setter Property="Background" Value="{StaticResource Lcd.Rule}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- All interactive lamps keep a real 24-DIP target, semantic button behavior, and a visible focus ring. -->
+  <Style Selector="Border.transportBar :is(Button)">
+    <Setter Property="MinWidth" Value="{StaticResource Width.TransportLamp}" />
+    <Setter Property="Width" Value="{StaticResource Width.TransportLamp}" />
+    <Setter Property="MinHeight" Value="{StaticResource Height.Control}" />
+    <Setter Property="Height" Value="{StaticResource Height.Control}" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="FocusAdorner" Value="{x:Null}" />
+  </Style>
+  <Style Selector="Border.transportBar :is(Button):pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource State.Hover}" />
+  </Style>
+  <Style Selector="Border.transportBar :is(Button):pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource State.Pressed}" />
+  </Style>
+  <Style Selector="Border.transportBar :is(Button):disabled">
+    <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+  <Style Selector="Border.transportBar :is(Button).transportLamp /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource Surface.Field}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line.Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.Panel}" />
+  </Style>
+
+  <!-- Shared play/stop is the focal target; the icon changes in place without changing geometry. -->
+  <Style Selector="Border.transportBar ToggleButton.playStop">
+    <Setter Property="Width" Value="{StaticResource Width.TransportPlayKey}" />
+    <Setter Property="Height" Value="{StaticResource Height.TransportLampLarge}" />
+    <Setter Property="MinHeight" Value="{StaticResource Height.TransportLampLarge}" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.playStop:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource Transport.Play}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Transport.LampOnEdge}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.record">
+    <Setter Property="Width" Value="{StaticResource Width.TransportKey}" />
+    <Setter Property="Height" Value="{StaticResource Height.TransportLampLarge}" />
+    <Setter Property="MinHeight" Value="{StaticResource Height.TransportLampLarge}" />
+    <Setter Property="Foreground" Value="{StaticResource Transport.RecordIdle}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.record:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource Transport.Record}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Control.DangerBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.transportBar controls|LedFade > PathIcon">
+    <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
+  </Style>
+  <Style Selector="Border.transportBar controls|LedFade > PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Accent}" />
+    <Setter Property="Effect" Value="{Binding Accent, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.record controls|LedFade > PathIcon">
+    <Setter Property="Foreground" Value="{StaticResource Transport.RecordIdle}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.record controls|LedFade > PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.record controls|LedFade > PathIcon.lit">
+    <Setter Property="Effect" Value="{Binding Record, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.playStop.recording /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource Surface.Field}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line.BorderStrong}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.playStop.recording controls|LedFade > PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
+  </Style>
+
+  <!-- Locate lamps are permanent momentary actions; hover and press supply their illumination. -->
+  <Style Selector="StackPanel.locateGroup :is(Button)">
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+  </Style>
+  <!-- Locate chevrons use a heavier stroke so they read at the same weight as the filled start glyph. -->
+  <Style Selector="StackPanel.locateGroup PathIcon.stroke">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Viewbox Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
+          <Path Data="{TemplateBinding Data}" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                StrokeLineCap="Round" StrokeJoin="Round" Width="16" Height="16" />
+        </Viewbox>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="StackPanel.locateGroup :is(Button):pointerover">
+    <Setter Property="Foreground" Value="{StaticResource Accent.Hover}" />
+  </Style>
+
+  <!-- Position and beat lamps share one fixed-width well whose width changes only with layout and meter. -->
+  <Style Selector="Border.transportCounter">
+    <Setter Property="Height" Value="{StaticResource Height.TransportInterior}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="Border.transportCounter TextBlock.lcd.position">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Heading}" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{StaticResource Lcd.Text}" />
+  </Style>
+  <Style Selector="Border.transportCounter TextBlock.lcd.elapsed">
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Small}" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+  </Style>
+  <Style Selector="ItemsControl.beatSegments">
+    <Setter Property="Height" Value="{StaticResource Space.XS}" />
+    <Setter Property="Margin" Value="0,1,0,0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="Border.beatSegment">
+    <Setter Property="Margin" Value="1,0" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.Round}" />
+    <Setter Property="Background" Value="{StaticResource Lcd.Rule}" />
+  </Style>
+  <Style Selector="Border.beatSegment.past">
+    <Setter Property="Background" Value="{StaticResource Transport.PlayForeground}" />
+    <Setter Property="Opacity" Value="0.55" />
+  </Style>
+  <Style Selector="Border.beatSegment.current">
+    <Setter Property="Background" Value="{StaticResource Transport.PlayForeground}" />
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="Effect" Value="{Binding Accent, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.transportBar.countingIn TextBlock.lcd.position,
+                   Border.transportBar.countingIn TextBlock.countInText">
+    <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
+  </Style>
+  <Style Selector="Border.transportBar.countingIn Border.beatSegment.past,
+                   Border.transportBar.countingIn Border.beatSegment.current">
+    <Setter Property="Background" Value="{StaticResource Transport.RecordForeground}" />
+  </Style>
+  <Style Selector="Border.transportBar.countingIn Border.beatSegment.current">
+    <Setter Property="Effect" Value="{Binding Record, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.transportBar.compact Viewbox#TimeFitBox,
+                   Border.transportBar.countingIn Viewbox#TimeFitBox">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="TextBlock.countInText">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="TextBlock.countInText.counting">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="Border.transportBar.compact TextBlock.countInText.counting">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <!-- Tempo/meter and the mode cluster are quieter supporting controls in the same recessed unit. -->
+  <Style Selector="Border.transportTempo">
+    <Setter Property="Width" Value="{StaticResource Width.TransportTempo}" />
+    <Setter Property="Height" Value="{StaticResource Height.TransportInterior}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="Border.transportBar Button.tempoMeter">
+    <Setter Property="Width" Value="{StaticResource Width.TransportTempo}" />
+    <Setter Property="Height" Value="{StaticResource Height.TransportInterior}" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Border.transportBar Button.tempoMeter /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="TextBlock.tempoValue">
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Title}" />
+    <Setter Property="LineHeight" Value="{StaticResource Height.TransportTempoDisplay}" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="Foreground" Value="{StaticResource Lcd.Text}" />
+  </Style>
+  <Style Selector="TextBlock.meterValue">
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+    <Setter Property="LineHeight" Value="{StaticResource Height.TransportMeterDisplay}" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+  </Style>
+  <Style Selector="Border.tempoEditor">
+    <Setter Property="Padding" Value="{StaticResource Inset.Panel}" />
+  </Style>
+  <Style Selector="Border.transportChip">
+    <Setter Property="Height" Value="{StaticResource Height.Control}" />
+    <Setter Property="Background" Value="{StaticResource Surface.Field}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line.Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}" />
+  </Style>
+  <Style Selector="Border.transportChip.on">
+    <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Transport.LampOnEdge}" />
+  </Style>
+  <Style Selector="Border.transportChip :is(Button)">
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Border.transportChip :is(Button) /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Border.transportBar Button.loopRange">
+    <Setter Property="Width" Value="{StaticResource Width.TransportLoopRange}" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Padding" Value="1,0" />
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
+  </Style>
+  <Style Selector="TextBlock.loopRangeText, TextBlock.octaveText">
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+  </Style>
+  <Style Selector="TextBlock.octaveText">
+    <Setter Property="LineHeight" Value="{StaticResource Height.TransportOctaveDisplay}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.mode:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Transport.LampOnEdge}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.transportChip ToggleButton.mode:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Border.transportChip TextBlock.loopRangeText,
+                   Border.transportChip TextBlock.octaveText">
+    <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
+  </Style>
+  <Style Selector="Border.transportChip.on TextBlock.loopRangeText,
+                   Border.transportChip.on TextBlock.octaveText">
+    <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
+  </Style>
+  <!-- Enabled count-in uses the shared cyan mode lamp; red is reserved for an active count-in, as in the reference. -->
+  <Style Selector="Border.transportBar ToggleButton#CountInButton.countingIn controls|LedFade > PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
+    <Setter Property="Effect" Value="{Binding Record, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton#CountInButton.countingIn /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource Transport.Record}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Control.DangerBorder}" />
+  </Style>
+  <!-- MIDI input is status, not an action: an unframed lamp (no fill or outline) so it never reads as a button. -->
+  <Style Selector="Border.inputActivity">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Border.inputActivity controls|LedFade > PathIcon">
+    <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
+  </Style>
+  <Style Selector="Border.inputActivity controls|LedFade > PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Transport.InputActive}" />
+    <Setter Property="Effect" Value="{Binding Accent, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.mode.countingIn controls|LedFade > PathIcon,
+                   Border.transportBar ToggleButton.mode.countingIn controls|LedFade > PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
+    <Setter Property="Effect" Value="{Binding Record, Source={x:Static theme:GlowEffects.Current}, DataType=theme:GlowEffects}" />
+  </Style>
+  <Style Selector="Border.transportBar Button.octaveReadout">
+    <Setter Property="Width" Value="{StaticResource Width.TransportOctave}" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Padding" Value="1,0" />
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+  </Style>
+
+  <!-- This readout now lives in a flyout, so it is always visible; its .on class still colors live keyboard state. -->
+  <Style Selector="Border.keysReadout">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+    <Setter Property="RenderTransform" Value="translateX(0px)" />
+  </Style>
+
   <!-- The LCD: a recessed display of position, time, tempo, and meter. -->
   <Style Selector="Border.lcd">
     <Setter Property="Background" Value="{StaticResource Lcd}" />
@@ -987,10 +1304,6 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="4" />
     <Setter Property="BoxShadow" Value="{StaticResource Shadow.Inset}" />
-  </Style>
-  <Style Selector="TextBlock.lcd">
-    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
-    <Setter Property="Foreground" Value="{StaticResource Lcd.Text}" />
   </Style>
   <Style Selector="TextBlock.lcdLabel">
     <Setter Property="FontSize" Value="8.5" />
@@ -1020,6 +1333,10 @@
   <Style Selector="TextBox.lcd:pointerover /template/ Border#PART_BorderElement, TextBox.lcd:focus /template/ Border#PART_BorderElement">
     <Setter Property="Background" Value="{StaticResource Surface.Sunken}" />
     <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Border.tempoEditor TextBox.lcd:focus-visible /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{StaticResource State.Focus}" />
+    <Setter Property="BorderThickness" Value="2" />
   </Style>
 
   <Style Selector="PathIcon.stroke">
@@ -1508,6 +1825,16 @@
                    ToggleButton:not(:is(CheckBox)):not(:is(RadioButton)):focus-visible /template/ ContentPresenter">
     <Setter Property="BorderBrush" Value="{StaticResource Accent.Hover}" />
     <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.transportBar :is(Button):focus-visible /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{StaticResource State.Focus}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+  <Style Selector="Border.transportBar ToggleButton.playStop:checked:focus-visible /template/ ContentPresenter,
+                   Border.transportBar ToggleButton.record:checked:focus-visible /template/ ContentPresenter,
+                   Border.transportBar ToggleButton.mode:checked:focus-visible /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{StaticResource State.FocusOnLit}" />
+    <Setter Property="BorderThickness" Value="2" />
   </Style>
   <!-- Keyboard focus stays distinct from both outlined settings and light-only workspace states. -->
   <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:focus-visible /template/ ContentPresenter,

@@ -450,14 +450,15 @@ public sealed class SettingsTests : IDisposable
         app.Window.Settings.SelectedCategory = shown;
         app.Settle();
 
-        // It stops above the transport, the center column's footer, so the transport stays in reach.
-        var transportTop = app.InWindow(app.Find<Border>("TransportBar"), default).Y;
-        Assert.Equal(Math.Min(host.MaxHeight, transportTop - hostBounds.Top - host.Margin.Bottom), hostBounds.Height, 1);
+        // The settings surface no longer covers the top-bar transport.
+        var transport = app.Find<Border>("TransportBar");
+        var transportBounds = new Rect(app.InWindow(transport, default), transport.Bounds.Size);
+        Assert.False(hostBounds.Intersects(transportBounds), $"Settings {hostBounds} should not obstruct top-bar transport {transportBounds}.");
+        Assert.True(hostBounds.Top >= transportBounds.Bottom - 0.5, $"Settings top {hostBounds.Top} should be below transport bottom {transportBounds.Bottom}.");
         Assert.True(hostBounds.Left > workspaceBounds.Left + 100);
         // The popover stops just in from the window's right edge (its pointer then sits under the gear).
         Assert.InRange(workspaceBounds.Right - hostBounds.Right, 36, 42);
         Assert.InRange(hostBounds.Top - workspaceBounds.Top, 4, 12);
-        Assert.True(hostBounds.Bottom <= transportTop - 8);
         var pointer = AppUnderTest.Within<Avalonia.Controls.Shapes.Path>(host, p => p.Name == "SettingsPointer");
         var pointerBounds = new Rect(app.InWindow(pointer, default), pointer.Bounds.Size);
         var gear = app.Find<Avalonia.Controls.Primitives.ToggleButton>("SettingsButton");
@@ -673,21 +674,21 @@ public sealed class SettingsTests : IDisposable
     });
 
     [Fact]
-    public Task OutsidePointer_ClosesSettings_AndReachesTheFieldOrActionWithoutRestoringOldFocus() => HeadlessApp.RunAsync(async () =>
+    public Task OutsidePointer_ClosesSettings_AndReachesTheControlOrActionWithoutRestoringOldFocus() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await AppUnderTest.OpenAsync();
         app.Window.Height = 900;
         var gear = app.Find<Avalonia.Controls.Primitives.ToggleButton>("SettingsButton");
-        var tempo = app.Find<TextBox>("TempoBox");
+        var mixer = app.Find<Avalonia.Controls.Primitives.ToggleButton>("MixerButton");
         var addTrack = AppUnderTest.Within<Button>(app.Window, b => Avalonia.Automation.AutomationProperties.GetName(b) == "New track");
         Assert.True(gear.Focus(NavigationMethod.Tab));
 
         app.Window.ShowSettings();
         app.Settle();
-        ClickWithoutSettling(tempo);
+        ClickWithoutSettling(mixer);
         app.Settle();
         Assert.False(app.Window.Settings.IsOpen);
-        Assert.Same(tempo, app.Window.FocusManager?.GetFocusedElement());
+        Assert.Same(mixer, app.Window.FocusManager?.GetFocusedElement());
 
         app.Window.ShowSettings();
         app.Settle();
@@ -705,7 +706,7 @@ public sealed class SettingsTests : IDisposable
     });
 
     [Theory]
-    [InlineData("Field")]
+    [InlineData("Control")]
     [InlineData("Action")]
     [InlineData("Gear")]
     [InlineData("Focus")]
@@ -715,8 +716,8 @@ public sealed class SettingsTests : IDisposable
         app.Window.Height = 900;
         using var audio = new AudioPlayback(app.Playback, app.Session, _ => null);
         app.Window.AttachAudio(Audio(app, audio));
-        var tempo = app.Find<TextBox>("TempoBox");
-        Assert.True(tempo.Focus(NavigationMethod.Tab));
+        var mixer = app.Find<Avalonia.Controls.Primitives.ToggleButton>("MixerButton");
+        Assert.True(mixer.Focus(NavigationMethod.Tab));
         app.Window.ShowSettings(SettingsPage.Audio);
         app.Settle();
         var page = app.Window.GetVisualDescendants().OfType<AudioSettingsPage>().Single(p => p.IsEffectivelyVisible);
@@ -737,7 +738,7 @@ public sealed class SettingsTests : IDisposable
 
         Control target = targetName switch
         {
-            "Field" => tempo,
+            "Control" => mixer,
             "Action" => AppUnderTest.Within<Button>(app.Window, b => Avalonia.Automation.AutomationProperties.GetName(b) == "New track"),
             _ => app.Find<Avalonia.Controls.Primitives.ToggleButton>("SettingsButton"),
         };
@@ -753,7 +754,7 @@ public sealed class SettingsTests : IDisposable
         }
         else
         {
-            Assert.Same(tempo, app.Window.FocusManager?.GetFocusedElement());
+            Assert.Same(mixer, app.Window.FocusManager?.GetFocusedElement());
         }
     });
 
@@ -764,7 +765,7 @@ public sealed class SettingsTests : IDisposable
         app.Window.Height = 900;
         using var audio = new AudioPlayback(app.Playback, app.Session, _ => null);
         app.Window.AttachAudio(Audio(app, audio));
-        var tempo = app.Find<TextBox>("TempoBox");
+        var mixer = app.Find<Avalonia.Controls.Primitives.ToggleButton>("MixerButton");
         app.Window.ShowSettings(SettingsPage.Display);
         app.Settle();
         app.Window.ShowSettings(SettingsPage.Audio);
@@ -775,14 +776,14 @@ public sealed class SettingsTests : IDisposable
         dropdown.IsDropDownOpen = true;
         app.Settle();
 
-        var point = app.InWindow(tempo, new Point(tempo.Bounds.Width / 2, tempo.Bounds.Height / 2));
+        var point = app.InWindow(mixer, new Point(mixer.Bounds.Width / 2, mixer.Bounds.Height / 2));
         app.Window.MouseDown(point, MouseButton.Left);
         app.Window.MouseUp(point, MouseButton.Left);
         app.Settle();
 
         Assert.False(app.Window.Settings.IsOpen);
         Assert.False(dropdown.IsDropDownOpen);
-        Assert.Same(tempo, app.Window.FocusManager?.GetFocusedElement());
+        Assert.Same(mixer, app.Window.FocusManager?.GetFocusedElement());
     });
 
     [Fact]
@@ -817,8 +818,8 @@ public sealed class SettingsTests : IDisposable
     {
         await using var app = await AppUnderTest.OpenAsync();
         app.Window.Height = 900;
-        var tempo = app.Find<TextBox>("TempoBox");
-        Assert.True(tempo.Focus(NavigationMethod.Tab));
+        var mixer = app.Find<Avalonia.Controls.Primitives.ToggleButton>("MixerButton");
+        Assert.True(mixer.Focus(NavigationMethod.Tab));
         app.Window.ShowSettings(SettingsPage.Display);
         app.Settle();
 
@@ -838,7 +839,7 @@ public sealed class SettingsTests : IDisposable
         }
 
         Assert.False(app.Window.Settings.IsOpen);
-        Assert.Same(tempo, app.Window.FocusManager?.GetFocusedElement());
+        Assert.Same(mixer, app.Window.FocusManager?.GetFocusedElement());
     });
 
     [Theory]
@@ -909,10 +910,10 @@ public sealed class SettingsTests : IDisposable
         Assert.True(app.Find<SettingsView>("SettingsHost").IsKeyboardFocusWithin);
 
         app.Window.Settings.Close();
-        var tempo = app.Find<TextBox>("TempoBox");
-        Assert.True(tempo.Focus(NavigationMethod.Pointer));
+        var mixer = app.Find<Avalonia.Controls.Primitives.ToggleButton>("MixerButton");
+        Assert.True(mixer.Focus(NavigationMethod.Pointer));
         app.Settle();
-        Assert.Same(tempo, app.Window.FocusManager?.GetFocusedElement());
+        Assert.Same(mixer, app.Window.FocusManager?.GetFocusedElement());
     });
 
     [Fact]

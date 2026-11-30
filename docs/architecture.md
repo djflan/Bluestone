@@ -576,13 +576,38 @@ connections do.
 
 ### Workspace and Device Views
 
-The window is a semantic workspace (ADR 0036): a top bar; the arranger over a detail region of tabs (Device
-Views, mixer, piano roll, event list, MIDI monitor, messages), with the transport as that center column's footer;
+The window is a semantic workspace (ADR 0036): a top bar whose approved transport placement is one consolidated
+unit; the arranger over a detail region of tabs (Device Views, mixer, piano roll, event list, MIDI monitor, messages);
 a left and a right side region (inspector, Browser) of one fixed, equal width (`Width.SidePane`) running down to
 the status line; and the status line, whose ends hold the inspector and Browser toggles. There are no border rails
 (ADR 0036, 2026-11-29 note). `WorkspaceViewModel` owns the views and their placement (docked, collapsed,
-detached); the desktop layer reflects it and opens a `ViewWindow` per detached view. The transport stays one row:
-`MainWindow.FitTransport` moves the groups that don't fit, in a fixed order, into a **More** flyout and back.
+detached); the desktop layer reflects it and opens a `ViewWindow` per detached view.
+
+The transport contract ([issue #148](https://github.com/djflan/Bluestone/issues/148), ADR 0036's 2026-11-30
+supersession note) replaces the earlier footer/overflow placement. The selected direction is round 5 concept 03
+**"All lamps"**, using adaptive stress-test card 03's widths in the
+[saved handoff](transport-redesign/README.md). The unit must stay in one horizontal row with controls present:
+no wrapping, disappearing controls, or **More** flyout. Play/Stop shares one target; permanent locate lamps
+provide start/back-one-bar/forward-one-bar; Record and the Loop, metronome, Pre/count-in, and computer-keyboard
+mode lamps stay inside the unit. MIDI input is status-only. Record glows red during count-in/recording, and
+count-in position and beat indication are red. During count-in, elapsed-time text is replaced by the count-in label
+at normal width; compact width omits the label, and the tooltip retains elapsed time. Tempo and meter are stacked
+inside one edit target, opening labeled fields in a flyout. Transport flyouts follow their window-relative anchors
+across resizing and route editing keys through the same commit/cancel handling. Preserve loop-range and octave readouts, loop editing, full
+keyboard settings/readout, editing commits, shortcuts, focus/return behavior, and accessible names and states.
+Elapsed time may move to a tooltip at compact width, not controls. Surrounding top-bar and workspace behavior
+must remain intact.
+
+This is a Presentation/Desktop change: Presentation derives observable meter/beat and control state from
+existing playback state; Desktop owns composition, lamp visuals, adaptive sizing, and text fitting, using current
+theme and `Font.*` tokens and semantic buttons/toggles. Reuse existing transport, seek, and edit commands.
+Counter widths follow meter/layout bands through 16 beats, never the current beat, text length, playback state,
+or enabled modes; segments stretch or shorten within the box and extreme text shrinks rather than clipping or
+moving controls. No domain musical-time, engine scheduling/timing, project-format, or engine/plugin protocol
+change is part of this redesign. Presentation support beyond 16 beats and text beyond four-digit bars is
+deferred, not a musical-model clamp; project values must not be restricted or corrupted to fit the UI.
+Four-digit bars remain in the intended validation scope. Windows running-app validation at 1040/1440 DIP is
+complete; final user approval is pending. The selected mockup is not final application approval or a hardware/timing claim.
 
 ADR 0051 specifies Settings as a bounded, right-anchored, non-dockable popover over the visible workspace, not a
 `WorkspaceViewKind`. `SettingsViewModel` remains independent of its desktop host; the existing Audio, Plugins, and

@@ -2,10 +2,11 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Headless;
-using Avalonia.LogicalTree;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
@@ -24,7 +25,7 @@ namespace Bluestone.Tests.Ui;
 /// </summary>
 public sealed class TransportFadeTests
 {
-    public static TheoryData<string> Toggles => ["Play", "Record", "Loop", "Metronome", "Pre (count-in)", "Computer keyboard"];
+    public static TheoryData<string> Toggles => ["Loop", "Metronome", "Pre (count-in)"];
 
     [Theory]
     [MemberData(nameof(Toggles))]
@@ -84,14 +85,15 @@ public sealed class TransportFadeTests
     });
 
     [Fact]
-    public Task Stop_LitWhileStopped_FadesWhenPlaybackStarts() => HeadlessApp.RunAsync(async () =>
+    public Task PlayStopButton_UsesOneTarget_AndStopGlyphFadesWhenPlaybackStops() => HeadlessApp.RunAsync(async () =>
     {
         using var clock = new ManualLedClock();
         await using var app = await AppUnderTest.OpenAsync();
         Motion(fade: true, reduce: false);
-        var stop = AppUnderTest.Within<Button>(app.Find<Border>("TransportBar"), b => AutomationProperties.GetName(b) == "Stop");
-        var fade = FadeIn(stop);
-        AssertLit(fade);
+        var playStop = app.Find<ToggleButton>("PlayStopButton");
+        var fade = FadeIn(playStop);
+        Assert.Equal("Play", AutomationProperties.GetName(playStop));
+        AssertDark(fade);
 
         clock.Time = 1000;
         app.ViewModel.PlayPauseCommand.Execute(null);
@@ -101,14 +103,11 @@ public sealed class TransportFadeTests
             app.Settle();
             return app.ViewModel.IsPlaying;
         }, "playback to start");
-        Assert.True(fade.Children[0].IsVisible);
-        Assert.True(fade.Lamp.IsRunning);
-        clock.Frame(1030);
-        Assert.Equal(0.25, fade.Lamp.Level(0), 6);
-        clock.Frame(1060);
-        AssertDark(fade);
+        Assert.Equal("Stop", AutomationProperties.GetName(playStop));
+        AssertLit(fade);
+        Assert.False(fade.Lamp.IsRunning);
 
-        app.ViewModel.StopCommand.Execute(null);
+        app.ViewModel.PlayPauseCommand.Execute(null);
         await AppUnderTest.WaitUntilAsync(() =>
         {
             app.Playback.Engine.Pump();
@@ -116,7 +115,131 @@ public sealed class TransportFadeTests
             return !app.ViewModel.IsPlaying;
         }, "playback to stop");
         Assert.Equal(TransportState.Stopped, app.Playback.Engine.State);
+        Assert.Equal("Play", AutomationProperties.GetName(playStop));
+        Assert.True(fade.Lamp.IsRunning);
+        clock.Frame(1030);
+        Assert.Equal(0.25, fade.Lamp.Level(0), 6);
+        clock.Frame(1060);
+        AssertDark(fade);
+    });
+
+    [Fact]
+    public Task TransportButtons_FocusVisibleRing_Is2Px_WhenCheckedStylesAreActive() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+        var loop = app.Find<ToggleButton>("LoopButton");
+        var playStop = app.Find<ToggleButton>("PlayStopButton");
+        var settings = app.Find<ToggleButton>("SettingsButton");
+
+        static ContentPresenter Face(ToggleButton button) =>
+            Assert.Single(button.GetVisualDescendants().OfType<ContentPresenter>());
+
+        void FocusWithKeyboard(Control target)
+        {
+            for (var i = 0; i < 80 && !target.IsFocused; i++)
+            {
+                app.Press(Avalonia.Input.Key.Tab);
+            }
+
+            Assert.True(target.IsFocused, $"Expected keyboard Tab focus on {target.Name ?? target.GetType().Name}.");
+        }
+
+        // Checked mode button style + focus-visible override.
+        app.ViewModel.Loop.ToggleCommand.Execute(null);
+        app.Settle();
+        Assert.True(loop.IsChecked == true);
+        Assert.True(settings.Focus(NavigationMethod.Tab));
+        FocusWithKeyboard(loop);
+        app.Settle();
+        Assert.Contains(":focus-visible", loop.Classes);
+        Assert.Equal(new Thickness(2), Face(loop).BorderThickness);
+
+        // Checked Play/Stop style + focus-visible override.
+        app.ViewModel.PlayPauseCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Playback.Engine.Pump();
+            app.Settle();
+            return app.ViewModel.IsPlaying;
+        }, "playback to start for checked Play/Stop");
+        Assert.True(playStop.IsChecked == true);
+        Assert.True(settings.Focus(NavigationMethod.Tab));
+        FocusWithKeyboard(playStop);
+        app.Settle();
+        Assert.Contains(":focus-visible", playStop.Classes);
+        Assert.Equal(new Thickness(2), Face(playStop).BorderThickness);
+    });
+
+    [Fact]
+    public Task RecordButton_BindsToRecordLampDuringCountInAndRecording_WithRedLitGlyph() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+        Motion(fade: true, reduce: false);
+        app.ViewModel.AddTrackCommand.Execute(null);
+        app.ViewModel.Select(app.ViewModel.Tracks[0]);
+        app.Settle();
+        var record = app.Find<ToggleButton>("RecordButton");
+        var fade = FadeIn(record);
+        var red = (Color)Avalonia.Application.Current!.FindResource("Transport.RecordForegroundColor")!;
+
+        Assert.False(record.IsChecked == true);
+        AssertDark(fade);
+
+        await app.ViewModel.RecordCommand.ExecuteAsync(null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Playback.Engine.Pump();
+            app.Settle();
+            return app.ViewModel.IsCountingIn;
+        }, "count-in to start");
+        Assert.True(app.ViewModel.IsRecordLampLit);
+        Assert.True(record.IsChecked == true);
         AssertLit(fade);
+        Assert.Equal(red, ((ISolidColorBrush)((PathIcon)fade.Children[1]).Foreground!).Color);
+        var stopGlyph = (PathIcon)FadeIn(app.Find<ToggleButton>("PlayStopButton")).Children[1];
+        var neutralStop = (Color)Avalonia.Application.Current!.FindResource("Text.PrimaryColor")!;
+        Assert.Equal(neutralStop, ((ISolidColorBrush)stopGlyph.Foreground!).Color);
+
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Playback.Engine.Pump();
+            app.Settle();
+            return app.ViewModel.IsRecording && !app.ViewModel.IsCountingIn;
+        }, "recording after count-in");
+        Assert.True(app.ViewModel.IsRecordLampLit);
+        Assert.True(record.IsChecked == true);
+        AssertLit(fade);
+        Assert.Equal(red, ((ISolidColorBrush)((PathIcon)fade.Children[1]).Foreground!).Color);
+        Assert.Equal(neutralStop, ((ISolidColorBrush)stopGlyph.Foreground!).Color);
+
+        await app.ViewModel.RecordCommand.ExecuteAsync(null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Playback.Engine.Pump();
+            app.Settle();
+            return !app.ViewModel.IsRecordLampLit;
+        }, "record lamp to clear");
+        Assert.False(record.IsChecked == true);
+    });
+
+    [Fact]
+    public Task ComputerKeyboardToggle_FadesWhenToggled() => HeadlessApp.RunAsync(async () =>
+    {
+        using var clock = new ManualLedClock();
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance)));
+        Motion(fade: true, reduce: false);
+        var key = app.Find<ToggleButton>("ComputerKeyboardButton");
+        var fade = FadeIn(key);
+
+        key.IsChecked = true;
+        AssertLit(fade);
+        key.IsChecked = false;
+        Assert.True(fade.Lamp.IsRunning);
+        clock.Frame(30);
+        Assert.Equal(0.25, fade.Lamp.Level(0), 6);
+        clock.Frame(60);
+        AssertDark(fade);
     });
 
     [Fact]
@@ -189,22 +312,7 @@ public sealed class TransportFadeTests
 
     private static ToggleButton Toggle(AppUnderTest app, string name)
     {
-        var key = AppUnderTest.Within<ToggleButton>(app.Find<Border>("TransportBar"), b => AutomationProperties.GetName(b) == name);
-        if (name == "Computer keyboard")
-        {
-            // The app under test has no computer keyboard; give its transport group one, as the app does, in a window whose
-            // one-row transport has room for the keyboard (narrower ones move it into More).
-            app.Window.Width = 1440;
-            app.Window.Height = 900;
-            app.ViewModel.Workspace.Inspector.CollapseCommand.Execute(null);
-            var group = (Control)key.FindLogicalAncestorOfType<GutterPanel>()!.Parent!;
-            // Above the XAML binding, which re-reads the (absent) view-model keyboard if the group moves into the transport's More.
-            group.SetValue(StyledElement.DataContextProperty, new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance)), Avalonia.Data.BindingPriority.Animation);
-            app.Settle();
-            Assert.True(key.IsEffectivelyVisible);
-        }
-
-        return key;
+        return AppUnderTest.Within<ToggleButton>(app.Find<Border>("TransportBar"), b => AutomationProperties.GetName(b) == name);
     }
 
     private static LedFade FadeIn(Control key)

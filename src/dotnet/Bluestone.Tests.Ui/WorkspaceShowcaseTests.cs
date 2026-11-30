@@ -3,10 +3,12 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
 using Bluestone.Application.Sessions;
+using Bluestone.Desktop.Controls;
 using Bluestone.Desktop.Theme;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
@@ -68,6 +70,90 @@ public sealed class WorkspaceShowcaseTests
         return new PluginHostManager(new PluginHostOptions { DataDirectory = directory, RequestTimeout = TimeSpan.FromSeconds(15) });
     }
 
+    [Fact]
+    public Task TheTransport_IsConsolidatedInTheTopBar() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+        var topBar = app.Find<Border>("TopBar");
+        var transport = app.Find<Border>("TransportBar");
+
+        Assert.Contains(topBar, transport.GetVisualAncestors());
+    });
+
+    [Theory]
+    [InlineData(1040, 720)]
+    [InlineData(1440, 900)]
+    public Task TheTopBar_CentersTheTransportWithoutClippingUtilityControls(double width, double height) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+        app.Window.Width = width;
+        app.Window.Height = height;
+        app.Settle();
+
+        var topBar = app.Find<Border>("TopBar");
+        var transport = app.Find<Border>("TransportBar");
+        var settings = app.Find<Avalonia.Controls.Primitives.ToggleButton>("SettingsButton");
+        var panic = AppUnderTest.Within<Button>(topBar, button => AutomationProperties.GetName(button) == "Panic, silence all outputs");
+        var topBarRect = new Rect(app.InWindow(topBar, default), topBar.Bounds.Size);
+        var transportRect = new Rect(app.InWindow(transport, default), transport.Bounds.Size);
+        var settingsRect = new Rect(app.InWindow(settings, default), settings.Bounds.Size);
+        var panicRect = new Rect(app.InWindow(panic, default), panic.Bounds.Size);
+
+        Assert.InRange(Math.Abs(transportRect.Center.X - topBarRect.Center.X), 0, 16);
+        Assert.True(settingsRect.Right <= topBarRect.Right, $"Settings is clipped by the top bar: {settingsRect} vs {topBarRect}");
+        Assert.True(panicRect.Right <= topBarRect.Right, $"Panic is clipped by the top bar: {panicRect} vs {topBarRect}");
+        Assert.True(transportRect.Right <= settingsRect.Left, $"Transport overlaps settings: {transportRect} vs {settingsRect}");
+    });
+
+    [Theory]
+    [InlineData(1040, 4)]
+    [InlineData(1040, 16)]
+    [InlineData(1440, 4)]
+    [InlineData(1440, 16)]
+    public Task EveryTransportLampAndReadout_IsInsideTheFrame_AndKeepsTheApprovedArrangement(double width, int beats) => HeadlessApp.RunAsync(async () =>
+    {
+        var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance)) { Octave = -2 };
+        await using var app = await OpenSongAsync(keyboard: keyboard);
+        app.Window.Width = width;
+        app.ViewModel.CommitMeter($"{beats}/16");
+        app.ViewModel.OnFrame();
+        app.Settle();
+
+        var frame = app.Find<Border>("TransportBar");
+        var frameRect = InWindow(frame).Deflate(frame.BorderThickness);
+        var buttons = frame.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+        foreach (var control in frame.GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible && c.Bounds.Width > 0 && c.Bounds.Height > 0))
+        {
+            var rect = InWindow(control);
+            Assert.True(frameRect.Inflate(0.5).Contains(rect), $"{control.Name ?? control.GetType().Name} overflows transport frame: {rect} vs {frameRect}");
+        }
+
+        var counter = InWindow(app.Find<Border>("TransportCounter"));
+        var tempo = InWindow(app.Find<TextBlock>("TempoDisplay"));
+        var meter = InWindow(app.Find<TextBlock>("MeterDisplay"));
+        var loop = InWindow(app.Find<Button>("LoopRangeButton"));
+        var metronome = InWindow(AppUnderTest.Within<Button>(frame, b => AutomationProperties.GetName(b) == "Metronome"));
+        var pre = InWindow(app.Find<Button>("CountInButton"));
+        var keys = InWindow(app.Find<StackPanel>("KeysGroup"));
+        var midi = InWindow(app.Find<Control>("InputActivity"));
+
+        Assert.True(tempo.Center.Y < meter.Center.Y, "Tempo must be stacked above the time signature, as in the approved design.");
+        Assert.InRange(Math.Abs(tempo.Left - meter.Left), 0, 1);
+        Assert.True(counter.Right <= tempo.Left + 1);
+        Assert.True(tempo.Right <= loop.Left + 1);
+        Assert.True(loop.Right <= metronome.Left + 1);
+        Assert.True(metronome.Right <= pre.Left + 1);
+        Assert.True(pre.Right <= keys.Left + 1);
+        Assert.True(keys.Right <= midi.Left + 1, "The status-only MIDI lamp belongs after the keyboard chip, not before it.");
+        Assert.All(buttons, button =>
+        {
+            Assert.True(button.Bounds.Width >= 24 && button.Bounds.Height >= 24, $"{button.Name} target is {button.Bounds.Size}.");
+        });
+
+        Rect InWindow(Control control) => new Rect(control.Bounds.Size)
+            .TransformToAABB(control.TransformToVisual(app.Window) ?? throw new InvalidOperationException("Transport control is detached."));
+    });
+
     [Theory]
     [InlineData(1100, 720)]
     [InlineData(1280, 800)]
@@ -111,7 +197,7 @@ public sealed class WorkspaceShowcaseTests
     });
 
     [Fact]
-    public Task ResizingTheTransport_KeepsAFocusedTempoBox_FocusedAndItsText() => HeadlessApp.RunAsync(async () =>
+    public Task ResizingTheTransport_KeepsFocusedTempoAndMeterBoxes_FocusedAndTheirText() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await OpenSongAsync();
         app.Window.Width = 1920;
@@ -119,22 +205,86 @@ public sealed class WorkspaceShowcaseTests
         app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
         app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
         app.Settle();
-        var overflow = app.Find<StackPanel>("TransportOverflow");
         var row = app.Find<StackPanel>("TransportControls");
         var rowChildren = row.Children.ToList();
 
+        var editor = app.Find<Button>("TempoMeterButton");
+        Assert.True(editor.Focus(NavigationMethod.Tab));
+        app.Press(Key.Enter);
         var tempo = app.Find<TextBox>("TempoBox");
+        var meter = app.Find<TextBox>("MeterBox");
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Settle();
+            return tempo.IsFocused;
+        }, "tempo editor keyboard focus");
+        static void AssertFocusRing(TextBox box)
+        {
+            var borders = box.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "PART_BorderElement").ToList();
+            Assert.NotEmpty(borders);
+            Assert.Contains(borders, border => border.BorderThickness == new Thickness(2));
+        }
+        void AssertTempoMeterTargets()
+        {
+            Assert.True(tempo.Bounds.Width >= 24 && tempo.Bounds.Height >= 24, $"Tempo target is {tempo.Bounds.Size}.");
+            Assert.True(meter.Bounds.Width >= 24 && meter.Bounds.Height >= 24, $"Meter target is {meter.Bounds.Size}.");
+            var tempoRect = new Rect(app.InWindow(tempo, default), tempo.Bounds.Size);
+            var meterRect = new Rect(app.InWindow(meter, default), meter.Bounds.Size);
+            Assert.False(tempoRect.Intersects(meterRect), $"Tempo/Meter should not overlap: {tempoRect} vs {meterRect}");
+        }
+
+        AssertTempoMeterTargets();
+        app.Settle();
+        Assert.Contains(":focus-visible", tempo.Classes);
+        AssertFocusRing(tempo);
+        app.Press(Key.Tab);
+        app.Settle();
+        Assert.True(meter.IsFocused);
+        Assert.Contains(":focus-visible", meter.Classes);
+        AssertFocusRing(meter);
         app.Click(tempo);
         Assert.True(tempo.IsFocused);
         tempo.SelectAll();
         app.Type("97");
-
         app.Window.Width = 1040;
         app.Settle();
-        Assert.Empty(overflow.Children);
         Assert.Equal(rowChildren, row.Children.ToList());
+        AssertTempoMeterTargets();
         Assert.True(tempo.IsFocused, "resizing the transport should not detach the Tempo box being typed in");
         Assert.Equal("97", tempo.Text);
+        app.SaveFrame("transport-tempo-editor-compact");
+
+        app.Click(meter);
+        Assert.True(meter.IsFocused, $"Meter click lost focus after resizing; focused={app.Window.FocusManager?.GetFocusedElement()}, meter bounds={meter.Bounds}, root={TopLevel.GetTopLevel(meter)}.");
+        meter.SelectAll();
+        app.Type("7/8");
+        Assert.Equal("4/4", app.ViewModel.MeterText);
+        app.Window.Width = 1920;
+        app.Settle();
+        Assert.Equal(rowChildren, row.Children.ToList());
+        AssertTempoMeterTargets();
+        Assert.True(meter.IsFocused, "resizing the transport should keep the focused meter field");
+        Assert.Equal("7/8", meter.Text);
+        Assert.Equal("4/4", app.ViewModel.MeterText);
+        app.Press(Key.Escape);
+        Assert.Equal("4/4", app.ViewModel.MeterText);
+        Assert.Equal(new TimeSignature(4, 4), app.Session.Project.Sequence.MeterMap.SignatureAt(new Tick(0)));
+        Assert.True(editor.IsFocused);
+        Assert.Null(TopLevel.GetTopLevel(meter));
+
+        await app.OpenTempoEditorAsync();
+        app.Click(meter);
+        Assert.True(meter.IsFocused);
+        meter.SelectAll();
+        app.Type("7/8");
+        Assert.Equal("7/8", meter.Text);
+        app.Press(Key.Enter);
+        Assert.Equal(new TimeSignature(7, 8), app.Session.Project.Sequence.MeterMap.SignatureAt(new Tick(0)));
+        app.ViewModel.OnFrame();
+        app.Settle();
+        Assert.Equal("7/8", app.ViewModel.MeterText);
+        Assert.Equal("7/8", app.Find<TextBlock>("MeterDisplay").Text);
+        Assert.True(editor.IsFocused);
     });
 
     [Fact]
@@ -150,9 +300,9 @@ public sealed class WorkspaceShowcaseTests
 
         var keysGroup = app.Find<StackPanel>("KeysGroup");
         var toggle = AppUnderTest.Within<Avalonia.Controls.Primitives.ToggleButton>(keysGroup, button => AutomationProperties.GetName(button) == "Computer keyboard");
+        var readoutButton = app.Find<Button>("KeysReadoutButton");
         var readout = app.Find<Border>("KeysReadout");
         var row = app.Find<StackPanel>("TransportControls");
-        var overflow = app.Find<StackPanel>("TransportOverflow");
         var rowChildren = row.Children.ToList();
         Assert.Same(keyboard, keysGroup.DataContext);
         Assert.True(keysGroup.IsEffectivelyVisible);
@@ -166,8 +316,12 @@ public sealed class WorkspaceShowcaseTests
 
         void AssertReadout()
         {
-            Assert.Contains(readout.GetVisualDescendants().OfType<TextBlock>(), text => text.Classes.Contains("keysValue") && text.Text == keyboard.OctaveText);
-            Assert.Contains(readout.GetVisualDescendants().OfType<TextBlock>(), text => text.Classes.Contains("keysValue") && text.Text == keyboard.VelocityText);
+            app.Click(readoutButton);
+            app.Settle();
+            Assert.True(readout.IsEffectivelyVisible);
+            Assert.Equal("Computer keyboard octave and velocity", AutomationProperties.GetName(readout));
+            app.Press(Key.Escape);
+            app.Settle();
         }
 
         app.Click(toggle);
@@ -181,7 +335,6 @@ public sealed class WorkspaceShowcaseTests
         app.Window.Width = 1040;
         app.Settle();
         await app.SettleTransitionsAsync();
-        Assert.Empty(overflow.Children);
         Assert.Equal(rowChildren, row.Children.ToList());
         Assert.Same(keyboard, keysGroup.DataContext);
         Assert.True(keyboard.IsEnabled);
@@ -194,14 +347,13 @@ public sealed class WorkspaceShowcaseTests
         app.Window.Width = 1920;
         app.Settle();
         await app.SettleTransitionsAsync();
-        Assert.Empty(overflow.Children);
         Assert.Equal(rowChildren, row.Children.ToList());
         Assert.Same(keyboard, keysGroup.DataContext);
         AssertReadout();
     });
 
     [Fact]
-    public Task TheLoopFields_StayUsable_BetweenOpenPanes_At1440() => HeadlessApp.RunAsync(async () =>
+    public Task LoopRangeEditing_StaysUsableAndReturnsFocusToLoopRangeButton_WhenOpenedFromKeyboard() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await OpenSongAsync();
         app.Window.Width = 1440;
@@ -213,12 +365,21 @@ public sealed class WorkspaceShowcaseTests
         var bar = 4L * app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote;
         app.Session.Execute(LoopCommands.LoopRegion(new TickRange(new Tick(bar), new Tick(3 * bar))));
         app.Settle();
-        var start = app.Find<TextBox>("LoopStartBox");
-        var length = app.Find<TextBox>("LoopLengthBox");
-        Assert.True(start.IsEffectivelyVisible);
-        Assert.True(length.IsEffectivelyVisible);
-
-        // Typed into from the pointer, as a musician would, between the open panes.
+        var loopRange = app.Find<Button>("LoopRangeButton");
+        Assert.True(loopRange.Focus(NavigationMethod.Tab));
+        Assert.Contains(":focus-visible", loopRange.Classes);
+        app.Press(Key.Enter);
+        TextBox? TryFind(string name) => app.Window.GetVisualDescendants().OfType<TextBox>()
+            .FirstOrDefault(t => t.Name == name && t.IsEffectivelyVisible && TopLevel.GetTopLevel(t) is not null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Settle();
+            return TryFind("LoopStartBox") is not null && TryFind("LoopLengthBox") is not null;
+        }, "loop range flyout fields from keyboard");
+        TextBox Start() => TryFind("LoopStartBox") ?? throw new InvalidOperationException("LoopStartBox should be visible in the flyout.");
+        TextBox Length() => TryFind("LoopLengthBox") ?? throw new InvalidOperationException("LoopLengthBox should be visible in the flyout.");
+        var start = Start();
+        var length = Length();
         app.Click(start);
         Assert.True(start.IsFocused);
         start.Text = "5.1.000";
@@ -226,8 +387,291 @@ public sealed class WorkspaceShowcaseTests
         Assert.True(length.IsFocused);
         Assert.Equal(new TickRange(new Tick(4 * bar), new Tick(6 * bar)), app.Session.Project.Loop.Range);
         length.Text = "1.2.000";
+        app.Press(Key.Escape);
+        app.Settle();
+        Assert.True(loopRange.IsFocused);
+
+        app.Click(loopRange);
+        await app.SettleTransitionsAsync();
+        start = Start();
         app.Click(start);
+        Assert.Equal(bar * 2, app.Session.Project.Loop.Range!.Length.Value);
+        length = Length();
+        app.Click(length);
+        length.Text = "1.2.000";
+        app.Press(Key.Enter);
         Assert.Equal(bar * 3 / 2, app.Session.Project.Loop.Range!.Length.Value);
+        Assert.True(loopRange.IsFocused);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task TheTransport_StaysOneRowAndWithoutOverlap_At1040_WithSidePanesOpenOrClosed(bool panesOpen) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync(keyboard: new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance)));
+        app.Window.Width = 1040;
+        app.Window.Height = 640;
+        if (panesOpen)
+        {
+            app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+            app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        }
+        else
+        {
+            app.ViewModel.Workspace.Inspector.CollapseCommand.Execute(null);
+            app.ViewModel.Workspace.Browser.CollapseCommand.Execute(null);
+        }
+
+        app.Settle();
+        var transport = app.Find<Border>("TransportBar");
+        var row = app.Find<StackPanel>("TransportControls");
+        var topBar = app.Find<Border>("TopBar");
+        Assert.Contains(topBar, transport.GetVisualAncestors());
+        Assert.Equal(Avalonia.Layout.Orientation.Horizontal, row.Orientation);
+        Assert.InRange(row.Bounds.Height, 1, transport.Bounds.Height);
+
+        var controls = row.Children.OfType<Control>().Where(c => c.IsEffectivelyVisible).ToList();
+        Assert.NotEmpty(controls);
+        var rowRect = new Rect(app.InWindow(row, default), row.Bounds.Size);
+        var transportRect = new Rect(app.InWindow(transport, default), transport.Bounds.Size);
+        Assert.True(rowRect.Left >= transportRect.Left - 0.5 && rowRect.Right <= transportRect.Right + 0.5, $"row not contained horizontally by transport: {rowRect} vs {transportRect}");
+        Assert.True(rowRect.Top >= transportRect.Top - 0.5 && rowRect.Bottom <= transportRect.Bottom + 0.5, $"row not contained by transport: {rowRect} vs {transportRect}");
+        Assert.All(controls, control =>
+        {
+            var rect = new Rect(app.InWindow(control, default), control.Bounds.Size);
+            Assert.True(rect.Left >= rowRect.Left - 0.5 && rect.Right <= rowRect.Right + 0.5, $"{control.Name ?? control.GetType().Name} left row bounds: {rect} vs {rowRect}");
+            Assert.True(rect.Top >= rowRect.Top - 0.5 && rect.Bottom <= rowRect.Bottom + 0.5, $"{control.Name ?? control.GetType().Name} top/bottom left row bounds: {rect} vs {rowRect}");
+        });
+
+        for (var i = 1; i < controls.Count; i++)
+        {
+            var previous = new Rect(app.InWindow(controls[i - 1], default), controls[i - 1].Bounds.Size);
+            var current = new Rect(app.InWindow(controls[i], default), controls[i].Bounds.Size);
+            Assert.True(current.Left >= previous.Right - 0.5, $"overlap at index {i - 1} ({controls[i - 1].Name}) and {i} ({controls[i].Name}): {previous} / {current}");
+        }
+    });
+
+    [Theory]
+    [InlineData(1040, 4, 110)]
+    [InlineData(1040, 9, 128)]
+    [InlineData(1040, 13, 150)]
+    [InlineData(1040, 16, 150)]
+    [InlineData(1440, 4, 170)]
+    [InlineData(1440, 9, 188)]
+    [InlineData(1440, 13, 188)]
+    [InlineData(1440, 16, 188)]
+    public Task TransportCounter_UsesApprovedAdaptiveWidths_AndBeatSegmentsStretchThrough16(double width, int beats, double expectedCounterWidth) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        app.Window.Width = width;
+        app.Window.Height = 900;
+        app.ViewModel.CommitMeter($"{beats}/16");
+        app.ViewModel.SeekTo(0);
+        app.ViewModel.OnFrame();
+        app.Settle();
+
+        var counter = app.Find<Border>("TransportCounter");
+        Assert.Equal(expectedCounterWidth, counter.Bounds.Width, 0.5);
+
+        var segments = app.Find<ItemsControl>("BeatSegments")
+            .GetVisualDescendants()
+            .OfType<Border>()
+            .Where(b => b.Classes.Contains("beatSegment"))
+            .ToList();
+        var expectedSegments = Math.Min(16, beats);
+        Assert.Equal(expectedSegments, segments.Count);
+        Assert.True(segments.Count > 0);
+        var widths = segments.Select(s => s.Bounds.Width).ToList();
+        Assert.All(widths, segmentWidth => Assert.InRange(segmentWidth, 1, counter.Bounds.Width));
+        Assert.InRange(widths.Max() - widths.Min(), 0, 1.0);
+    });
+
+    [Theory]
+    [InlineData(1040)]
+    [InlineData(1440)]
+    public Task TransportStressValues_StayVisibleAndNonOverlapping_AtCompactAndNormalWidths(double width) => HeadlessApp.RunAsync(async () =>
+    {
+        var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
+        await using var app = await OpenSongAsync(keyboard: keyboard);
+        app.Window.Width = width;
+        app.Window.Height = width < 1280 ? 640 : 900;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.Settle();
+
+        var counter = app.Find<Border>("TransportCounter");
+        var position = app.Find<TextBlock>("PositionDisplay");
+        var time = app.Find<TextBlock>("TimeDisplay");
+        var tempo = app.Find<TextBlock>("TempoDisplay");
+        var meter = app.Find<TextBlock>("MeterDisplay");
+        var loopRange = app.Find<TextBlock>("LoopRangeText");
+        var loopRangeButton = app.Find<Button>("LoopRangeButton");
+        var keysReadoutButton = app.Find<Button>("KeysReadoutButton");
+        var keysReadout = app.Find<Border>("KeysReadout");
+        var keyboardButton = app.Find<Avalonia.Controls.Primitives.ToggleButton>("ComputerKeyboardButton");
+        var countInText = app.Find<TextBlock>("CountInText");
+        var timeFitBox = app.Find<Viewbox>("TimeFitBox");
+        var positionFitBox = position.GetVisualAncestors().OfType<Viewbox>().First();
+
+        void AssertReadoutFits(TextBlock readout, string expected, double minimumFontSize)
+        {
+            Assert.Equal(expected, readout.Text);
+            var fit = readout.GetVisualAncestors().OfType<Viewbox>().First();
+            var textRect = new Rect(readout.Bounds.Size).TransformToAABB(readout.TransformToVisual(app.Window)!.Value);
+            var fitRect = new Rect(app.InWindow(fit, default), fit.Bounds.Size);
+            Assert.True(fitRect.Inflate(0.5).Contains(textRect), $"'{expected}' leaves its fitted readout: {textRect} vs {fitRect}");
+            Assert.True(textRect.Height >= 8, $"'{expected}' shrank below a readable height: {textRect}");
+            var transform = readout.TransformToVisual(app.Window)!.Value;
+            var renderedFontSize = readout.FontSize * Math.Sqrt((transform.M11 * transform.M11) + (transform.M12 * transform.M12));
+            Assert.True(renderedFontSize >= minimumFontSize - 0.1, $"'{expected}' renders at {renderedFontSize:F2} DIP; minimum is {minimumFontSize}.");
+        }
+
+        var rows = new (string Position, string Time, string Tempo, string Meter, string Loop)[]
+        {
+            ("5.3.240", "0:09.480", "120.0", "4/4", "5-9"),
+            ("248.2.120", "9:52.480", "174.0", "4/4", "241-249"),
+            ("72.11.455", "3:14.062", "92.5", "15/16", "65-73"),
+            ("999.12.959", "125:43.250", "300.0", "12/8", "993-1001"),
+            ("1024.3.480", "34:08.000", "120.0", "4/4", "1017-1025"),
+            ("132.16.880", "4:51.770", "140.0", "16/16", "129-137"),
+            ("998.7.000", "125:41.500", "300.0", "12/8", "993-1001"),
+        };
+
+        var counterWidth = counter.Bounds.Width;
+        var barWidth = app.Find<Border>("TransportBar").Bounds.Width;
+        var index = 0;
+        keyboard.IsEnabled = true;
+        app.ViewModel.Loop.ToggleCommand.Execute(null);
+        foreach (var row in rows)
+        {
+            app.ViewModel.CommitMeter(row.Meter);
+            app.ViewModel.CommitTempo(row.Tempo);
+            keyboard.Octave = index is 1 or 3 or 6 ? -2 : index == 2 ? 8 : 3;
+            app.ViewModel.IsCountInEnabled = index == rows.Length - 1;
+            if (app.ViewModel.IsCountInEnabled)
+            {
+                app.ViewModel.CountInBars = 2;
+                await app.ViewModel.RecordCommand.ExecuteAsync(null);
+            }
+            else
+            {
+                app.ViewModel.PlayPauseCommand.Execute(null);
+            }
+
+            await AppUnderTest.WaitUntilAsync(() =>
+            {
+                app.Playback.Engine.Pump();
+                app.Settle();
+                return index == rows.Length - 1 ? app.ViewModel.IsCountingIn : app.ViewModel.IsPlaying;
+            }, "transport stress state to start");
+            Assert.Equal(index == rows.Length - 1, app.ViewModel.IsCountingIn);
+            app.ViewModel.OnFrame();
+            position.Text = row.Position;
+            time.Text = row.Time;
+            loopRange.Text = row.Loop;
+            app.Settle();
+
+            if (app.ViewModel.IsCountingIn)
+            {
+                var red = (Avalonia.Media.Color)Avalonia.Application.Current!.FindResource("Transport.RecordForegroundColor")!;
+                Assert.Contains("countingIn", app.Find<Border>("TransportBar").Classes);
+                Assert.Equal(red, Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(position.Foreground).Color);
+                Assert.Equal(red, Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(countInText.Foreground).Color);
+            }
+
+            var counterRect = new Rect(app.InWindow(counter, default), counter.Bounds.Size);
+            var positionRect = new Rect(app.InWindow(positionFitBox, default), positionFitBox.Bounds.Size);
+            var timeRect = new Rect(app.InWindow(timeFitBox, default), timeFitBox.Bounds.Size);
+            Assert.True(positionRect.Left >= counterRect.Left - 0.5 && positionRect.Right <= counterRect.Right + 0.5, $"position box outside counter: {positionRect} vs {counterRect}");
+            // Compact layout may hide elapsed time in favour of tooltip; normal keeps it visible in-row.
+            if (timeFitBox.IsEffectivelyVisible)
+            {
+                Assert.True(timeRect.Left >= counterRect.Left - 0.5 && timeRect.Right <= counterRect.Right + 0.5, $"time box outside counter: {timeRect} vs {counterRect}");
+                Assert.True(timeRect.Left >= positionRect.Right - 0.5, $"position/time overlap: {positionRect} / {timeRect}");
+                Assert.True(timeRect.Left - positionRect.Right <= 10, $"elapsed time must follow the position, as in the reference: {positionRect} / {timeRect}");
+            }
+
+            var preButton = app.Find<Avalonia.Controls.Primitives.ToggleButton>("CountInButton");
+            var preLamp = preButton.GetVisualDescendants().OfType<PathIcon>().Single(icon => icon.Classes.Contains("lit"));
+            var preRed = (Avalonia.Media.Color)Avalonia.Application.Current!.FindResource("Transport.RecordForegroundColor")!;
+            if (app.ViewModel.IsCountingIn)
+            {
+                Assert.Equal(preRed, Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(preLamp.Foreground).Color);
+            }
+
+            Assert.True(loopRangeButton.Bounds.Width > 0);
+            Assert.True(tempo.Bounds.Width > 0 && meter.Bounds.Width > 0);
+            AssertReadoutFits(tempo, row.Tempo, 13);
+            AssertReadoutFits(meter, row.Meter, 10);
+            AssertReadoutFits(position, row.Position, 13.5);
+            AssertReadoutFits(loopRange, row.Loop, 8.5);
+            var counterInset = (Thickness)Avalonia.Application.Current!.FindResource("Inset.TransportCounter")!;
+            var renderedPosition = new Rect(position.Bounds.Size).TransformToAABB(position.TransformToVisual(app.Window)!.Value);
+            Assert.Equal(counterRect.Left + counterInset.Left, renderedPosition.Left, 0.5);
+            if (timeFitBox.IsEffectivelyVisible)
+            {
+                AssertReadoutFits(time, row.Time, 9.5);
+            }
+
+            Assert.Equal(barWidth - counterWidth, app.Find<Border>("TransportBar").Bounds.Width - counter.Bounds.Width, 0.5);
+            app.SaveFrame($"transport-reference-{(int)width}-{index++}");
+            app.ViewModel.PlayPauseCommand.Execute(null);
+            await AppUnderTest.WaitUntilAsync(() =>
+            {
+                app.Playback.Engine.Pump();
+                app.Settle();
+                return !app.ViewModel.IsTransportRolling;
+            }, "transport stress state to stop");
+        }
+
+        // Explicit edge values from acceptance notes.
+        time.Text = "999:59.999";
+        loopRange.Text = "1000-1008";
+        position.Text = "1024.3.480";
+        app.Settle();
+        Assert.True(time.Bounds.Width > 0);
+        Assert.Equal("1000-1008", loopRange.Text);
+        Assert.StartsWith("1024.", position.Text, StringComparison.Ordinal);
+        AssertReadoutFits(loopRange, "1000-1008", 8.5);
+        AssertReadoutFits(position, "1024.3.480", 13.5);
+        if (timeFitBox.IsEffectivelyVisible)
+        {
+            AssertReadoutFits(time, "999:59.999", 9.5);
+        }
+
+        // Approved keys stress values remain readable in the compact readout.
+        keyboard.Octave = 3;
+        app.Settle();
+        Assert.Equal("C3", AppUnderTest.Within<TextBlock>(keysReadoutButton, _ => true).Text);
+        keyboard.Octave = -2;
+        app.Settle();
+        Assert.Equal("C-2", AppUnderTest.Within<TextBlock>(keysReadoutButton, _ => true).Text);
+        AssertReadoutFits(AppUnderTest.Within<TextBlock>(keysReadoutButton, _ => true), "C-2", 10);
+        keyboard.Octave = 8;
+        app.Settle();
+        Assert.Equal("C8", AppUnderTest.Within<TextBlock>(keysReadoutButton, _ => true).Text);
+
+        // Count-in indicator remains in the counter area and keyboard readout remains reachable.
+        app.ViewModel.IsCountInEnabled = true;
+        app.Settle();
+        var countInLamp = app.Find<Avalonia.Controls.Primitives.ToggleButton>("CountInButton").GetVisualDescendants().OfType<PathIcon>().Single(icon => icon.Classes.Contains("lit"));
+        var recordRed = (Avalonia.Media.Color)Avalonia.Application.Current!.FindResource("Transport.RecordForegroundColor")!;
+        Assert.NotEqual(recordRed, Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(countInLamp.Foreground).Color);
+        await app.ViewModel.RecordCommand.ExecuteAsync(null);
+        app.Playback.Engine.Pump();
+        app.ViewModel.OnFrame();
+        app.Settle();
+        Assert.True(app.ViewModel.IsCountingIn);
+        Assert.Equal(width >= 1280, countInText.IsEffectivelyVisible);
+        Assert.False(timeFitBox.IsEffectivelyVisible);
+
+        Assert.Equal("Computer keyboard", AutomationProperties.GetName(keyboardButton));
+        app.Click(keyboardButton);
+        app.Click(keysReadoutButton);
+        app.Settle();
+        Assert.True(keysReadout.IsEffectivelyVisible);
+        Assert.Equal("Computer keyboard octave and velocity", AutomationProperties.GetName(keysReadout));
     });
 
     [Theory]

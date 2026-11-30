@@ -1,6 +1,8 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Sessions;
 using Bluestone.Desktop.Controls;
@@ -161,23 +163,31 @@ public sealed class ArrangerLoopUiTests
         var bar = Bar(app);
         app.Session.Execute(LoopCommands.LoopRegion(new TickRange(new Tick(bar), new Tick(3 * bar))));
         app.Settle();
-        var start = app.Find<Avalonia.Controls.TextBox>("LoopStartBox");
-        var length = app.Find<Avalonia.Controls.TextBox>("LoopLengthBox");
+        app.Click(app.Find<Button>("LoopRangeButton"));
+        TextBox? TryFind(string name) => app.Window.GetVisualDescendants().OfType<TextBox>()
+            .FirstOrDefault(t => t.Name == name && t.IsEffectivelyVisible && TopLevel.GetTopLevel(t) is not null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Settle();
+            return TryFind("LoopStartBox") is not null && TryFind("LoopLengthBox") is not null;
+        }, "loop range fields to appear");
+        var start = TryFind("LoopStartBox") ?? throw new InvalidOperationException("LoopStartBox should be visible in the flyout.");
+        var length = TryFind("LoopLengthBox") ?? throw new InvalidOperationException("LoopLengthBox should be visible in the flyout.");
 
-        start.Focus();
+        app.Click(start);
         start.Text = "5.1.000";
-        length.Focus();
+        app.Click(length);
         app.Settle();
         Assert.Equal(new TickRange(new Tick(4 * bar), new Tick(6 * bar)), app.Session.Project.Loop.Range);
 
         length.Text = "1.2.000";
-        start.Focus();
+        app.Click(start);
         app.Settle();
         Assert.Equal((bar * 3 / 2), app.Session.Project.Loop.Range!.Length.Value);
 
-        length.Focus();
+        app.Click(length);
         length.Text = "nonsense";
-        start.Focus();
+        app.Click(start);
         app.Settle();
         Assert.Equal((bar * 3 / 2), app.Session.Project.Loop.Range!.Length.Value);
         Assert.Equal(app.ViewModel.Loop.LengthText, length.Text);

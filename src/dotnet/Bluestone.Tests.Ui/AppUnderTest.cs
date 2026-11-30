@@ -148,6 +148,17 @@ internal sealed class AppUnderTest : IAsyncDisposable
         Settle();
     }
 
+    public async Task OpenTempoEditorAsync()
+    {
+        Click(Find<Button>("TempoMeterButton"));
+        await WaitUntilAsync(() =>
+        {
+            Settle();
+            var field = Find<TextBox>("TempoBox");
+            return field.IsEffectivelyVisible && TopLevel.GetTopLevel(field) is not null && field.IsFocused;
+        }, "tempo and time-signature editor to open and focus tempo");
+    }
+
     /// <summary>Chooses <paramref name="menu"/> ▸ <paramref name="item"/> in the window's menu bar (Windows and Linux) with the mouse.</summary>
     public void ChooseFromMenu(string menu, string item)
     {

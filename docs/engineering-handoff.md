@@ -424,8 +424,24 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       existing search and category filters.
     - **Detached, full-screen Device View** with the chain stacked in rows and re-laid out (snapped) on resize: a
       council idea, not designed or built.
-    - **Transport in the top bar:** considered as an alternative to the center-column footer; the owner has not
-      decided, so the transport stays at the foot of the center column.
+    - **Adaptive top-bar transport ([issue #148](https://github.com/djflan/Bluestone/issues/148); active on
+      `team/adaptive-top-transport-resume`):** the user selected the Right option and round 5 concept 03 ("All lamps")
+      with adaptive stress-test card 03 sizing. The transport is in the top bar, with responsive counter sizing,
+      mode/status lamps, and preserved loop and keyboard interactions. The initial application captures were rejected;
+      the corrected version has the continuous recessed frame, reference-sized glyphs, stacked left-aligned tempo/meter,
+      shared loop/keyboard chips, and MIDI status last. Tempo/meter editing opens a labeled flyout; all transport
+      editors follow their anchors on resize and preserve commit/cancel and focus return.
+      Final local gates passed: Release solution build (zero warnings/errors), formatting, unit 2225 passed/7 skipped,
+      integration 197 passed/13 skipped, and UI 472 passed/6 skipped. Native Release captures at exact 1040/1440 DIP
+      cover stopped, playing, count-in, recording, and keyboard off/on, reviewed beside the approved reference.
+      All 14 stress rows have rendered coverage and measured font-size floors. Elapsed time follows the position,
+      loop and octave values sit beside their icons, MIDI status has no extra divider, enabled count-in is a cyan
+      lamp that turns red only while counting in, and counter/tempo digits use regular weight, as in the reference. The
+      fixed control allocation is 453 DIP, making the unit 1 DIP wider than the mockup to preserve readable loop text
+      and 24-DIP targets; approved counter widths are unchanged. Final user approval, PR readiness, and PR creation remain pending.
+      Screen-reader and cross-platform rendering have not been verified.
+      Support beyond 16 beat segments and bar numbers of five or more digits is deferred without clamping the musical
+      model. Physical MIDI, audio, and timing verification is outside this option and is not claimed.
     - **User-adjustable side-pane widths:** removed in favor of the fixed, equal `Width.SidePane` (240 DIP); saved
       `LeftExtent` and `RightExtent` values are still read and written but ignored.
 19. **F7 brand identity and animated splash (branch `agents/bluestone-f7-identity-redesign`), deferred or not built:**

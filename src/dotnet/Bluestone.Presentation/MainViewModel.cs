@@ -59,11 +59,13 @@ public sealed record MessageItem(MessageSeverity Severity, string Source, string
 public sealed class TransportBeatSegment : ObservableObject
 {
     private bool _isCurrent;
+    private bool _isPast;
 
-    internal TransportBeatSegment(int beatNumber, bool isCurrent)
+    internal TransportBeatSegment(int beatNumber, bool isCurrent, bool isPast)
     {
         BeatNumber = beatNumber;
         _isCurrent = isCurrent;
+        _isPast = isPast;
     }
 
     public int BeatNumber { get; }
@@ -74,7 +76,17 @@ public sealed class TransportBeatSegment : ObservableObject
         private set => SetProperty(ref _isCurrent, value);
     }
 
-    internal void SetCurrent(bool isCurrent) => IsCurrent = isCurrent;
+    public bool IsPast
+    {
+        get => _isPast;
+        private set => SetProperty(ref _isPast, value);
+    }
+
+    internal void SetPosition(bool isCurrent, bool isPast)
+    {
+        IsCurrent = isCurrent;
+        IsPast = isPast;
+    }
 }
 
 /// <summary>
@@ -521,6 +533,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public string WindowTitle => $"{ProjectName}{(IsDirty ? " — edited" : string.Empty)} · Bluestone";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText))]
     public partial bool IsPlaying { get; private set; }
 
     [ObservableProperty]
@@ -552,12 +565,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial string OutputsText { get; private set; } = string.Empty;
 
-    public string PlayButtonText => IsPlaying ? "Pause" : "Play";
+    public string PlayButtonText => IsTransportRolling ? "Stop" : "Play";
+
+    public bool IsTransportRolling => IsPlaying || IsRecording || IsCountingIn;
+
+    public bool IsRecordLampLit => IsRecording || IsCountingIn;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText))]
     public partial bool IsRecording { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText))]
     public partial bool IsCountingIn { get; private set; }
 
     /// <summary>True for a moment after MIDI input arrives, for the activity indicator.</summary>
@@ -894,7 +913,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         IsPlaying = engine.State == TransportState.Playing;
         IsCountingIn = engine.IsCountingIn;
         RefreshSignals(tick.Value, System.Diagnostics.Stopwatch.GetTimestamp());
-        OnPropertyChanged(nameof(PlayButtonText));
         IsRecording = _playback.Recorder.IsRecording;
         if (IsRecording && _playback.Recorder.RecordingTrack is { } recording)
         {
@@ -950,9 +968,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private static ObservableCollection<TransportBeatSegment> CreateTransportBeatSegments(int count, int currentBeat)
     {
         var segments = new ObservableCollection<TransportBeatSegment>();
-        for (var beat = 1; beat <= count; beat++)
+        for (var beat = 1; beat <= Math.Min(count, 16); beat++)
         {
-            segments.Add(new TransportBeatSegment(beat, beat == currentBeat));
+            segments.Add(new TransportBeatSegment(beat, beat == currentBeat, beat < currentBeat));
         }
 
         return segments;
@@ -960,7 +978,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void UpdateTransportBeatSegments(int count, int currentBeat)
     {
-        if (_transportBeatSegments.Count != count)
+        if (_transportBeatSegments.Count != Math.Min(count, 16))
         {
             _transportBeatSegments.Clear();
             foreach (var segment in CreateTransportBeatSegments(count, currentBeat))
@@ -973,7 +991,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         foreach (var segment in _transportBeatSegments)
         {
-            segment.SetCurrent(segment.BeatNumber == currentBeat);
+            segment.SetPosition(segment.BeatNumber == currentBeat, segment.BeatNumber < currentBeat);
         }
     }
 

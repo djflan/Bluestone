@@ -24,47 +24,274 @@
   <NativeMenuBar x:Name="MenuBar" DockPanel.Dock="Top" Background="{StaticResource Surface.Base}" />
   <Grid RowDefinitions="Auto,*,Auto">
 
-    <!-- Top bar (Machined): the project's name, then glyph tools in recessed gutters; settings and panic at the right. -->
-    <Border Grid.Row="0" Classes="bar topBar">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="14,0">
-        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,18,0">
-          <TextBlock Classes="projectTitle" Text="{Binding ProjectName}" />
-          <TextBlock Classes="projectState" Classes.dirty="{Binding IsDirty}" Text="edited" AutomationProperties.Name="Unsaved changes" />
-        </StackPanel>
-        <StackPanel x:Name="WorkspaceTools" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <controls:GutterPanel Classes="toolGutter">
-            <StackPanel Orientation="Horizontal">
-              <ToggleButton x:Name="MixerButton" Classes="tool glyph" IsChecked="{Binding Workspace.Mixer.IsDocked, Mode=OneWay}" Command="{Binding Workspace.Mixer.ToggleCommand}"
-                            ToolTip.Tip="Show or hide the track mixer (Enter to toggle)" AutomationProperties.Name="Mixer"
-                            AutomationProperties.HelpText="Press Enter to toggle.">
-                <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Mixer}" />
-                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Mixer}" />
-                </controls:LedFade>
-              </ToggleButton>
-              <ToggleButton x:Name="EditorsButton" Classes="tool glyph" IsChecked="{Binding IsEditorVisible}"
-                            ToolTip.Tip="Show or hide the detail region (Enter to toggle; P: piano roll, D: event list)" AutomationProperties.Name="Editors"
-                            AutomationProperties.HelpText="Press Enter to toggle. Shortcuts: P for piano roll, D for event list.">
-                <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.EditorPane}" />
-                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.EditorPane}" />
-                </controls:LedFade>
-              </ToggleButton>
-            </StackPanel>
-          </controls:GutterPanel>
-          <controls:GutterPanel Classes="toolGutter">
-            <StackPanel Orientation="Horizontal">
-              <Button Classes="tool" Command="{Binding UndoCommand}" ToolTip.Tip="Undo (Ctrl/Cmd+Z)" AutomationProperties.Name="Undo">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Undo}" />
-              </Button>
-              <Button Classes="tool" Command="{Binding RedoCommand}" ToolTip.Tip="Redo (Ctrl/Cmd+Shift+Z)" AutomationProperties.Name="Redo">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Redo}" />
-              </Button>
-            </StackPanel>
-          </controls:GutterPanel>
+    <!-- Top bar (Machined): project and workspace tools, the single-row adaptive transport, then settings and panic. -->
+    <Border x:Name="TopBar" Grid.Row="0" Classes="bar topBar">
+      <Grid ColumnDefinitions="*,Auto,*" Margin="14,0">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,18,0">
+            <TextBlock Classes="projectTitle" Text="{Binding ProjectName}" />
+            <TextBlock Classes="projectState" Classes.dirty="{Binding IsDirty}" Text="edited" AutomationProperties.Name="Unsaved changes" />
+          </StackPanel>
+          <StackPanel x:Name="WorkspaceTools" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <controls:GutterPanel Classes="toolGutter">
+              <StackPanel Orientation="Horizontal">
+                <ToggleButton x:Name="MixerButton" Classes="tool glyph" IsChecked="{Binding Workspace.Mixer.IsDocked, Mode=OneWay}" Command="{Binding Workspace.Mixer.ToggleCommand}"
+                              ToolTip.Tip="Show or hide the track mixer (Enter to toggle)" AutomationProperties.Name="Mixer"
+                              AutomationProperties.HelpText="Press Enter to toggle.">
+                  <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Mixer}" />
+                    <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Mixer}" />
+                  </controls:LedFade>
+                </ToggleButton>
+                <ToggleButton x:Name="EditorsButton" Classes="tool glyph" IsChecked="{Binding IsEditorVisible}"
+                              ToolTip.Tip="Show or hide the detail region (Enter to toggle; P: piano roll, D: event list)" AutomationProperties.Name="Editors"
+                              AutomationProperties.HelpText="Press Enter to toggle. Shortcuts: P for piano roll, D for event list.">
+                  <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.EditorPane}" />
+                    <PathIcon Classes="stroke lit" Data="{StaticResource Icon.EditorPane}" />
+                  </controls:LedFade>
+                </ToggleButton>
+              </StackPanel>
+            </controls:GutterPanel>
+            <controls:GutterPanel Classes="toolGutter">
+              <StackPanel Orientation="Horizontal">
+                <Button Classes="tool" Command="{Binding UndoCommand}" ToolTip.Tip="Undo (Ctrl/Cmd+Z)" AutomationProperties.Name="Undo">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Undo}" />
+                </Button>
+                <Button Classes="tool" Command="{Binding RedoCommand}" ToolTip.Tip="Redo (Ctrl/Cmd+Shift+Z)" AutomationProperties.Name="Redo">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Redo}" />
+                </Button>
+              </StackPanel>
+            </controls:GutterPanel>
+          </StackPanel>
         </StackPanel>
 
-        <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <Border x:Name="TransportBar" Grid.Column="1" Classes="transportBar" HorizontalAlignment="Center">
+          <StackPanel x:Name="TransportControls" Orientation="Horizontal" VerticalAlignment="Center" Classes="transportRow topTransportRow">
+            <StackPanel Classes="transportGroup playRecordGroup" Orientation="Horizontal" Spacing="3">
+              <ToggleButton x:Name="PlayStopButton" Classes="transportLamp playStop" Classes.recording="{Binding IsRecordLampLit}" IsChecked="{Binding IsTransportRolling, Mode=OneWay}" Command="{Binding PlayPauseCommand}"
+                            ToolTip.Tip="Play or stop (Space)" AutomationProperties.Name="{Binding PlayButtonText}">
+                <controls:LedFade IsLit="{Binding IsTransportRolling}">
+                  <PathIcon Classes="playIcon" Data="{StaticResource Icon.Play}" Width="9" Height="11" />
+                  <PathIcon Classes="lit stopIcon" Data="{StaticResource Icon.Stop}" Width="9" Height="9" />
+                </controls:LedFade>
+              </ToggleButton>
+              <ToggleButton x:Name="RecordButton" Classes="transportLamp record" IsChecked="{Binding IsRecordLampLit, Mode=OneWay}" Command="{Binding RecordCommand}"
+                            ToolTip.Tip="Record into the armed or selected track (R)" AutomationProperties.Name="Record">
+                <controls:LedFade IsLit="{Binding IsRecordLampLit}">
+                  <PathIcon Data="{StaticResource Icon.Record}" Width="8" Height="8" />
+                  <PathIcon Classes="lit" Data="{StaticResource Icon.Record}" Width="8" Height="8" />
+                </controls:LedFade>
+              </ToggleButton>
+            </StackPanel>
+
+            <Border Classes="transportRule" />
+
+            <StackPanel Classes="transportGroup locateGroup" Orientation="Horizontal" Spacing="2">
+              <Button Classes="transportLamp locate" Command="{Binding ReturnToStartCommand}" ToolTip.Tip="Go to start (Home)" AutomationProperties.Name="Go to start">
+                <PathIcon Data="{StaticResource Icon.Start}" Width="10" Height="10" />
+              </Button>
+              <Button Classes="transportLamp locate" Command="{Binding PreviousBarCommand}" ToolTip.Tip="Back one bar (,)" AutomationProperties.Name="Back one bar">
+                <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" Width="12" Height="12" />
+              </Button>
+              <Button Classes="transportLamp locate" Command="{Binding NextBarCommand}" ToolTip.Tip="Forward one bar (.)" AutomationProperties.Name="Forward one bar">
+                <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronRight}" Width="12" Height="12" />
+              </Button>
+            </StackPanel>
+
+            <Border Classes="transportRule" />
+
+            <Border x:Name="TransportCounter" Classes="transportCounter" ToolTip.Tip="{Binding TimeText, StringFormat='Elapsed time: {0}'}">
+              <Grid RowDefinitions="*,Auto" Margin="{StaticResource Inset.TransportCounter}">
+                <!-- Elapsed time (or count-in) follows the position, as in the approved reference; it shrinks first. -->
+                <DockPanel VerticalAlignment="Center">
+                  <Viewbox DockPanel.Dock="Left" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                    <TextBlock x:Name="PositionDisplay" Text="{Binding PositionText}" Classes="lcd position"
+                               AutomationProperties.Name="Position in bars, beats, and ticks" />
+                  </Viewbox>
+                  <Panel HorizontalAlignment="Left" Margin="8,0,0,0">
+                    <Viewbox x:Name="TimeFitBox" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                      <TextBlock x:Name="TimeDisplay" Text="{Binding TimeText}" Classes="lcd elapsed" AutomationProperties.Name="Elapsed time" />
+                    </Viewbox>
+                    <TextBlock x:Name="CountInText" Text="count-in" Classes="lcd elapsed countInText" HorizontalAlignment="Left"
+                               Classes.counting="{Binding IsCountingIn}" />
+                  </Panel>
+                </DockPanel>
+                <ItemsControl x:Name="BeatSegments" Grid.Row="1" ItemsSource="{Binding TransportBeatSegments}" Classes="beatSegments">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Rows="1" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TransportBeatSegment">
+                      <Border Classes="beatSegment" Classes.past="{Binding IsPast}" Classes.current="{Binding IsCurrent}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Grid>
+            </Border>
+
+            <Border Classes="transportRule" />
+
+            <Border x:Name="TempoWell" Classes="transportTempo">
+              <Button x:Name="TempoMeterButton" Classes="tempoMeter" ToolTip.Tip="Tempo and time signature. Press Enter to edit."
+                      AutomationProperties.Name="Tempo and time signature" AutomationProperties.HelpText="Press Enter to edit tempo and meter.">
+                <StackPanel VerticalAlignment="Center" Spacing="0" Margin="{StaticResource Inset.TransportTempo}">
+                  <Viewbox MaxWidth="{StaticResource Width.TransportTempoDisplay}" Height="{StaticResource Height.TransportTempoDisplay}"
+                           Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                    <TextBlock x:Name="TempoDisplay" Text="{Binding TempoText}" Classes="tempoValue" />
+                  </Viewbox>
+                  <Viewbox MaxWidth="{StaticResource Width.TransportMeterDisplay}" Height="{StaticResource Height.TransportMeterDisplay}"
+                           Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                    <TextBlock x:Name="MeterDisplay" Text="{Binding MeterText}" Classes="meterValue" />
+                  </Viewbox>
+                </StackPanel>
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" Opened="OnTempoMeterFlyoutOpened" Closed="OnTempoMeterFlyoutClosed">
+                    <Border Classes="tempoEditor">
+                      <StackPanel Spacing="{StaticResource Space.S}">
+                        <TextBlock Text="Tempo and time signature" Classes="dockTitle" />
+                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space.M}">
+                          <StackPanel Spacing="{StaticResource Space.XXS}">
+                            <TextBlock Text="Tempo (BPM)" Classes="fieldLabel" />
+                            <TextBox x:Name="TempoBox" Classes="lcd field" Text="{Binding TempoText, Mode=OneWay}" Width="{StaticResource Width.TransportTempoEditor}" MinHeight="{StaticResource Size.HitTarget}"
+                                     ToolTip.Tip="Tempo in BPM." AutomationProperties.Name="Tempo" />
+                          </StackPanel>
+                          <StackPanel Spacing="{StaticResource Space.XXS}">
+                            <TextBlock Text="Time signature" Classes="fieldLabel" />
+                            <TextBox x:Name="MeterBox" Classes="lcd field" Text="{Binding MeterText, Mode=OneWay}" Width="{StaticResource Width.TransportMeterEditor}" MinHeight="{StaticResource Size.HitTarget}"
+                                     ToolTip.Tip="Time signature, for example 3/4." AutomationProperties.Name="Time signature" />
+                          </StackPanel>
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+            </Border>
+
+            <Border Classes="transportRule" />
+
+            <StackPanel Classes="transportGroup modeGroup" Orientation="Horizontal" Spacing="2">
+              <Border Classes="transportChip loopChip" Classes.on="{Binding Loop.IsEnabled}">
+                <StackPanel Orientation="Horizontal" Spacing="0">
+                  <ToggleButton x:Name="LoopButton" Classes="mode chipLamp" IsChecked="{Binding Loop.IsEnabled, Mode=OneWay}" Command="{Binding Loop.ToggleCommand}"
+                                ToolTip.Tip="{Binding Loop.ToggleTip}" AutomationProperties.Name="Loop">
+                    <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
+                      <PathIcon Classes="stroke" Data="{StaticResource Icon.Cycle}" Width="15" Height="15" />
+                      <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Cycle}" Width="15" Height="15" />
+                    </controls:LedFade>
+                  </ToggleButton>
+                  <Button x:Name="LoopRangeButton" Classes="readout loopRange" ToolTip.Tip="Edit loop range"
+                          AutomationProperties.Name="{Binding Loop.RangeText, StringFormat='Loop range {0}; press Enter to edit'}">
+                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                      <TextBlock x:Name="LoopRangeText" Text="{Binding Loop.RangeText}" Classes="loopRangeText" />
+                    </Viewbox>
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedLeft" Opened="OnLoopRangeFlyoutOpened" Closed="OnLoopRangeFlyoutClosed">
+                        <Border Classes="loopEditor">
+                          <StackPanel Spacing="6">
+                            <TextBlock Text="Loop range" Classes="dockTitle" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <StackPanel Spacing="3">
+                                <TextBlock Text="Start (bar.beat.tick)" Classes="fieldLabel" />
+                                <TextBox x:Name="LoopStartBox" Classes="lcd field" Text="{Binding Loop.StartText, Mode=OneWay}" Width="112" PlaceholderText="–"
+                                         ToolTip.Tip="Loop start as bar.beat.tick. Type a position; the length stays." AutomationProperties.Name="Loop start" />
+                              </StackPanel>
+                              <StackPanel Spacing="3">
+                                <TextBlock Text="Length (bars.beats.ticks)" Classes="fieldLabel" />
+                                <TextBox x:Name="LoopLengthBox" Classes="lcd field" Text="{Binding Loop.LengthText, Mode=OneWay}" Width="132" PlaceholderText="–"
+                                         ToolTip.Tip="Loop length as bars.beats.ticks (or ticks with a t suffix). The start stays." AutomationProperties.Name="Loop length" />
+                              </StackPanel>
+                            </StackPanel>
+                          </StackPanel>
+                        </Border>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+              </Border>
+
+              <ToggleButton Classes="transportLamp mode compactLamp" IsChecked="{Binding IsMetronomeEnabled, Mode=OneWay}" Command="{Binding ToggleMetronomeCommand}"
+                            ToolTip.Tip="Metronome click (K)" AutomationProperties.Name="Metronome">
+                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Metronome}" Width="14" Height="14" />
+                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Metronome}" Width="14" Height="14" />
+                </controls:LedFade>
+              </ToggleButton>
+
+              <ToggleButton x:Name="CountInButton" Classes="transportLamp mode compactLamp" Classes.countingIn="{Binding IsCountingIn}"
+                            IsChecked="{Binding IsCountInEnabled, Mode=OneWay}" Command="{Binding ToggleCountInCommand}"
+                            ToolTip.Tip="Count in before recording" AutomationProperties.Name="Pre (count-in)">
+                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
+                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
+                </controls:LedFade>
+              </ToggleButton>
+
+              <Border Classes="transportChip keysChip" Classes.on="{Binding Keyboard.IsEnabled}">
+                <StackPanel x:Name="KeysGroup" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center"
+                            DataContext="{Binding Keyboard}" x:DataType="vm:ComputerKeyboardViewModel"
+                            IsEnabled="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <ToggleButton x:Name="ComputerKeyboardButton" Classes="mode chipLamp keys" IsChecked="{Binding IsEnabled, Mode=OneWay}" Command="{Binding ToggleCommand}"
+                                ToolTip.Tip="Computer keyboard (`): play notes from the keyboard. Z/X change octave; C/V change velocity."
+                                AutomationProperties.Name="Computer keyboard">
+                    <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
+                      <PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" Width="15" Height="15" />
+                      <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Keyboard}" Width="15" Height="15" />
+                    </controls:LedFade>
+                  </ToggleButton>
+                  <Button x:Name="KeysReadoutButton" Classes="readout octaveReadout" ToolTip.Tip="Computer keyboard octave and velocity; press Enter for the full readout"
+                          AutomationProperties.Name="{Binding OctaveText, StringFormat='Computer keyboard octave {0}'}">
+                    <Viewbox MaxWidth="{StaticResource Width.TransportOctaveDisplay}" Height="{StaticResource Height.TransportOctaveDisplay}"
+                             Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                      <TextBlock Text="{Binding OctaveText, FallbackValue=—, TargetNullValue=—}" Classes="octaveText" />
+                    </Viewbox>
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <Border x:Name="KeysReadout" Classes="keysReadout" Classes.on="{Binding IsEnabled}" AutomationProperties.Name="Computer keyboard octave and velocity">
+                          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsSounding}" VerticalAlignment="Center">
+                              <Ellipse Classes="keysActivity" />
+                              <Ellipse Classes="keysActivity on" />
+                            </controls:LedFade>
+                            <StackPanel VerticalAlignment="Center" ToolTip.Tip="MIDI channel of the armed or selected track">
+                              <TextBlock Text="{Binding ChannelText}" Classes="keysValue" MinWidth="14" />
+                              <TextBlock Text="CH" Classes="lcdLabel" />
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center" ToolTip.Tip="Octave of the A key (Z/X)">
+                              <TextBlock Text="{Binding OctaveText}" Classes="keysValue" MinWidth="26" />
+                              <TextBlock Text="OCT" Classes="lcdLabel" />
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center" Spacing="2" ToolTip.Tip="Velocity (C/V)">
+                              <TextBlock Text="{Binding VelocityText}" Classes="keysValue" />
+                              <ProgressBar Classes="keysMeter" Value="{Binding VelocityFraction}" />
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center" MinWidth="30">
+                              <TextBlock Text="{Binding LastNoteText}" Classes="keysValue" Foreground="{StaticResource Lcd.Text}" />
+                              <TextBlock Text="NOTE" Classes="lcdLabel" />
+                            </StackPanel>
+                          </StackPanel>
+                        </Border>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+              </Border>
+
+              <Border x:Name="InputActivity" Classes="inputActivity" Width="24" Height="24" VerticalAlignment="Center" ToolTip.Tip="MIDI input activity">
+                <controls:LedFade x:Name="InputActivityLamp" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding HasInputActivity}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="MIDI input activity">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.MidiInput}" Width="15" Height="15" />
+                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.MidiInput}" Width="15" Height="15" />
+                </controls:LedFade>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
           <controls:GutterPanel Classes="toolGutter">
             <StackPanel Orientation="Horizontal">
               <ToggleButton x:Name="SettingsButton" Classes="tool" Click="OnSettingsButtonClick"
@@ -82,14 +309,14 @@
     </Border>
 
     <!--
-      Workspace (ADR 0036): the inspector's region on the left, the Browser's on the right, and the arranger over the detail
-      region (Device Views and editors) in the middle, with the transport as its footer. Docked tools run the full height,
-      past the transport; a hidden one leaves no strip behind and comes back from the status bar's toggles or the View menu. Columns 0 and 4 are empty: no border rails.
+      Workspace (ADR 0036): the transport now lives in the top bar above the inspector, Browser, and center workspace.
+      Docked tools run from below that bar to the status line; a hidden one leaves no strip behind and comes back from
+      the status bar's toggles or the View menu. Columns 0 and 4 are empty: no border rails.
     -->
-    <Grid x:Name="WorkspaceGrid" Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" RowDefinitions="*,Auto">
+    <Grid x:Name="WorkspaceGrid" Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" RowDefinitions="*">
 
       <!-- Inspector -->
-      <Panel x:Name="InspectorDock" Grid.Column="1" Grid.RowSpan="2" Width="{StaticResource Width.SidePane}" IsVisible="{Binding IsInspectorVisible}" ZIndex="1">
+      <Panel x:Name="InspectorDock" Grid.Column="1" Width="{StaticResource Width.SidePane}" IsVisible="{Binding IsInspectorVisible}" ZIndex="1">
       <Border Classes="pane" BorderBrush="{StaticResource Line.Divider}" BorderThickness="0,0,1,0">
         <Grid RowDefinitions="Auto,*">
         <Border Classes="dockHeader">
@@ -575,183 +802,13 @@
         </Panel>
       </Grid>
 
-      <!--
-        Transport (Machined), the center column's footer: the side panes run past it down to the status line. It is always one row:
-        what doesn't fit moves, in order, into the More (⋯) flyout at its right end; it never wraps. The loop in its well first; then the time readout in its own inset well, one
-        recessed gutter of plain glyphs (lit aqua when on, record red), and tempo and signature wells; the click, input activity and keyboard last.
-      -->
-      <Border x:Name="TransportBar" Grid.Row="1" Grid.Column="2" Classes="bar transportBar">
-        <Grid x:Name="TransportFooter" ColumnDefinitions="*,Auto" Classes="transportFooter">
-        <StackPanel x:Name="TransportControls" Classes="transportRow">
-          <controls:RecessedWell x:Name="LoopWell" Classes="field loop">
-            <StackPanel x:Name="LoopFields" Classes.loopOff="{Binding !Loop.IsEnabled}">
-              <TextBlock Text="Loop" Classes="fieldLabel" />
-              <StackPanel Orientation="Horizontal" Spacing="4">
-                <TextBox x:Name="LoopStartBox" Classes="lcd field" Text="{Binding Loop.StartText, Mode=OneWay}" Width="58" PlaceholderText="–"
-                         ToolTip.Tip="Loop start as bar.beat.tick. Type a position; the length stays." AutomationProperties.Name="Loop start" />
-                <TextBlock Text="+" Classes="fieldValue dim" />
-                <TextBox x:Name="LoopLengthBox" Classes="lcd field" Text="{Binding Loop.LengthText, Mode=OneWay}" Width="58" PlaceholderText="–"
-                         ToolTip.Tip="Loop length as bars.beats.ticks (or ticks with a t suffix). The start stays." AutomationProperties.Name="Loop length" />
-              </StackPanel>
-            </StackPanel>
-          </controls:RecessedWell>
-
-          <!-- The time readout: position large, elapsed time under its label at the right. -->
-          <controls:RecessedWell Classes="timeWell" Radius="4">
-            <Grid ColumnDefinitions="Auto,Auto" VerticalAlignment="Center">
-              <TextBlock Text="{Binding PositionText}" Classes="lcd position" AutomationProperties.Name="Position in bars, beats, and ticks" />
-              <StackPanel Grid.Column="1" Margin="{StaticResource Inset.TimeWellGap}" VerticalAlignment="Center">
-                <TextBlock Text="Bars" Classes="fieldLabel" HorizontalAlignment="Right" />
-                <TextBlock Text="{Binding TimeText}" Classes="lcd elapsed" HorizontalAlignment="Right" AutomationProperties.Name="Elapsed time" />
-              </StackPanel>
-            </Grid>
-          </controls:RecessedWell>
-
-          <controls:GutterPanel Classes="transport">
-            <StackPanel Orientation="Horizontal">
-              <Button Command="{Binding PreviousBarCommand}" ToolTip.Tip="Back one bar (,)" AutomationProperties.Name="Rewind one bar">
-                <PathIcon Data="{StaticResource Icon.Rewind}" Width="14" Height="14" />
-              </Button>
-              <Button Command="{Binding NextBarCommand}" ToolTip.Tip="Forward one bar (.)" AutomationProperties.Name="Forward one bar">
-                <PathIcon Data="{StaticResource Icon.Forward}" Width="14" Height="14" />
-              </Button>
-              <Button Command="{Binding ReturnToStartCommand}" ToolTip.Tip="Go to start (Home)" AutomationProperties.Name="Go to start">
-                <PathIcon Data="{StaticResource Icon.Start}" Width="12" Height="12" />
-              </Button>
-              <Button Classes="stop" Classes.active="{Binding !IsPlaying}" Command="{Binding StopCommand}" ToolTip.Tip="Stop; press again to go to the start" AutomationProperties.Name="Stop">
-                <controls:LedFade IsLit="{Binding !IsPlaying}">
-                  <PathIcon Data="{StaticResource Icon.Stop}" Width="11" Height="11" />
-                  <PathIcon Classes="lit" Data="{StaticResource Icon.Stop}" Width="11" Height="11" />
-                </controls:LedFade>
-              </Button>
-              <ToggleButton Classes="play" IsChecked="{Binding IsPlaying, Mode=OneWay}" Command="{Binding PlayPauseCommand}" ToolTip.Tip="Play or stop (Space)" AutomationProperties.Name="{Binding PlayButtonText}">
-                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
-                  <PathIcon Data="{StaticResource Icon.Play}" Width="14" Height="14" />
-                  <PathIcon Classes="lit" Data="{StaticResource Icon.Play}" Width="14" Height="14" />
-                </controls:LedFade>
-              </ToggleButton>
-              <ToggleButton Classes="record" IsChecked="{Binding IsRecording, Mode=OneWay}" Command="{Binding RecordCommand}" ToolTip.Tip="Record into the armed or selected track (R)" AutomationProperties.Name="Record">
-                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
-                  <PathIcon Data="{StaticResource Icon.Record}" Width="13" Height="13" />
-                  <PathIcon Classes="lit" Data="{StaticResource Icon.Record}" Width="13" Height="13" />
-                </controls:LedFade>
-              </ToggleButton>
-              <ToggleButton x:Name="LoopButton" Classes="cycle" IsChecked="{Binding Loop.IsEnabled, Mode=OneWay}" Command="{Binding Loop.ToggleCommand}" ToolTip.Tip="{Binding Loop.ToggleTip}" AutomationProperties.Name="Loop">
-                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Cycle}" Width="17" Height="17" />
-                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Cycle}" Width="17" Height="17" />
-                </controls:LedFade>
-              </ToggleButton>
-            </StackPanel>
-          </controls:GutterPanel>
-
-          <!-- Tempo and signature: their values say what they are; the names are their tooltips and accessible names. -->
-          <controls:RecessedWell Classes="field">
-            <StackPanel VerticalAlignment="Center">
-              <TextBox x:Name="TempoBox" Classes="lcd field" Text="{Binding TempoText, Mode=OneWay}" Width="56"
-                       ToolTip.Tip="Tempo in BPM. Click to type a new tempo." AutomationProperties.Name="Tempo" />
-            </StackPanel>
-          </controls:RecessedWell>
-          <controls:RecessedWell x:Name="MeterWell" Classes="field">
-            <StackPanel VerticalAlignment="Center">
-              <TextBox x:Name="MeterBox" Classes="lcd field" Text="{Binding MeterText, Mode=OneWay}" Width="38"
-                       ToolTip.Tip="Time signature. Click to type, e.g. 3/4." AutomationProperties.Name="Time signature" />
-            </StackPanel>
-          </controls:RecessedWell>
-
-          <controls:GutterPanel x:Name="ModeGutter" Classes="transport">
-            <StackPanel Orientation="Horizontal">
-              <ToggleButton Classes="mode" IsChecked="{Binding IsMetronomeEnabled, Mode=OneWay}" Command="{Binding ToggleMetronomeCommand}" ToolTip.Tip="Metronome click (K)" AutomationProperties.Name="Metronome">
-                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Metronome}" Width="15" Height="15" />
-                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Metronome}" Width="15" Height="15" />
-                </controls:LedFade>
-              </ToggleButton>
-              <ToggleButton Classes="mode text" IsChecked="{Binding IsCountInEnabled, Mode=OneWay}" Command="{Binding ToggleCountInCommand}" ToolTip.Tip="Count in before recording" AutomationProperties.Name="Pre (count-in)">
-                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
-                  <TextBlock Text="Pre" />
-                  <TextBlock Classes="lit" Text="Pre" />
-                </controls:LedFade>
-              </ToggleButton>
-            </StackPanel>
-          </controls:GutterPanel>
-
-          <!-- MIDI input activity: the lamp lights while notes arrive. -->
-          <StackPanel x:Name="InputActivity" VerticalAlignment="Center" ToolTip.Tip="MIDI input activity">
-            <!-- Announced by name with its state (LedFade's peer: "Active" or "Idle"). -->
-            <controls:LedFade x:Name="InputActivityLamp" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding HasInputActivity}" HorizontalAlignment="Center"
-                              AutomationProperties.Name="MIDI input activity">
-              <Ellipse Width="7" Height="7" Fill="{StaticResource Transport.InputIdle}" />
-              <Ellipse Width="7" Height="7" Fill="{StaticResource Transport.InputActive}" />
-            </controls:LedFade>
-          </StackPanel>
-
-          <!-- Computer keyboard: play and record notes from the keyboard. -->
-          <StackPanel x:Name="KeysGroup" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                      DataContext="{Binding Keyboard}" x:DataType="vm:ComputerKeyboardViewModel"
-                      IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}">
-            <controls:GutterPanel Classes="transport">
-              <StackPanel Orientation="Horizontal">
-                <ToggleButton Classes="keys" IsChecked="{Binding IsEnabled, Mode=OneWay}" Command="{Binding ToggleCommand}"
-                              ToolTip.Tip="Computer keyboard (`): play notes with A–' (white) and W E T Y U O P (black). Z/X octave, C/V velocity."
-                              AutomationProperties.Name="Computer keyboard">
-                  <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
-                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" Width="16" Height="16" />
-                    <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Keyboard}" Width="16" Height="16" />
-                  </controls:LedFade>
-                </ToggleButton>
-              </StackPanel>
-            </controls:GutterPanel>
-            <Border x:Name="KeysReadout" Classes="keysReadout" Classes.on="{Binding IsEnabled}" AutomationProperties.Name="Computer keyboard octave and velocity">
-              <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsSounding}" VerticalAlignment="Center">
-                  <Ellipse Classes="keysActivity" />
-                  <Ellipse Classes="keysActivity on" />
-                </controls:LedFade>
-                <StackPanel VerticalAlignment="Center" ToolTip.Tip="MIDI channel of the armed or selected track">
-                  <TextBlock Text="{Binding ChannelText}" Classes="keysValue" MinWidth="14" />
-                  <TextBlock Text="CH" Classes="lcdLabel" />
-                </StackPanel>
-                <StackPanel VerticalAlignment="Center" ToolTip.Tip="Octave of the A key (Z/X)">
-                  <TextBlock Text="{Binding OctaveText}" Classes="keysValue" MinWidth="26" />
-                  <TextBlock Text="OCT" Classes="lcdLabel" />
-                </StackPanel>
-                <StackPanel VerticalAlignment="Center" Spacing="2" ToolTip.Tip="Velocity (C/V)">
-                  <TextBlock Text="{Binding VelocityText}" Classes="keysValue" />
-                  <ProgressBar Classes="keysMeter" Value="{Binding VelocityFraction}" />
-                </StackPanel>
-                <StackPanel VerticalAlignment="Center" MinWidth="30">
-                  <TextBlock Text="{Binding LastNoteText}" Classes="keysValue" Foreground="{StaticResource Lcd.Text}" />
-                  <TextBlock Text="NOTE" Classes="lcdLabel" />
-                </StackPanel>
-              </StackPanel>
-            </Border>
-          </StackPanel>
-        </StackPanel>
-
-        <!-- More: what doesn't fit the one row, in its original order, one keyboard-reachable step away. -->
-        <controls:GutterPanel x:Name="TransportMoreGutter" Grid.Column="1" Classes="transport" IsVisible="False">
-          <StackPanel Orientation="Horizontal">
-            <Button x:Name="TransportMore" Classes="more" ToolTip.Tip="More transport controls" AutomationProperties.Name="More transport controls">
-              <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" Width="16" Height="16" />
-              <Button.Flyout>
-                <Flyout Placement="TopEdgeAlignedRight" ShowMode="Standard" Opened="OnTransportMoreOpened" Closed="OnTransportMoreClosed">
-                  <StackPanel x:Name="TransportOverflow" Classes="transportRow overflow" />
-                </Flyout>
-              </Button.Flyout>
-            </Button>
-          </StackPanel>
-        </controls:GutterPanel>
-        </Grid>
-      </Border>
-
-      <!-- Settings sits above the unchanged workspace, anchored to the control bar's Settings button and clear of the transport. -->
+      <!-- Settings sits above the workspace, anchored to the top bar's Settings button and clear of the transport. -->
       <views:SettingsView x:Name="SettingsHost" Grid.ColumnSpan="5" ZIndex="2" IsVisible="False"
                           Width="{StaticResource Width.SettingsPopover}" MaxHeight="{StaticResource Height.SettingsPopover}"
                           HorizontalAlignment="Right" VerticalAlignment="Top" Margin="{StaticResource Inset.SettingsPopover}" />
 
       <!-- Browser -->
-      <Panel x:Name="BrowserDock" Grid.Column="3" Grid.RowSpan="2" Width="{StaticResource Width.SidePane}" IsVisible="{Binding Workspace.Browser.IsDocked}" ZIndex="1">
+      <Panel x:Name="BrowserDock" Grid.Column="3" Width="{StaticResource Width.SidePane}" IsVisible="{Binding Workspace.Browser.IsDocked}" ZIndex="1">
         <Border Classes="pane" BorderBrush="{StaticResource Line.Divider}" BorderThickness="1,0,0,0">
           <Grid RowDefinitions="Auto,*">
             <Border Classes="dockHeader">

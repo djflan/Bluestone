@@ -18,7 +18,21 @@ Without hardware, route tracks to **Bluestone Monitor** and open the MIDI monito
 
 ## The window
 
-The toolbar at the top holds undo, redo, Settings, and Panic. The status line's left and right ends show or hide the Inspector and Browser; the toolbar shows or hides the Mixer and editors. The transport bar sits at the foot of the center column, between the Inspector and Browser, which run down to the status line. It holds the loop start and length, the position and elapsed time, the transport buttons (back and forward one bar, go to start, stop, play, record, loop; Play, Loop, and the other toggles glow aqua while on, and Record is always a red dot), tempo and time signature, the metronome and **Pre** (count-in), the MIDI input light (a small unlabeled lamp that flashes when MIDI arrives; screen readers name it MIDI input activity), and the computer-keyboard button with its channel, octave, velocity, and last note. The Inspector and Browser have a fixed, equal width. The transport is always one row: when the center is too narrow, the controls that don't fit (the computer keyboard first, then the loop, the MIDI input light, the metronome and count-in, and the time signature) move, in their usual order, into **More** (⋯) at the row's right end, where they work as usual; play, stop, record, the position, and tempo always stay in the row. If a display forces the window below its minimum width and even **More** cannot fit, the side panes collapse as needed so the transport remains accessible. Each track header has square **M**, **S**, and record-arm keys.
+The top bar holds undo, redo, Settings, Panic, and the consolidated transport. The status line's left and right
+ends show or hide the Inspector and Browser; the top bar shows or hides the Mixer and editors. The transport stays
+in one row with no **More** flyout or controls that disappear at narrower widths. It holds go to start, back and
+forward one bar, Play/Stop in the same button, Record, the loop-range readout and loop mode, position and elapsed
+time, tempo and time signature, metronome and **Pre** (count-in), MIDI input activity, and the computer-keyboard
+mode and readout. A mode lamp stays lit while its mode is on; Record glows red during count-in and recording, and
+the position and beat indication turn red during count-in. MIDI input activity is status-only and flashes when MIDI
+arrives; screen readers name it "MIDI input activity." Tempo is stacked above the time signature: click that readout,
+or focus it and press Enter, to edit either value. Enter commits and Escape cancels the current field, then returns
+focus to the readout. During count-in, the elapsed-time text is replaced by the count-in label at normal width;
+compact width keeps the red position and beat indication. The tooltip still carries elapsed time. The loop range
+opens its own editor, with the same Enter/Escape behavior, and the keyboard settings
+and readout include channel, octave, velocity, and last note. At the narrowest width, elapsed time may move into a
+tooltip; the other controls remain present. The Inspector and Browser have a fixed, equal width and run down to the
+status line. Each track header has square **M**, **S**, and record-arm keys.
 
 Open **Settings** from the toolbar, the menu, or Ctrl/Cmd + ,. **Window ▸ Audio Settings…** and **Window ▸ Plugins…** open their pages directly.
 
@@ -101,7 +115,11 @@ The event list (D) shows every event on the track with editable position, channe
 
 ## Record MIDI
 
-Arm a track with its record key, or record into the selected track, then press R. From a stop, Bluestone begins recording, after a count-in when **Pre** is lit in the transport bar. With the metronome enabled, count-in and metronome beats are audio clicks routed through Master; keep audio running and Master audible to hear them. The metronome does not send MIDI. **Click while playing** enables ordinary clicks during playback outside recording. During playback, R punches in and out. Space stops and adds the take as one undo step.
+Arm a track with its record key, or record into the selected track, then press R. From a stop, Bluestone begins
+recording, after a count-in when **Pre** is lit in the top-bar transport. With the metronome enabled, count-in and
+metronome beats are audio clicks routed through Master; keep audio running and Master audible to hear them. The
+metronome does not send MIDI. **Click while playing** enables ordinary clicks during playback outside recording.
+During playback, R punches in and out. Space stops and adds the take as one undo step.
 
 Takes can merge with or replace existing material from **Recording ▸ Takes** in the inspector. With looping enabled, every pass is merged. MIDI thru plays the armed or selected track's output. External controllers can record on macOS (Core MIDI) and Windows (WinMM); MIDI input on Linux is not implemented yet. The computer keyboard works on every platform.
 
