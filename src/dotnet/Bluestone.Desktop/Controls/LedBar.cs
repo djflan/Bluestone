@@ -10,10 +10,9 @@ namespace Bluestone.Desktop.Controls;
 /// <see cref="LitBackground"/> face over it while <see cref="IsLit"/>. The lit face throws a physical LED's light
 /// (<see cref="LedLight"/>) in <see cref="LightColor"/> around its rounded shape, as the meters' and keys' LEDs do; going
 /// dark, face and light fade out together over <see cref="FadeDuration"/> on <see cref="LedMotion"/>'s clock, as a
-/// <see cref="LedFade"/> does (instantly with LED fade off or under Reduce motion). A <see cref="IsMomentary"/> bar
-/// flashes instead: it lights fully when it becomes lit and starts fading at once, even while it stays lit (with no fade
-/// to show the flash, it holds lit). The light
-/// follows the glow setting.
+/// <see cref="LedFade"/> does (instantly with LED fade off or under Reduce motion), smoothly rather than in an LED's steps.
+/// An <see cref="IsMomentary"/> bar flashes instead: it lights fully when it becomes lit and starts fading at once, even
+/// while it stays lit (with no fade to show the flash, it holds lit). The light follows the glow setting.
 /// </summary>
 public sealed class LedBar : Control, ILedAnimator
 {
@@ -36,7 +35,7 @@ public sealed class LedBar : Control, ILedAnimator
     public static readonly StyledProperty<bool> IsMomentaryProperty = AvaloniaProperty.Register<LedBar, bool>(nameof(IsMomentary));
 
     private readonly LedLevels _lamp;
-    private int _shownStep = -1;
+    private double _shownLevel = -1;
 
     static LedBar() => AffectsRender<LedBar>(BackgroundProperty, LitBackgroundProperty, CornerRadiusProperty, LightColorProperty, LightIntensityProperty);
 
@@ -113,10 +112,11 @@ public sealed class LedBar : Control, ILedAnimator
 
     private void Sync()
     {
-        var step = _lamp.Step(0);
-        if (step != _shownStep)
+        // The exact level, not the LED's quantized step: a long fade in a few steps reads as choppy.
+        var level = _lamp.Level(0);
+        if (level != _shownLevel)
         {
-            _shownStep = step;
+            _shownLevel = level;
             InvalidateVisual();
         }
     }
@@ -124,7 +124,7 @@ public sealed class LedBar : Control, ILedAnimator
     public override void Render(DrawingContext context)
     {
         DrawnLight = null;
-        var level = _lamp.Step(0) / (double)LedLevels.Steps;
+        var level = _lamp.Level(0);
         if (level > 0 && LightColor.A != 0 && Bounds.Width > 0 && Bounds.Height > 0)
         {
             // Whole-pixel sizes, so a resizing counter reuses a handful of baked lights instead of one per width.

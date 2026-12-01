@@ -1118,9 +1118,9 @@
     <Setter Property="Margin" Value="0,1,0,0" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
-  <!-- While the transport rolls, a beat lamp flashes as its beat hits and fades out over Motion.BeatFade straight away,
-       a trail behind the count rather than a held bar; stopped, the current beat holds lit to show the position. The lit
-       face and light keep their color while fading, so it isn't per state. -->
+  <!-- The current beat's lamp holds lit; once the count moves on it fades out over three beats (the view model's
+       TransportBeatTrail), leaving a comet-like trail behind the count. The lit face and light keep their color while
+       fading, so it isn't per state. -->
   <Style Selector="controls|LedBar.beatSegment">
     <Setter Property="Margin" Value="1,0" />
     <Setter Property="CornerRadius" Value="{StaticResource Radius.Round}" />
@@ -1128,14 +1128,10 @@
     <Setter Property="LitBackground" Value="{StaticResource Transport.PlayForeground}" />
     <Setter Property="LightColor" Value="{DynamicResource Transport.PlayForegroundColor}" />
     <Setter Property="LightIntensity" Value="{StaticResource Transport.BeatLight}" />
-    <Setter Property="FadeDuration" Value="{StaticResource Motion.BeatFade}" />
   </Style>
   <Style Selector="Border.transportBar.countingIn TextBlock.lcd.position,
                    Border.transportBar.countingIn TextBlock.countInText">
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
-  </Style>
-  <Style Selector="Border.transportBar.rolling controls|LedBar.beatSegment">
-    <Setter Property="IsMomentary" Value="True" />
   </Style>
   <Style Selector="Border.transportBar.countingIn controls|LedBar.beatSegment">
     <Setter Property="LitBackground" Value="{StaticResource Transport.RecordForeground}" />

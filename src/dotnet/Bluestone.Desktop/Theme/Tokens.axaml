@@ -638,6 +638,4 @@
   <sys:TimeSpan x:Key="Motion.ActionFlash">0:0:0.3</sys:TimeSpan>
   <!-- How long the Panic lamp takes to fade after it fires: long enough to confirm it went out even under stress. -->
   <sys:TimeSpan x:Key="Motion.PanicFlash">0:0:0.6</sys:TimeSpan>
-  <!-- How long a transport beat lamp takes to fade after its beat: a trail shorter than a beat at most tempos. -->
-  <sys:TimeSpan x:Key="Motion.BeatFade">0:0:0.45</sys:TimeSpan>
 </ResourceDictionary>

@@ -175,9 +175,12 @@ Lit things behave like real light, restrained and purposeful.
   - **Lamps.** Every transport control is a lamp button: no frame, fill, or outline at rest or when lit. The glyph is
     the lamp, lighting in its state color when on and throwing the same LED light as the meters and keys
     (`Theme/LedLight.cs`: spill and bloom, baked in the glyph's own shape, fading with it; `Lamp.LineLight` for line
-    glyphs, `Lamp.SolidLight` for solid ones). Beat bars light the same way (`Transport.BeatLight`). While the
-    transport rolls, each bar flashes as its beat hits and fades straight away over `Motion.BeatFade` (`LedBar.IsMomentary`;
-    instantly with LED fade off or under Reduce motion); when stopped, the current beat's bar holds lit to show the position. Hover and press give a soft fill, and keyboard focus
+    glyphs, `Lamp.SolidLight` for solid ones). Beat bars light the same way (`Transport.BeatLight`) and fade smoothly
+    rather than in an LED's eight steps. Settings ▸ Display ▸ **Beat lamps** picks how they follow the count
+    (`MainViewModel.TransportBeatFade`). **Trail** (the default): the current beat's bar holds lit, and once the count moves
+    on it fades over three beats at the tempo, a comet-like trail of dimming bars. **Flash**: while rolling, each bar
+    flashes as its beat hits and fades over 0.45 s; stopped, the current beat holds lit. Both are instant with LED fade off
+    or under Reduce motion, when a flashing bar simply holds lit for its beat. Hover and press give a soft fill, and keyboard focus
     keeps its ring. Play becomes Stop in the same target while playing, recording, or counting in. Record glows red during
     count-in and recording. Go to start sits just left of Play; it and back and forward one bar are permanent momentary lamps:
     hover brightens the glyph, and a press lights it, holding a moment after release (`Motion.ActionFlash`) so even a

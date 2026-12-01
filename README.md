@@ -13,6 +13,12 @@
 
 <p align="center"><b>A device-centric digital audio workstation built for tight timing and accuracy.</b></p>
 
+<p align="center">
+  <img src="docs/images/readme/device-view-wip.png" alt="A device chain in Bluestone's new device view">
+  <br>
+  <sub><i>Bluestone's new device view (WIP)</i></sub>
+</p>
+
 Bluestone is a modern, open-source digital audio workstation. It brings hardware instruments, software instruments, effects, and note processors into one modular environment without making musicians work like routing engineers. Bluestone on its own is meant to be a complete virtual studio; plugins and hardware join it as peers.
 
 Bluestone combines deep, flexible signal flow with clear, approachable workflows. Its interface is designed as a cohesive professional product: fresh, responsive, musically focused, and consistent across every feature. It looks and behaves like well-made studio hardware, machined and precision milled: quiet slate surfaces, keys and meters cut cleanly into them, and light only where something is actually happening ([design language](docs/design-language.md)).

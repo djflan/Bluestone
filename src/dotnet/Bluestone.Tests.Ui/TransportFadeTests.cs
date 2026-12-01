@@ -323,72 +323,59 @@ public sealed class TransportFadeTests
         }
     });
 
-    // While the transport rolls, each beat bar flashes as its beat hits and fades out over Motion.BeatFade at once, even
-    // while its beat is still current; stopped, the current beat's bar holds lit to show the position.
+    // The current beat's bar holds lit; once the count moves on, a bar fades out over three beats at the tempo, so the
+    // count leaves a trail of dimming bars behind it.
     [Fact]
-    public Task BeatBars_FlashOnTheirBeatWhileRolling_AndHoldTheCurrentBeatWhenStopped() => HeadlessApp.RunAsync(async () =>
+    public Task BeatBars_HoldTheCurrentBeat_AndLeaveAThreeBeatTrail() => HeadlessApp.RunAsync(async () =>
     {
         using var clock = new ManualLedClock();
         await using var app = await AppUnderTest.OpenAsync();
         Motion(fade: true, reduce: false);
-        var transport = app.Find<Border>("TransportBar");
         LedBar[] Bars() => [.. app.Find<ItemsControl>("BeatSegments").GetVisualDescendants().OfType<LedBar>()];
+        var beat = app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote;
+        void SeekBeat(int index)
+        {
+            app.ViewModel.SeekTo(index * beat);
+            app.ViewModel.OnFrame();
+            app.Settle();
+        }
+
         Assert.Equal([true, false, false, false], Bars().Select(b => b.IsLit));
         var first = Bars()[0];
         var second = Bars()[1];
-        Assert.Equal(TimeSpan.FromMilliseconds(450), first.FadeDuration);
-        Assert.All(Bars(), bar => Assert.False(bar.IsMomentary));
+        Assert.All(Bars(), bar => Assert.Equal(TimeSpan.FromMilliseconds(1500), bar.FadeDuration));
         clock.Time = 500;
         clock.Frame(1000);
         Assert.Equal(1, first.Lamp.Level(0), 6);
 
-        // The rolling state is applied directly so the beat stays put while the LED clock moves.
         clock.Time = 1000;
-        transport.Classes.Add("rolling");
-        app.Settle();
-        Assert.All(Bars(), bar => Assert.True(bar.IsMomentary));
-        Assert.True(first.IsLit);
-        Assert.Equal(1, first.Lamp.Level(0), 6);
-        clock.Frame(1225);
+        SeekBeat(1);
+        clock.Time = 1500;
+        SeekBeat(2);
+        clock.Frame(1500);
+        Assert.Equal([false, false, true, false], Bars().Select(b => b.IsLit));
+        Assert.Equal(1, Bars()[2].Lamp.Level(0), 6);
+        Assert.True(second.Lamp.Level(0) > first.Lamp.Level(0), "The trail should dim with age.");
         Assert.InRange(first.Lamp.Level(0), 0.05, 0.95);
-        clock.Frame(1450);
-        Assert.True(first.IsLit, "The beat is still current; its bar faded anyway.");
+        clock.Frame(2500);
         Assert.Equal(0, first.Lamp.Level(0), 6);
-
-        clock.Time = 2000;
-        app.ViewModel.SeekTo(app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote);
-        app.ViewModel.OnFrame();
-        app.Settle();
-        Assert.Equal([false, true, false, false], Bars().Select(b => b.IsLit));
-        Assert.Equal(1, second.Lamp.Level(0), 6);
-        Assert.Equal(0, first.Lamp.Level(0), 6);
-        clock.Frame(2450);
-        Assert.Equal(0, second.Lamp.Level(0), 6);
-
-        transport.Classes.Remove("rolling");
-        app.Settle();
+        Assert.InRange(second.Lamp.Level(0), 0.01, 0.5);
         clock.Frame(3000);
-        Assert.Equal(1, second.Lamp.Level(0), 6);
+        Assert.Equal(0, second.Lamp.Level(0), 6);
+        Assert.Equal(1, Bars()[2].Lamp.Level(0), 6);
 
-        // With no fade to show a flash (LED fade off or Reduce motion), a rolling bar holds lit rather than never showing.
-        Motion(fade: true, reduce: true);
-        transport.Classes.Add("rolling");
-        app.Settle();
-        clock.Time = 4000;
-        app.ViewModel.SeekTo(2 * app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote);
+        // The trail stays three beats long at any tempo.
+        app.ViewModel.CommitTempo("60");
         app.ViewModel.OnFrame();
         app.Settle();
-        var third = Bars()[2];
-        Assert.True(third.IsMomentary);
-        Assert.Equal(1, third.Lamp.Level(0), 6);
-        clock.Frame(5000);
-        Assert.Equal(1, third.Lamp.Level(0), 6);
-        Assert.Equal(0, second.Lamp.Level(0), 6);
-        transport.Classes.Remove("rolling");
-        Motion(fade: true, reduce: false);
-        app.Settle();
+        Assert.All(Bars(), bar => Assert.Equal(TimeSpan.FromMilliseconds(3000), bar.FadeDuration));
 
-        // Playing really does set the rolling state, and stopping clears it.
+        // Flash (Settings ▸ Display ▸ Beat lamps): while rolling, each bar flashes on its beat and fades at once.
+        app.ViewModel.Display.BeatLamps = BeatLampStyle.Flash;
+        app.Settle();
+        Assert.All(Bars(), bar => Assert.Equal(MainViewModel.TransportBeatFlashFade, bar.FadeDuration));
+        Assert.All(Bars(), bar => Assert.False(bar.IsMomentary));
+        clock.Time = 10_000;
         app.ViewModel.PlayPauseCommand.Execute(null);
         await AppUnderTest.WaitUntilAsync(() =>
         {
@@ -396,8 +383,10 @@ public sealed class TransportFadeTests
             app.Settle();
             return app.ViewModel.IsTransportRolling;
         }, "playback to start");
-        Assert.Contains("rolling", transport.Classes);
         Assert.All(Bars(), bar => Assert.True(bar.IsMomentary));
+        clock.Frame(10_450);
+        var current = Assert.Single(Bars(), bar => bar.IsLit);
+        Assert.Equal(0, current.Lamp.Level(0), 6);
         app.ViewModel.PlayPauseCommand.Execute(null);
         await AppUnderTest.WaitUntilAsync(() =>
         {
@@ -405,9 +394,9 @@ public sealed class TransportFadeTests
             app.Settle();
             return !app.ViewModel.IsTransportRolling;
         }, "playback to stop");
-        Assert.DoesNotContain("rolling", transport.Classes);
         Assert.All(Bars(), bar => Assert.False(bar.IsMomentary));
     });
+
     // Go to start sits just left of Play; a click lights it at once and it holds the light a moment after release.
     [Fact]
     public Task GoToStart_SitsLeftOfPlay_AndFlashesLitWhenClicked() => HeadlessApp.RunAsync(async () =>

@@ -127,6 +127,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _monitor = monitor;
         TransportBeatSegments = new ReadOnlyObservableCollection<TransportBeatSegment>(_transportBeatSegments);
+        Display.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DisplayViewModel.BeatLamps))
+            {
+                UpdateTransportBeatFade();
+                OnPropertyChanged(nameof(TransportBeatsFlash));
+            }
+        };
         Project = session.Project;
         Selection = new SelectionViewModel(this);
         Browser = new BrowserViewModel(this);
@@ -533,7 +541,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public string WindowTitle => $"{ProjectName}{(IsDirty ? " — edited" : string.Empty)} · Bluestone";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText))]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash))]
     public partial bool IsPlaying { get; private set; }
 
     [ObservableProperty]
@@ -546,6 +554,27 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public partial int TransportCurrentBeat { get; private set; } = 1;
 
     public ReadOnlyObservableCollection<TransportBeatSegment> TransportBeatSegments { get; }
+
+    /// <summary>How many beats a passed beat lamp takes to fade out in <see cref="BeatLampStyle.Trail"/>.</summary>
+    public const int TransportBeatTrailBeats = 3;
+
+    /// <summary>How long a beat lamp takes to fade after its flash in <see cref="BeatLampStyle.Flash"/>.</summary>
+    public static readonly TimeSpan TransportBeatFlashFade = TimeSpan.FromMilliseconds(450);
+
+    private TimeSpan _transportBeatLength = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// How long a beat lamp takes to fade out: <see cref="TransportBeatTrailBeats"/> beats at the tempo and meter under the
+    /// playhead for a trail, or <see cref="TransportBeatFlashFade"/> for a flash.
+    /// </summary>
+    [ObservableProperty]
+    public partial TimeSpan TransportBeatFade { get; private set; } = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>Whether a beat lamp flashes on its beat and fades at once (Flash while rolling) rather than holding lit.</summary>
+    public bool TransportBeatsFlash => Display.BeatLamps == BeatLampStyle.Flash && IsTransportRolling;
+
+    private void UpdateTransportBeatFade() =>
+        TransportBeatFade = Display.BeatLamps == BeatLampStyle.Flash ? TransportBeatFlashFade : _transportBeatLength * TransportBeatTrailBeats;
 
     [ObservableProperty]
     public partial string PositionText { get; private set; } = "1.1.000";
@@ -572,11 +601,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public bool IsRecordLampLit => IsRecording || IsCountingIn;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText))]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash))]
     public partial bool IsRecording { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText))]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash))]
     public partial bool IsCountingIn { get; private set; }
 
     /// <summary>True for a moment after MIDI input arrives, for the activity indicator.</summary>
@@ -948,8 +977,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         TransportCurrentBeat = barBeat.Beat;
         UpdateTransportBeatSegments(meter.Numerator, barBeat.Beat);
         TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));
-        TempoText = Formatting.Tempo(sequence.TempoMap.TempoAt(tick));
+        var tempo = sequence.TempoMap.TempoAt(tick);
+        TempoText = Formatting.Tempo(tempo);
         MeterText = meter.ToString();
+        if (meter.TryGetTicksPerBeat(sequence.TempoMap.Ppqn, out var ticksPerBeat))
+        {
+            _transportBeatLength = TimeSpan.FromMicroseconds(
+                (double)tempo.MicrosecondsPerQuarterNote * ticksPerBeat.Value / sequence.TempoMap.Ppqn.TicksPerQuarterNote);
+            UpdateTransportBeatFade();
+        }
 
         var stats = engine.SnapshotStatistics();
         TimingText = stats.Dispatched == 0
