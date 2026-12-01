@@ -456,8 +456,8 @@ public sealed class SettingsTests : IDisposable
         Assert.False(hostBounds.Intersects(transportBounds), $"Settings {hostBounds} should not obstruct top-bar transport {transportBounds}.");
         Assert.True(hostBounds.Top >= transportBounds.Bottom - 0.5, $"Settings top {hostBounds.Top} should be below transport bottom {transportBounds.Bottom}.");
         Assert.True(hostBounds.Left > workspaceBounds.Left + 100);
-        // The popover stops just in from the window's right edge (its pointer then sits under the gear).
-        Assert.InRange(workspaceBounds.Right - hostBounds.Right, 36, 42);
+        // The popover's right edge lines up with the gear's (its pointer then sits under the gear).
+        Assert.InRange(workspaceBounds.Right - hostBounds.Right, 16, 18);
         Assert.InRange(hostBounds.Top - workspaceBounds.Top, 4, 12);
         var pointer = AppUnderTest.Within<Avalonia.Controls.Shapes.Path>(host, p => p.Name == "SettingsPointer");
         var pointerBounds = new Rect(app.InWindow(pointer, default), pointer.Bounds.Size);

@@ -148,6 +148,15 @@ internal sealed class AppUnderTest : IAsyncDisposable
         Settle();
     }
 
+    /// <summary>Presses and releases the right button at the centre of <paramref name="control"/>, as for a context menu.</summary>
+    public void RightClick(Control control)
+    {
+        var at = InWindow(control, new Point(control.Bounds.Width / 2, control.Bounds.Height / 2));
+        Window.MouseDown(at, MouseButton.Right);
+        Window.MouseUp(at, MouseButton.Right);
+        Settle();
+    }
+
     public async Task OpenTempoEditorAsync()
     {
         Click(Find<Button>("TempoMeterButton"));

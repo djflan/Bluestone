@@ -612,9 +612,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial bool IsCountInEnabled { get; set; } = true;
 
-    /// <summary>Bars of count-in when <see cref="IsCountInEnabled"/>: 1 or 2.</summary>
+    /// <summary>Bars of count-in when <see cref="IsCountInEnabled"/>: 1 to <see cref="MaxCountInBars"/>.</summary>
     [ObservableProperty]
     public partial int CountInBars { get; set; } = 1;
+
+    public const int MaxCountInBars = 16;
+
+    /// <summary>The count-in lengths offered: 1 to <see cref="MaxCountInBars"/> bars.</summary>
+    public IReadOnlyList<int> CountInBarChoices { get; } = Enumerable.Range(1, MaxCountInBars).ToArray();
 
     /// <summary>Replace what is under a take instead of merging with it.</summary>
     [ObservableProperty]
@@ -667,7 +672,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnCountInBarsChanged(int value)
     {
-        var clamped = Math.Clamp(value, 1, 4);
+        var clamped = Math.Clamp(value, 1, MaxCountInBars);
         if (clamped != value)
         {
             CountInBars = clamped;
@@ -1360,10 +1365,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ReturnToStart() => SeekTo(0);
 
+    /// <summary>Raised each time Panic fires, from the button or its shortcut, so the view can flash its lamp.</summary>
+    public event EventHandler? Panicked;
+
     [RelayCommand]
     private void Panic()
     {
         _playback.Panic();
+        Panicked?.Invoke(this, EventArgs.Empty);
         AddMessage(MessageSeverity.Info, "Panic", "Sent All Notes Off, All Sound Off, and sustain off on every channel of every output.");
     }
 

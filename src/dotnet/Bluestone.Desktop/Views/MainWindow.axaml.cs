@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -91,6 +92,12 @@ public partial class MainWindow : Window
         viewModel.SelectedTracks.CollectionChanged += (_, _) => SyncSelectedLanes();
         viewModel.Tracks.CollectionChanged += (_, _) => SyncSelectedLanes();
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        // On at once, then straight off: the lamp fades out over Motion.PanicFlash.
+        viewModel.Panicked += (_, _) =>
+        {
+            PanicLamp.IsLit = true;
+            PanicLamp.IsLit = false;
+        };
         SizeChanged += (_, _) => UpdateTransportLayout();
         AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnKeyboardKeyUp, RoutingStrategies.Tunnel);
@@ -119,13 +126,18 @@ public partial class MainWindow : Window
         MeterBox.LostFocus += (_, _) => viewModel.CommitMeter(MeterBox.Text ?? string.Empty);
         LoopStartBox.LostFocus += (_, _) => CommitLoopField(LoopStartBox, viewModel.Loop.StartText, viewModel.Loop.CommitStart);
         LoopLengthBox.LostFocus += (_, _) => CommitLoopField(LoopLengthBox, viewModel.Loop.LengthText, viewModel.Loop.CommitLength);
-        foreach (var button in new[] { TempoMeterButton, LoopRangeButton, KeysReadoutButton })
+        var popovers = new (Control Anchor, Flyout Flyout)[]
         {
-            var flyout = button.Flyout as Flyout
-                ?? throw new InvalidOperationException($"The transport flyout for {button.Name} is unavailable.");
+            (TempoMeterButton, TempoMeterButton.Flyout as Flyout ?? throw new InvalidOperationException("The tempo flyout is unavailable.")),
+            (LoopChip, AttachedPopover(LoopChip)),
+            (CountInButton, AttachedPopover(CountInButton)),
+            (ComputerKeyboardButton, AttachedPopover(ComputerKeyboardButton)),
+        };
+        foreach (var (anchor, flyout) in popovers)
+        {
             flyout.Popup.AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
             flyout.Opened += UpdatePlacement;
-            button.LayoutUpdated += UpdatePlacement;
+            anchor.LayoutUpdated += UpdatePlacement;
 
             void UpdatePlacement(object? sender, EventArgs e)
             {
@@ -134,13 +146,27 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                // Track the window-relative anchor; the centered unit moves without changing button-local bounds.
-                var origin = button.TranslatePoint(default, this)
+                // Track the window-relative anchor; the centered unit moves without changing anchor-local bounds.
+                var origin = anchor.TranslatePoint(default, this)
                     ?? throw new InvalidOperationException("The transport flyout anchor is detached.");
                 flyout.Popup.PlacementTarget = this;
-                flyout.Popup.PlacementRect = new Rect(origin, button.Bounds.Size);
+                flyout.Popup.PlacementRect = new Rect(origin, anchor.Bounds.Size);
             }
         }
+
+        AttachLampPopover(LoopChip, LoopButton, () => LoopStartBox);
+        AttachLampPopover(CountInButton, CountInButton, () => CountInBarsList.ContainerFromIndex(Math.Max(0, CountInBarsList.SelectedIndex)));
+        AttachLampPopover(ComputerKeyboardButton, ComputerKeyboardButton, () => KeysReadout.GetVisualDescendants().OfType<Button>().FirstOrDefault());
+        CountInBarsList.Tapped += (_, _) => AttachedPopover(CountInButton).Hide();
+        CountInBarsList.KeyDown += (_, e) =>
+        {
+            if (e.Key is Key.Enter or Key.Space)
+            {
+                AttachedPopover(CountInButton).Hide();
+                CountInButton.Focus(NavigationMethod.Tab);
+                e.Handled = true;
+            }
+        };
 
         var command = CommandModifier;
         var nativeMenuBar = UseNativeMenuBar;
@@ -154,8 +180,62 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnDrop);
     }
 
-    private bool _loopRangeFromKeyboard;
     private bool _tempoMeterFromKeyboard;
+
+    private static Flyout AttachedPopover(Control anchor) => FlyoutBase.GetAttachedFlyout(anchor) as Flyout
+        ?? throw new InvalidOperationException($"The right-click popover for {anchor.Name} is unavailable.");
+
+    /// <summary>
+    /// Right-click on a transport lamp (or Shift+F10 / the menu key while it has focus) opens its popover. Opened from
+    /// the keyboard, focus moves into the popover and returns to <paramref name="lamp"/> when it closes.
+    /// </summary>
+    private static void AttachLampPopover(Control anchor, Control lamp, Func<Control?> firstField)
+    {
+        var flyout = AttachedPopover(anchor);
+        var fromKeyboard = false;
+        void Open(bool keyboard)
+        {
+            if (flyout.IsOpen)
+            {
+                return;
+            }
+
+            fromKeyboard = keyboard;
+            FlyoutBase.ShowAttachedFlyout(anchor);
+        }
+
+        anchor.ContextRequested += (_, e) =>
+        {
+            Open(!e.TryGetPosition(null, out Point _));
+            e.Handled = true;
+        };
+        lamp.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Apps || (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift))
+            {
+                Open(keyboard: true);
+                e.Handled = true;
+            }
+        };
+        flyout.Opened += (_, _) =>
+        {
+            if (fromKeyboard)
+            {
+                Dispatcher.UIThread.Post(() => firstField()?.Focus(NavigationMethod.Tab), DispatcherPriority.Input);
+            }
+        };
+        flyout.Closed += (_, _) =>
+        {
+            if (fromKeyboard)
+            {
+                fromKeyboard = false;
+                if (lamp.IsEffectivelyVisible)
+                {
+                    lamp.Focus(NavigationMethod.Tab);
+                }
+            }
+        };
+    }
 
     private void OnTempoMeterFlyoutOpened(object? sender, EventArgs e)
     {
@@ -171,27 +251,6 @@ public partial class MainWindow : Window
             if (TempoMeterButton.IsEffectivelyVisible)
             {
                 TempoMeterButton.Focus(NavigationMethod.Tab);
-            }
-        }
-    }
-
-    private void OnLoopRangeFlyoutOpened(object? sender, EventArgs e)
-    {
-        _loopRangeFromKeyboard = LoopRangeButton.Classes.Contains(":focus-visible");
-        if (_loopRangeFromKeyboard)
-        {
-            LoopStartBox.Focus(NavigationMethod.Tab);
-        }
-    }
-
-    private void OnLoopRangeFlyoutClosed(object? sender, EventArgs e)
-    {
-        if (_loopRangeFromKeyboard)
-        {
-            _loopRangeFromKeyboard = false;
-            if (LoopRangeButton.IsEffectivelyVisible)
-            {
-                LoopRangeButton.Focus(NavigationMethod.Tab);
             }
         }
     }
@@ -1354,9 +1413,17 @@ public partial class MainWindow : Window
                     : vm.Loop.LengthText;
             }
 
-            var trigger = editing == TempoBox || editing == MeterBox ? TempoMeterButton : LoopRangeButton;
-            trigger.Focus(NavigationMethod.Tab);
-            trigger.Flyout?.Hide();
+            if (editing == TempoBox || editing == MeterBox)
+            {
+                TempoMeterButton.Focus(NavigationMethod.Tab);
+                TempoMeterButton.Flyout?.Hide();
+            }
+            else
+            {
+                LoopButton.Focus(NavigationMethod.Tab);
+                AttachedPopover(LoopChip).Hide();
+            }
+
             e.Handled = true;
             return;
         }

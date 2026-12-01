@@ -179,42 +179,37 @@
             <Border Classes="transportRule" />
 
             <StackPanel Classes="transportGroup modeGroup" Orientation="Horizontal" Spacing="2">
-              <Border Classes="transportChip loopChip" Classes.on="{Binding Loop.IsEnabled}">
+              <!-- The loop lamp and its range read as one lamp; right-click (or Shift+F10 / the menu key) sets the range. -->
+              <Border x:Name="LoopChip" Classes="transportChip loopChip" Classes.on="{Binding Loop.IsEnabled}">
+                <FlyoutBase.AttachedFlyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="transportPopover">
+                    <StackPanel Spacing="{StaticResource Space.S}">
+                      <TextBlock Text="Loop range" Classes="popoverTitle" />
+                      <Grid ColumnDefinitions="Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="{StaticResource Space.M}" RowSpacing="{StaticResource Space.XXS}">
+                        <TextBlock Text="Start" Classes="fieldLabel" />
+                        <TextBlock Grid.Column="1" Text="Length" Classes="fieldLabel" />
+                        <TextBox Grid.Row="1" x:Name="LoopStartBox" Classes="lcd field" Text="{Binding Loop.StartText, Mode=OneWay}" Width="{StaticResource Width.TransportPopoverField}" PlaceholderText="–"
+                                 ToolTip.Tip="Loop start as bar.beat.tick. Type a position; the length stays." AutomationProperties.Name="Loop start" />
+                        <TextBox Grid.Row="1" Grid.Column="1" x:Name="LoopLengthBox" Classes="lcd field" Text="{Binding Loop.LengthText, Mode=OneWay}" Width="{StaticResource Width.TransportPopoverField}" PlaceholderText="–"
+                                 ToolTip.Tip="Loop length as bars.beats.ticks (or ticks with a t suffix). The start stays." AutomationProperties.Name="Loop length" />
+                      </Grid>
+                    </StackPanel>
+                  </Flyout>
+                </FlyoutBase.AttachedFlyout>
                 <StackPanel Orientation="Horizontal" Spacing="0">
                   <ToggleButton x:Name="LoopButton" Classes="mode chipLamp" IsChecked="{Binding Loop.IsEnabled, Mode=OneWay}" Command="{Binding Loop.ToggleCommand}"
-                                ToolTip.Tip="{Binding Loop.ToggleTip}" AutomationProperties.Name="Loop">
+                                ToolTip.Tip="{Binding Loop.ToggleTip}" AutomationProperties.Name="Loop"
+                                AutomationProperties.HelpText="Right-click or press Shift+F10 to set the loop range.">
                     <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
                       <PathIcon Classes="stroke" Data="{StaticResource Icon.Cycle}" Width="15" Height="15" />
                       <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Cycle}" Width="15" Height="15" />
                     </controls:LedFade>
                   </ToggleButton>
-                  <Button x:Name="LoopRangeButton" Classes="readout loopRange" ToolTip.Tip="Edit loop range"
-                          AutomationProperties.Name="{Binding Loop.RangeText, StringFormat='Loop range {0}; press Enter to edit'}">
+                  <Border Classes="loopRange" ToolTip.Tip="Loop range. Right-click to set it.">
                     <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
                       <TextBlock x:Name="LoopRangeText" Text="{Binding Loop.RangeText}" Classes="loopRangeText" />
                     </Viewbox>
-                    <Button.Flyout>
-                      <Flyout Placement="BottomEdgeAlignedLeft" Opened="OnLoopRangeFlyoutOpened" Closed="OnLoopRangeFlyoutClosed">
-                        <Border Classes="loopEditor">
-                          <StackPanel Spacing="6">
-                            <TextBlock Text="Loop range" Classes="dockTitle" />
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                              <StackPanel Spacing="3">
-                                <TextBlock Text="Start (bar.beat.tick)" Classes="fieldLabel" />
-                                <TextBox x:Name="LoopStartBox" Classes="lcd field" Text="{Binding Loop.StartText, Mode=OneWay}" Width="112" PlaceholderText="–"
-                                         ToolTip.Tip="Loop start as bar.beat.tick. Type a position; the length stays." AutomationProperties.Name="Loop start" />
-                              </StackPanel>
-                              <StackPanel Spacing="3">
-                                <TextBlock Text="Length (bars.beats.ticks)" Classes="fieldLabel" />
-                                <TextBox x:Name="LoopLengthBox" Classes="lcd field" Text="{Binding Loop.LengthText, Mode=OneWay}" Width="132" PlaceholderText="–"
-                                         ToolTip.Tip="Loop length as bars.beats.ticks (or ticks with a t suffix). The start stays." AutomationProperties.Name="Loop length" />
-                              </StackPanel>
-                            </StackPanel>
-                          </StackPanel>
-                        </Border>
-                      </Flyout>
-                    </Button.Flyout>
-                  </Button>
+                  </Border>
                 </StackPanel>
               </Border>
 
@@ -228,70 +223,106 @@
 
               <ToggleButton x:Name="CountInButton" Classes="transportLamp mode compactLamp" Classes.countingIn="{Binding IsCountingIn}"
                             IsChecked="{Binding IsCountInEnabled, Mode=OneWay}" Command="{Binding ToggleCountInCommand}"
-                            ToolTip.Tip="Count in before recording" AutomationProperties.Name="Pre (count-in)">
+                            ToolTip.Tip="{Binding CountInBars, StringFormat='Count in before recording ({0} bar count-in). Right-click to choose the bars'}"
+                            AutomationProperties.Name="Pre (count-in)"
+                            AutomationProperties.HelpText="Right-click or press Shift+F10 to choose the count-in length.">
+                <FlyoutBase.AttachedFlyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="transportPopover">
+                    <StackPanel Spacing="{StaticResource Space.S}">
+                      <TextBlock Text="Count-in bars" Classes="popoverTitle" />
+                      <ListBox x:Name="CountInBarsList" Classes="barGrid" ItemsSource="{Binding CountInBarChoices}" SelectedItem="{Binding CountInBars}"
+                               AutomationProperties.Name="Count-in bars">
+                        <ListBox.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <UniformGrid Columns="4" />
+                          </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                      </ListBox>
+                    </StackPanel>
+                  </Flyout>
+                </FlyoutBase.AttachedFlyout>
                 <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
                   <PathIcon Classes="stroke" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
                   <PathIcon Classes="stroke lit" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
                 </controls:LedFade>
               </ToggleButton>
 
-              <Border Classes="transportChip keysChip" Classes.on="{Binding Keyboard.IsEnabled}">
-                <StackPanel x:Name="KeysGroup" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center"
-                            DataContext="{Binding Keyboard}" x:DataType="vm:ComputerKeyboardViewModel"
-                            IsEnabled="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}">
-                  <ToggleButton x:Name="ComputerKeyboardButton" Classes="mode chipLamp keys" IsChecked="{Binding IsEnabled, Mode=OneWay}" Command="{Binding ToggleCommand}"
-                                ToolTip.Tip="Computer keyboard (`): play notes from the keyboard. Z/X change octave; C/V change velocity."
-                                AutomationProperties.Name="Computer keyboard">
-                    <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
-                      <PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" Width="15" Height="15" />
-                      <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Keyboard}" Width="15" Height="15" />
-                    </controls:LedFade>
-                  </ToggleButton>
-                  <Button x:Name="KeysReadoutButton" Classes="readout octaveReadout" ToolTip.Tip="Computer keyboard octave and velocity; press Enter for the full readout"
-                          AutomationProperties.Name="{Binding OctaveText, StringFormat='Computer keyboard octave {0}'}">
-                    <Viewbox MaxWidth="{StaticResource Width.TransportOctaveDisplay}" Height="{StaticResource Height.TransportOctaveDisplay}"
-                             Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                      <TextBlock Text="{Binding OctaveText, FallbackValue=—, TargetNullValue=—}" Classes="octaveText" />
-                    </Viewbox>
-                    <Button.Flyout>
-                      <Flyout Placement="BottomEdgeAlignedRight">
-                        <Border x:Name="KeysReadout" Classes="keysReadout" Classes.on="{Binding IsEnabled}" AutomationProperties.Name="Computer keyboard octave and velocity">
-                          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsSounding}" VerticalAlignment="Center">
-                              <Ellipse Classes="keysActivity" />
-                              <Ellipse Classes="keysActivity on" />
-                            </controls:LedFade>
-                            <StackPanel VerticalAlignment="Center" ToolTip.Tip="MIDI channel of the armed or selected track">
-                              <TextBlock Text="{Binding ChannelText}" Classes="keysValue" MinWidth="14" />
-                              <TextBlock Text="CH" Classes="lcdLabel" />
-                            </StackPanel>
-                            <StackPanel VerticalAlignment="Center" ToolTip.Tip="Octave of the A key (Z/X)">
-                              <TextBlock Text="{Binding OctaveText}" Classes="keysValue" MinWidth="26" />
-                              <TextBlock Text="OCT" Classes="lcdLabel" />
-                            </StackPanel>
-                            <StackPanel VerticalAlignment="Center" Spacing="2" ToolTip.Tip="Velocity (C/V)">
-                              <TextBlock Text="{Binding VelocityText}" Classes="keysValue" />
-                              <ProgressBar Classes="keysMeter" Value="{Binding VelocityFraction}" />
-                            </StackPanel>
-                            <StackPanel VerticalAlignment="Center" MinWidth="30">
-                              <TextBlock Text="{Binding LastNoteText}" Classes="keysValue" Foreground="{StaticResource Lcd.Text}" />
-                              <TextBlock Text="NOTE" Classes="lcdLabel" />
-                            </StackPanel>
-                          </StackPanel>
-                        </Border>
-                      </Flyout>
-                    </Button.Flyout>
-                  </Button>
-                </StackPanel>
-              </Border>
+              <StackPanel x:Name="KeysGroup" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center"
+                          DataContext="{Binding Keyboard}" x:DataType="vm:ComputerKeyboardViewModel"
+                          IsEnabled="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <ToggleButton x:Name="ComputerKeyboardButton" Classes="transportLamp mode compactLamp keys" IsChecked="{Binding IsEnabled, Mode=OneWay}" Command="{Binding ToggleCommand}"
+                              ToolTip.Tip="Computer keyboard (`): play notes from the keyboard. Z/X change octave; C/V change velocity. Right-click for octave and velocity."
+                              AutomationProperties.Name="Computer keyboard"
+                              AutomationProperties.HelpText="Right-click or press Shift+F10 to set the octave and velocity.">
+                  <FlyoutBase.AttachedFlyout>
+                    <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="transportPopover">
+                      <StackPanel x:Name="KeysReadout" Classes="keysEditor" Spacing="{StaticResource Space.S}" AutomationProperties.Name="Computer keyboard octave and velocity">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock Text="Computer keyboard" Classes="popoverTitle" />
+                          <controls:LedFade Grid.Column="1" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsSounding}" VerticalAlignment="Center"
+                                            ToolTip.Tip="Lit while a key is sounding">
+                            <Ellipse Classes="keysActivity" />
+                            <Ellipse Classes="keysActivity on" />
+                          </controls:LedFade>
+                        </Grid>
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="{StaticResource Space.XS}" RowSpacing="{StaticResource Space.XXS}">
+                          <TextBlock Text="Octave" Classes="fieldLabel" VerticalAlignment="Center" />
+                          <Button Grid.Column="2" Classes="ghost stepper" Command="{Binding OctaveDownCommand}" ToolTip.Tip="Octave down (Z)" AutomationProperties.Name="Octave down">
+                            <PathIcon Classes="stroke" Data="{StaticResource Icon.Minus}" />
+                          </Button>
+                          <TextBlock Grid.Column="3" Text="{Binding OctaveText}" Classes="keysValue stepperValue" />
+                          <Button Grid.Column="4" Classes="ghost stepper" Command="{Binding OctaveUpCommand}" ToolTip.Tip="Octave up (X)" AutomationProperties.Name="Octave up">
+                            <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" />
+                          </Button>
+                          <TextBlock Grid.Row="1" Text="Velocity" Classes="fieldLabel" VerticalAlignment="Center" />
+                          <Button Grid.Row="1" Grid.Column="2" Classes="ghost stepper" Command="{Binding VelocityDownCommand}" ToolTip.Tip="Velocity down (C)" AutomationProperties.Name="Velocity down">
+                            <PathIcon Classes="stroke" Data="{StaticResource Icon.Minus}" />
+                          </Button>
+                          <TextBlock Grid.Row="1" Grid.Column="3" Text="{Binding VelocityText}" Classes="keysValue stepperValue" />
+                          <Button Grid.Row="1" Grid.Column="4" Classes="ghost stepper" Command="{Binding VelocityUpCommand}" ToolTip.Tip="Velocity up (V)" AutomationProperties.Name="Velocity up">
+                            <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" />
+                          </Button>
+                        </Grid>
+                        <ProgressBar Classes="keysMeter" Value="{Binding VelocityFraction}" HorizontalAlignment="Stretch" />
+                        <TextBlock Classes="fieldLabel">
+                          <TextBlock.Text>
+                            <MultiBinding StringFormat="{}Channel {0}   Last note {1}">
+                              <Binding Path="ChannelText" />
+                              <Binding Path="LastNoteText" />
+                            </MultiBinding>
+                          </TextBlock.Text>
+                        </TextBlock>
+                      </StackPanel>
+                    </Flyout>
+                  </FlyoutBase.AttachedFlyout>
+                  <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" Width="15" Height="15" />
+                    <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Keyboard}" Width="15" Height="15" />
+                  </controls:LedFade>
+                </ToggleButton>
+              </StackPanel>
 
-              <Border x:Name="InputActivity" Classes="inputActivity" Width="24" Height="24" VerticalAlignment="Center" ToolTip.Tip="MIDI input activity">
-                <controls:LedFade x:Name="InputActivityLamp" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding HasInputActivity}"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="MIDI input activity">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.MidiInput}" Width="15" Height="15" />
-                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.MidiInput}" Width="15" Height="15" />
-                </controls:LedFade>
-              </Border>
+              <!-- MIDI (status) and Panic (action) are kept apart by a hairline so they never read as a pair. -->
+              <StackPanel x:Name="StatusLamps" Orientation="Horizontal" Spacing="0">
+                <Border x:Name="InputActivity" Classes="inputActivity" Width="{StaticResource Width.TransportLamp}" Height="{StaticResource Height.Control}" VerticalAlignment="Center" ToolTip.Tip="MIDI input activity">
+                  <controls:LedFade x:Name="InputActivityLamp" FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding HasInputActivity}"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="MIDI input activity">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.MidiInput}" Width="15" Height="15" />
+                    <PathIcon Classes="stroke lit" Data="{StaticResource Icon.MidiInput}" Width="15" Height="15" />
+                  </controls:LedFade>
+                </Border>
+
+                <Border x:Name="PanicDivider" Classes="lampDivider" />
+
+                <!-- Panic: a warning triangle, unlit at rest, flashing red each time it fires. -->
+                <Button x:Name="PanicButton" Classes="transportLamp panic" Command="{Binding PanicCommand}"
+                        ToolTip.Tip="Panic: silence every output (Ctrl/Cmd+.)" AutomationProperties.Name="Panic, silence all outputs">
+                  <controls:LedFade x:Name="PanicLamp" FadeDuration="{StaticResource Motion.PanicFlash}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Panic}" Width="15" Height="15" />
+                    <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Panic}" Width="15" Height="15" />
+                  </controls:LedFade>
+                </Button>
+              </StackPanel>
             </StackPanel>
           </StackPanel>
         </Border>
@@ -299,14 +330,14 @@
         <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
           <controls:GutterPanel Classes="toolGutter">
             <StackPanel Orientation="Horizontal">
-              <ToggleButton x:Name="SettingsButton" Classes="tool" Click="OnSettingsButtonClick"
+              <ToggleButton x:Name="SettingsButton" Classes="tool glyph" Click="OnSettingsButtonClick"
                             ToolTip.Tip="Settings: audio, plugins, and display (Ctrl/Cmd+,; Enter to toggle)" AutomationProperties.Name="Settings"
                             AutomationProperties.HelpText="Press Enter to toggle. Shortcut: Ctrl or Command plus comma.">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Settings}" />
+                <controls:LedFade IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Settings}" />
+                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.Settings}" />
+                </controls:LedFade>
               </ToggleButton>
-              <Button Classes="tool" Command="{Binding PanicCommand}" ToolTip.Tip="Panic: silence every output (Ctrl/Cmd+.)" AutomationProperties.Name="Panic, silence all outputs">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Panic}" Foreground="{StaticResource Control.Panic}" />
-              </Button>
             </StackPanel>
           </controls:GutterPanel>
         </StackPanel>

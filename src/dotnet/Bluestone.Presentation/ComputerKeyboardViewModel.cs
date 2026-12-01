@@ -65,9 +65,12 @@ public sealed partial class ComputerKeyboardViewModel : ObservableObject
     /// <summary>True while at least one key is sounding.</summary>
     public bool IsSounding => _held.Count > 0;
 
-    /// <summary>The name of the most recently pressed note, or empty.</summary>
+    /// <summary>The name of the most recently pressed note, or <see cref="NoNote"/>.</summary>
     [ObservableProperty]
-    public partial string LastNoteText { get; set; } = string.Empty;
+    public partial string LastNoteText { get; set; } = NoNote;
+
+    /// <summary>Shown as the last note before any key has been played.</summary>
+    public const string NoNote = "–";
 
     /// <summary>Starts the note <paramref name="semitone"/> above the current octave's C. Repeats of a held key are ignored.</summary>
     public void Press(int semitone)
@@ -142,7 +145,7 @@ public sealed partial class ComputerKeyboardViewModel : ObservableObject
         if (!value)
         {
             ReleaseAll();
-            LastNoteText = string.Empty;
+            LastNoteText = NoNote;
         }
     }
 

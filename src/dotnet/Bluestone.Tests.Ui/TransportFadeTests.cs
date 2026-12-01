@@ -351,6 +351,48 @@ public sealed class TransportFadeTests
         AssertDark(fade);
     });
 
+    // Panic is a centered warning lamp set apart from the MIDI lamp by a hairline: unlit at rest like every lamp, and every firing (button or shortcut) flashes it lit.
+    [Fact]
+    public Task PanicLamp_SitsBesideTheMidiLamp_AndFlashesWhenPanicFires() => HeadlessApp.RunAsync(async () =>
+    {
+        using var clock = new ManualLedClock();
+        await using var app = await AppUnderTest.OpenAsync();
+        Motion(fade: true, reduce: false);
+        var panic = app.Find<Button>("PanicButton");
+        var midi = app.Find<Border>("InputActivity");
+        var row = Assert.IsType<StackPanel>(panic.Parent);
+        var divider = app.Find<Border>("PanicDivider");
+        Assert.Equal(row.Children.IndexOf(midi) + 1, row.Children.IndexOf(divider));
+        Assert.Equal(row.Children.IndexOf(divider) + 1, row.Children.IndexOf(panic));
+
+        var fade = FadeIn(panic);
+        Assert.Equal(TimeSpan.FromMilliseconds(600), fade.FadeDuration);
+        var idle = Assert.IsAssignableFrom<ISolidColorBrush>(((PathIcon)fade.Children[0]).Foreground).Color;
+        Assert.Equal((Color)Avalonia.Application.Current!.FindResource("Text.MutedColor")!, idle);
+        Assert.Equal(24, midi.Bounds.Width);
+        Assert.True(panic.Bounds.Width >= 24, "Panic keeps a full-size hit target.");
+        var midiRight = app.InWindow(midi, new Point(midi.Bounds.Width, 0)).X;
+        var panicLeft = app.InWindow(panic, default).X;
+        var dividerX = app.InWindow(divider, new Point(divider.Bounds.Width / 2, 0)).X;
+        Assert.True(midiRight < dividerX && dividerX < panicLeft, "A hairline separates Panic from the MIDI lamp.");
+        Assert.InRange(panicLeft - midiRight, 4, 16);
+        var glyph = (PathIcon)fade.Children[0];
+        var glyphCentre = app.InWindow(glyph, new Point(glyph.Bounds.Width / 2, glyph.Bounds.Height / 2));
+        var panicCentre = app.InWindow(panic, new Point(panic.Bounds.Width / 2, panic.Bounds.Height / 2));
+        Assert.Equal(panicCentre.X, glyphCentre.X, 0.5);
+        Assert.Equal(panicCentre.Y, glyphCentre.Y, 0.5);
+        AssertDark(fade);
+
+        clock.Time = 1000;
+        app.ViewModel.PanicCommand.Execute(null);
+        Assert.True(fade.Children[1].IsVisible);
+        Assert.Equal(1, fade.Lamp.Level(0));
+        clock.Frame(1300);
+        Assert.Equal(0.25, fade.Lamp.Level(0), 6);
+        clock.Frame(1600);
+        AssertDark(fade);
+    });
+
     [Fact]
     public Task TransportButtons_AreUnframedLamps_IdleLitAndDisabled() => HeadlessApp.RunAsync(async () =>
     {

@@ -478,6 +478,23 @@ public sealed class MainViewModelTests : IAsyncLifetime
 
         Assert.Equal("1000-1008", _vm.Loop.RangeText);
         Assert.Equal(new TickRange(start, end), _session.Project.Loop.Range);
+
+        _vm.UndoCommand.Execute(null);
+        await Settle();
+        Assert.Null(_session.Project.Loop.Range);
+        Assert.Equal(ArrangerLoopViewModel.NoRange, _vm.Loop.RangeText);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(16, 16)]
+    [InlineData(17, 16)]
+    public async Task CountInBars_StayBetweenOneAndSixteen(int requested, int expected)
+    {
+        await ImportAsync();
+        _vm.CountInBars = requested;
+        Assert.Equal(expected, _vm.CountInBars);
+        Assert.Equal(Enumerable.Range(1, 16), _vm.CountInBarChoices);
     }
 
     [Fact]

@@ -73,12 +73,13 @@ public sealed class WorkspaceToolbarTests
             MoveAway(app);
             Assert.True(app.Window.Settings.IsOpen);
             Assert.True(settings.IsChecked is true);
-            AssertCheckedFace(app, settings);
             await app.SettleTransitionsAsync();
+            // Open Settings lights its gear like the other workspace tools, rather than drawing a framed face.
+            AssertLitGlyph(app, settings);
             var settingsFrame = app.SaveFrame($"toolbar-A-settings-{size}");
             using var settingsImage = SKBitmap.Decode(settingsFrame);
             Assert.NotNull(settingsImage);
-            AssertRenderedFace(app, settingsImage, settings);
+            AssertRenderedGlyph(app, settingsImage, settings);
         });
 
     [Fact]
@@ -341,16 +342,6 @@ public sealed class WorkspaceToolbarTests
     private static Color ResourceColor(AppUnderTest app, string name) =>
         ColorOf(Assert.IsAssignableFrom<IBrush>(app.Window.FindResource(name)));
 
-    private static void AssertCheckedFace(AppUnderTest app, ToggleButton tool)
-    {
-        var face = Face(tool);
-        Assert.Equal(ResourceColor(app, "State.SelectedSubtle"), ColorOf(face.Background));
-        Assert.Equal(ResourceColor(app, "Accent"), ColorOf(face.BorderBrush));
-        Assert.Equal(new Thickness(1), face.BorderThickness);
-        var icon = Assert.Single(tool.GetVisualDescendants().OfType<PathIcon>());
-        Assert.Equal(ResourceColor(app, "Text.Primary"), ColorOf(icon.Foreground));
-    }
-
     private static void AssertLitGlyph(AppUnderTest app, ToggleButton tool)
     {
         Assert.Equal(Colors.Transparent, ColorOf(Face(tool).Background));
@@ -384,32 +375,6 @@ public sealed class WorkspaceToolbarTests
         Assert.True(litPixels >= 4, "The selected glyph needs visible accent light.");
         Assert.False(Near(PixelAt(app, image, new Point(origin.X + face.Bounds.Width / 2, origin.Y + 0.5)), accent),
             "Selection must not paint an accent rim.");
-    }
-
-    private static void AssertRenderedFace(AppUnderTest app, SKBitmap image, ToggleButton tool)
-    {
-        var face = Face(tool);
-        var origin = app.InWindow(face, default);
-        var topEdge = new Point(origin.X + (face.Bounds.Width / 2), origin.Y + 0.5);
-        var interior = new Point(origin.X + 2.5, origin.Y + 5.5);
-        var outline = PixelAt(app, image, topEdge);
-        Assert.True(Near(outline, ResourceColor(app, "Accent")), $"The rendered face needs an aqua outline; got {outline} at {topEdge}.");
-        Assert.True(Near(PixelAt(app, image, interior), ResourceColor(app, "State.SelectedSubtle")), "The rendered face needs a subdued fill.");
-
-        var lightIcon = ResourceColor(app, "Text.Primary");
-        var lightPixels = 0;
-        for (var y = 2; y < face.Bounds.Height - 2; y++)
-        {
-            for (var x = 2; x < face.Bounds.Width - 2; x++)
-            {
-                if (Near(PixelAt(app, image, new Point(origin.X + x, origin.Y + y)), lightIcon))
-                {
-                    lightPixels++;
-                }
-            }
-        }
-
-        Assert.True(lightPixels >= 4, "The rendered icon needs a legible light foreground.");
     }
 
     private static SKColor PixelAt(AppUnderTest app, SKBitmap image, Point point)

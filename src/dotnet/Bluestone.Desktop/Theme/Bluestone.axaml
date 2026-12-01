@@ -41,7 +41,8 @@
     <StreamGeometry x:Key="Icon.Metronome">M4.5,13.5 L6.7,2.5 H9.3 L11.5,13.5 Z M8,10.5 L12,4 M5.4,9.5 H8.6</StreamGeometry>
     <StreamGeometry x:Key="Icon.CountIn">M2.5,9.5 V12.5 M5.5,9.5 V12.5 M8.5,9.5 V12.5 M12.5,2.5 V13.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.MidiInput">M8,2 A6,6 0 1 1 7.99,2 Z M4.8,8.3 H4.9 M5.8,5.6 H5.9 M8,4.6 H8.1 M10.2,5.6 H10.3 M11.2,8.3 H11.3 M7,12 H9</StreamGeometry>
-    <StreamGeometry x:Key="Icon.Panic">M5.6,2 H10.4 L14,5.6 V10.4 L10.4,14 H5.6 L2,10.4 V5.6 Z M8,5 V8.6 M8,11 V11.1</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Panic">M8,1.5 L14.5,13.7 H1.5 Z M8,5.6 V9.2 M8,11.3 V11.4</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Minus">M3,8 H13</StreamGeometry>
     <StreamGeometry x:Key="Icon.Undo">M6,3.5 L3,6.5 L6,9.5 M3.5,6.5 H10 A3,3 0 0 1 10,12.5 H7</StreamGeometry>
     <StreamGeometry x:Key="Icon.Redo">M10,3.5 L13,6.5 L10,9.5 M12.5,6.5 H6 A3,3 0 0 0 6,12.5 H9</StreamGeometry>
     <StreamGeometry x:Key="Icon.Inspector">M2.5,3 H13.5 V13 H2.5 Z M6.5,3 V13 M3.8,5.5 H5.2 M3.8,7.5 H5.2</StreamGeometry>
@@ -917,30 +918,7 @@
     <Setter Property="MaxWidth" Value="120" />
   </Style>
 
-  <!-- Computer keyboard: an accent-lit toggle with a slide-out LCD readout of octave and velocity. -->
-  <Style Selector="Border.keysReadout">
-    <Setter Property="Background" Value="{StaticResource Lcd}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Transport.KeysEdge}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="4" />
-    <Setter Property="Padding" Value="8,2" />
-    <Setter Property="Height" Value="30" />
-    <Setter Property="BoxShadow" Value="{StaticResource Shadow.Inset}" />
-    <Setter Property="Opacity" Value="0" />
-    <Setter Property="IsHitTestVisible" Value="False" />
-    <Setter Property="RenderTransform" Value="translateX(-6px)" />
-    <Setter Property="Transitions">
-      <Transitions>
-        <DoubleTransition Property="Opacity" Duration="0:0:0.16" Easing="CubicEaseOut" />
-        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
-      </Transitions>
-    </Setter>
-  </Style>
-  <Style Selector="Border.keysReadout.on">
-    <Setter Property="Opacity" Value="1" />
-    <Setter Property="IsHitTestVisible" Value="True" />
-    <Setter Property="RenderTransform" Value="translateX(0px)" />
-  </Style>
+  <!-- Computer keyboard: its octave and velocity live in the lamp's right-click popover. -->
   <Style Selector="TextBlock.keysValue">
     <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
     <Setter Property="FontSize" Value="12" />
@@ -1214,34 +1192,99 @@
   <Style Selector="Border.tempoEditor">
     <Setter Property="Padding" Value="{StaticResource Inset.Panel}" />
   </Style>
-  <!-- A lamp with its value (loop range, keyboard octave): unframed like every transport lamp; the value brightens when on. -->
+  <!--
+    The loop lamp with its range: unframed like every transport lamp. The range is plain text, not a button ("–" when
+    there is none); it brightens when the loop is on, and the lamp's right-click popover sets it.
+  -->
   <Style Selector="Border.transportChip">
     <Setter Property="Height" Value="{StaticResource Height.Control}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
-  <Style Selector="Border.transportBar Button.loopRange">
+  <Style Selector="Border.loopRange">
     <Setter Property="Width" Value="{StaticResource Width.TransportLoopRange}" />
-    <Setter Property="HorizontalContentAlignment" Value="Left" />
     <Setter Property="Padding" Value="1,0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.loopRangeText">
     <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
     <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
     <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
   </Style>
-  <Style Selector="TextBlock.loopRangeText, TextBlock.octaveText">
-    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
-    <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
-  </Style>
-  <Style Selector="TextBlock.octaveText">
-    <Setter Property="LineHeight" Value="{StaticResource Height.TransportOctaveDisplay}" />
-  </Style>
-  <Style Selector="Border.transportChip TextBlock.loopRangeText,
-                   Border.transportChip TextBlock.octaveText">
-    <Setter Property="Foreground" Value="{StaticResource Text.Muted}" />
-  </Style>
-  <Style Selector="Border.transportChip.on TextBlock.loopRangeText,
-                   Border.transportChip.on TextBlock.octaveText">
+  <Style Selector="Border.transportChip.on TextBlock.loopRangeText">
     <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
+  </Style>
+
+  <!-- Transport right-click popovers: compact, sized to their content, never wider than they need to be. -->
+  <Style Selector="FlyoutPresenter.transportPopover">
+    <Setter Property="Padding" Value="{StaticResource Inset.Section}" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MaxWidth" Value="{StaticResource Width.TransportPopoverMax}" />
+    <Setter Property="Background" Value="{StaticResource Surface.Overlay}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line.Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.Panel}" />
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+  </Style>
+  <Style Selector="TextBlock.popoverTitle">
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- Count-in bars: a 4 x 4 grid of 1 to 16; the chosen count is lit in the accent. -->
+  <Style Selector="ListBox.barGrid">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+  </Style>
+  <Style Selector="ListBox.barGrid ListBoxItem">
+    <Setter Property="Width" Value="{StaticResource Width.TransportLamp}" />
+    <Setter Property="Height" Value="{StaticResource Height.Control}" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Margin" Value="1" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+    <Setter Property="FontSize" Value="{StaticResource FontSize.Small}" />
+    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+  </Style>
+  <Style Selector="ListBox.barGrid ListBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource State.Hover}" />
+  </Style>
+  <Style Selector="ListBox.barGrid ListBoxItem:selected /template/ ContentPresenter,
+                   ListBox.barGrid ListBoxItem:selected:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
+  </Style>
+  <Style Selector="ListBox.barGrid ListBoxItem:selected">
+    <Setter Property="Foreground" Value="{StaticResource Accent}" />
+  </Style>
+  <!-- Keyboard popover: borderless minus/plus steppers either side of the value. -->
+  <Style Selector="Button.stepper">
+    <Setter Property="Width" Value="{StaticResource Width.TransportLamp}" />
+    <Setter Property="Height" Value="{StaticResource Height.Control}" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}" />
+  </Style>
+  <Style Selector="Button.stepper PathIcon">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Height" Value="12" />
+  </Style>
+  <Style Selector="TextBlock.stepperValue">
+    <Setter Property="MinWidth" Value="{StaticResource Width.TransportStepperValue}" />
+    <Setter Property="TextAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="StackPanel.keysEditor ProgressBar.keysMeter">
+    <Setter Property="Width" Value="NaN" />
   </Style>
   <!-- Enabled count-in uses the shared cyan mode lamp; red is reserved for an active count-in, as in the reference. -->
   <Style Selector="Border.transportBar ToggleButton#CountInButton.countingIn controls|LedFade > PathIcon.lit">
@@ -1261,25 +1304,33 @@
   <Style Selector="Border.inputActivity controls|LedFade">
     <Setter Property="LightColor" Value="{DynamicResource Transport.MidiLampColor}" />
   </Style>
+  <!--
+    Panic: a warning triangle centered in its own target, set apart from the MIDI lamp by a hairline; unlit at rest like
+    every lamp, red on hover, a red LED when it fires.
+  -->
+  <Style Selector="Border.lampDivider">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="Height" Value="{StaticResource Height.TransportLampDivider}" />
+    <Setter Property="Margin" Value="{StaticResource Inset.TransportLampDivider}" />
+    <Setter Property="Background" Value="{StaticResource Lcd.Rule}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.transportBar Button.panic:pointerover controls|LedFade > PathIcon">
+    <Setter Property="Foreground" Value="{StaticResource Control.Panic}" />
+  </Style>
+  <Style Selector="Border.transportBar Button.panic controls|LedFade > PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
+  </Style>
+  <Style Selector="Border.transportBar Button.panic controls|LedFade">
+    <Setter Property="LightColor" Value="{DynamicResource Transport.RecordForegroundColor}" />
+    <Setter Property="LightIntensity" Value="{StaticResource Lamp.LineLight}" />
+  </Style>
   <Style Selector="Border.transportBar ToggleButton.mode.countingIn controls|LedFade > PathIcon,
                    Border.transportBar ToggleButton.mode.countingIn controls|LedFade > PathIcon.lit">
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
   </Style>
   <Style Selector="Border.transportBar ToggleButton.mode.countingIn controls|LedFade">
     <Setter Property="LightColor" Value="{DynamicResource Transport.RecordForegroundColor}" />
-  </Style>
-  <Style Selector="Border.transportBar Button.octaveReadout">
-    <Setter Property="Width" Value="{StaticResource Width.TransportOctave}" />
-    <Setter Property="HorizontalContentAlignment" Value="Left" />
-    <Setter Property="Padding" Value="1,0" />
-    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
-  </Style>
-
-  <!-- This readout now lives in a flyout, so it is always visible; its .on class still colors live keyboard state. -->
-  <Style Selector="Border.keysReadout">
-    <Setter Property="Opacity" Value="1" />
-    <Setter Property="IsHitTestVisible" Value="True" />
-    <Setter Property="RenderTransform" Value="translateX(0px)" />
   </Style>
 
   <!-- The LCD: a recessed display of position, time, tempo, and meter. -->
@@ -1318,6 +1369,10 @@
   <Style Selector="TextBox.lcd:pointerover /template/ Border#PART_BorderElement, TextBox.lcd:focus /template/ Border#PART_BorderElement">
     <Setter Property="Background" Value="{StaticResource Surface.Sunken}" />
     <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <!-- Popover fields always show their well, so an empty one still reads as somewhere to type. -->
+  <Style Selector="FlyoutPresenter.transportPopover TextBox.lcd /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{StaticResource Surface.Sunken}" />
   </Style>
   <Style Selector="Border.tempoEditor TextBox.lcd:focus-visible /template/ Border#PART_BorderElement">
     <Setter Property="BorderBrush" Value="{StaticResource State.Focus}" />

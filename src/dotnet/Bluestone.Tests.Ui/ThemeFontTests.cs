@@ -108,7 +108,7 @@ public sealed class ThemeFontTests
         var mono = Family("Font.Mono");
 
         Assert.Equal(ui, app.Window.FontFamily);
-        app.Click(app.Find<Button>("LoopRangeButton"));
+        app.RightClick(app.Find<Border>("LoopChip"));
         await AppUnderTest.WaitUntilAsync(() =>
         {
             app.Settle();
@@ -126,9 +126,9 @@ public sealed class ThemeFontTests
         Assert.Equal(mono, tempo.FontFamily);
         AssertSharpShapedBy(new Typeface(tempo.FontFamily, FontStyle.Normal, tempo.FontWeight), null);
 
-        var keysReadout = app.Find<Border>("KeysReadout");
+        var keysReadout = app.Find<StackPanel>("KeysReadout");
         app.Press(Key.Escape);
-        app.Click(app.Find<Button>("KeysReadoutButton"));
+        app.RightClick(app.Find<Avalonia.Controls.Primitives.ToggleButton>("ComputerKeyboardButton"));
         await AppUnderTest.WaitUntilAsync(() =>
         {
             app.Settle();

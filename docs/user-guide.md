@@ -22,15 +22,16 @@ The top bar holds undo, redo, Settings, Panic, and the consolidated transport. T
 ends show or hide the Inspector and Browser; the top bar shows or hides the Mixer and editors. The transport stays
 in one row with no **More** flyout or controls that disappear at narrower widths. It holds go to start, back and
 forward one bar, Play/Stop in the same button, Record, the loop-range readout and loop mode, position and elapsed
-time, tempo and time signature, metronome and **Pre** (count-in), MIDI input activity, and the computer-keyboard
-mode and readout. A mode lamp stays lit while its mode is on; Record glows red during count-in and recording, and
+time, tempo and time signature, metronome and **Pre** (count-in), MIDI input activity, the computer-keyboard
+mode, and Panic. A mode lamp stays lit while its mode is on; Record glows red during count-in and recording, and
 the position and beat indication turn red during count-in. MIDI input activity is status-only and flashes when MIDI
 arrives; screen readers name it "MIDI input activity." Tempo is stacked above the time signature: click that readout,
 or focus it and press Enter, to edit either value. Enter commits and Escape cancels the current field, then returns
 focus to the readout. During count-in, the elapsed-time text is replaced by the count-in label at normal width;
-compact width keeps the red position and beat indication. The tooltip still carries elapsed time. The loop range
-opens its own editor, with the same Enter/Escape behavior, and the keyboard settings
-and readout include channel, octave, velocity, and last note. At the narrowest width, elapsed time may move into a
+compact width keeps the red position and beat indication. The tooltip still carries elapsed time. The loop
+range shows "–" when none is set. Right-click the loop, **Pre**, or computer-keyboard lamp (or focus it and press
+Shift+F10) for its settings: the loop's start and length, with the same Enter/Escape behavior; the number of count-in
+bars, 1 to 16; or the keyboard's octave and velocity, with its channel and last note. At the narrowest width, elapsed time may move into a
 tooltip; the other controls remain present. The Inspector and Browser have a fixed, equal width and run down to the
 status line. Each track header has square **M**, **S**, and record-arm keys.
 

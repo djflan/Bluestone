@@ -438,8 +438,9 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       All 14 stress rows have rendered coverage and measured font-size floors. Elapsed time follows the position,
       loop and octave values sit beside their icons, MIDI status has no extra divider, enabled count-in is a cyan
       lamp that turns red only while counting in, and counter/tempo digits use regular weight, as in the reference. The
-      fixed control allocation is 453 DIP, making the unit 1 DIP wider than the mockup to preserve readable loop text
-      and 24-DIP targets; approved counter widths are unchanged. At the user's request, every transport control is
+      fixed control allocation is 464 DIP, including the 24-DIP MIDI lamp, the Panic divider, and the 24-DIP Panic
+      target, to preserve readable loop text and 24-DIP targets; loop, count-in, and keyboard settings open from
+      right-click (or Shift+F10) popovers on their lamps, with no secondary buttons or octave readout; approved counter widths are unchanged. At the user's request, every transport control is
       now an unframed lamp button (no frame, fill, or outline idle or lit; the glyph lights, hover and press give a
       soft fill, focus keeps its ring), departing from the reference's framed keys, and the MIDI input lamp lights
       in its own amber `Transport.MidiLamp`. Final user approval, PR readiness, and PR creation remain pending.

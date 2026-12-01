@@ -163,7 +163,7 @@ public sealed class ArrangerLoopUiTests
         var bar = Bar(app);
         app.Session.Execute(LoopCommands.LoopRegion(new TickRange(new Tick(bar), new Tick(3 * bar))));
         app.Settle();
-        app.Click(app.Find<Button>("LoopRangeButton"));
+        app.RightClick(app.Find<Border>("LoopChip"));
         TextBox? TryFind(string name) => app.Window.GetVisualDescendants().OfType<TextBox>()
             .FirstOrDefault(t => t.Name == name && t.IsEffectivelyVisible && TopLevel.GetTopLevel(t) is not null);
         await AppUnderTest.WaitUntilAsync(() =>

@@ -131,7 +131,7 @@ public sealed class WorkspaceShowcaseTests
         var counter = InWindow(app.Find<Border>("TransportCounter"));
         var tempo = InWindow(app.Find<TextBlock>("TempoDisplay"));
         var meter = InWindow(app.Find<TextBlock>("MeterDisplay"));
-        var loop = InWindow(app.Find<Button>("LoopRangeButton"));
+        var loop = InWindow(app.Find<Border>("LoopChip"));
         var metronome = InWindow(AppUnderTest.Within<Button>(frame, b => AutomationProperties.GetName(b) == "Metronome"));
         var pre = InWindow(app.Find<Button>("CountInButton"));
         var keys = InWindow(app.Find<StackPanel>("KeysGroup"));
@@ -300,8 +300,7 @@ public sealed class WorkspaceShowcaseTests
 
         var keysGroup = app.Find<StackPanel>("KeysGroup");
         var toggle = AppUnderTest.Within<Avalonia.Controls.Primitives.ToggleButton>(keysGroup, button => AutomationProperties.GetName(button) == "Computer keyboard");
-        var readoutButton = app.Find<Button>("KeysReadoutButton");
-        var readout = app.Find<Border>("KeysReadout");
+        var readout = app.Find<StackPanel>("KeysReadout");
         var row = app.Find<StackPanel>("TransportControls");
         var rowChildren = row.Children.ToList();
         Assert.Same(keyboard, keysGroup.DataContext);
@@ -316,9 +315,10 @@ public sealed class WorkspaceShowcaseTests
 
         void AssertReadout()
         {
-            app.Click(readoutButton);
-            app.Settle();
-            Assert.True(readout.IsEffectivelyVisible);
+            var wasEnabled = keyboard.IsEnabled;
+            app.RightClick(toggle);
+            Assert.True(readout.IsEffectivelyVisible, "Right-clicking the keyboard lamp opens its settings.");
+            Assert.Equal(wasEnabled, keyboard.IsEnabled);
             Assert.Equal("Computer keyboard octave and velocity", AutomationProperties.GetName(readout));
             app.Press(Key.Escape);
             app.Settle();
@@ -353,7 +353,7 @@ public sealed class WorkspaceShowcaseTests
     });
 
     [Fact]
-    public Task LoopRangeEditing_StaysUsableAndReturnsFocusToLoopRangeButton_WhenOpenedFromKeyboard() => HeadlessApp.RunAsync(async () =>
+    public Task LoopRangeEditing_OpensFromTheLoopLampsContextKey_AndReturnsFocusToTheLamp() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await OpenSongAsync();
         app.Window.Width = 1440;
@@ -365,10 +365,12 @@ public sealed class WorkspaceShowcaseTests
         var bar = 4L * app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote;
         app.Session.Execute(LoopCommands.LoopRegion(new TickRange(new Tick(bar), new Tick(3 * bar))));
         app.Settle();
-        var loopRange = app.Find<Button>("LoopRangeButton");
+        var loopRange = app.Find<Avalonia.Controls.Primitives.ToggleButton>("LoopButton");
+        var wasOn = app.ViewModel.Loop.IsEnabled;
         Assert.True(loopRange.Focus(NavigationMethod.Tab));
         Assert.Contains(":focus-visible", loopRange.Classes);
-        app.Press(Key.Enter);
+        app.Press(Key.F10, RawInputModifiers.Shift);
+        Assert.Equal(wasOn, app.ViewModel.Loop.IsEnabled);
         TextBox? TryFind(string name) => app.Window.GetVisualDescendants().OfType<TextBox>()
             .FirstOrDefault(t => t.Name == name && t.IsEffectivelyVisible && TopLevel.GetTopLevel(t) is not null);
         await AppUnderTest.WaitUntilAsync(() =>
@@ -391,8 +393,9 @@ public sealed class WorkspaceShowcaseTests
         app.Settle();
         Assert.True(loopRange.IsFocused);
 
-        app.Click(loopRange);
+        app.RightClick(app.Find<TextBlock>("LoopRangeText"));
         await app.SettleTransitionsAsync();
+        Assert.Equal(wasOn, app.ViewModel.Loop.IsEnabled);
         start = Start();
         app.Click(start);
         Assert.Equal(bar * 2, app.Session.Project.Loop.Range!.Length.Value);
@@ -505,9 +508,8 @@ public sealed class WorkspaceShowcaseTests
         var tempo = app.Find<TextBlock>("TempoDisplay");
         var meter = app.Find<TextBlock>("MeterDisplay");
         var loopRange = app.Find<TextBlock>("LoopRangeText");
-        var loopRangeButton = app.Find<Button>("LoopRangeButton");
-        var keysReadoutButton = app.Find<Button>("KeysReadoutButton");
-        var keysReadout = app.Find<Border>("KeysReadout");
+        var loopChip = app.Find<Border>("LoopChip");
+        var keysReadout = app.Find<StackPanel>("KeysReadout");
         var keyboardButton = app.Find<Avalonia.Controls.Primitives.ToggleButton>("ComputerKeyboardButton");
         var countInText = app.Find<TextBlock>("CountInText");
         var timeFitBox = app.Find<Viewbox>("TimeFitBox");
@@ -599,7 +601,7 @@ public sealed class WorkspaceShowcaseTests
                 Assert.Equal(preRed, Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(preLamp.Foreground).Color);
             }
 
-            Assert.True(loopRangeButton.Bounds.Width > 0);
+            Assert.True(loopChip.Bounds.Width > 0);
             Assert.True(tempo.Bounds.Width > 0 && meter.Bounds.Width > 0);
             AssertReadoutFits(tempo, row.Tempo, 13);
             AssertReadoutFits(meter, row.Meter, 10);
@@ -639,17 +641,6 @@ public sealed class WorkspaceShowcaseTests
             AssertReadoutFits(time, "999:59.999", 9.5);
         }
 
-        // Approved keys stress values remain readable in the compact readout.
-        keyboard.Octave = 3;
-        app.Settle();
-        Assert.Equal("C3", AppUnderTest.Within<TextBlock>(keysReadoutButton, _ => true).Text);
-        keyboard.Octave = -2;
-        app.Settle();
-        Assert.Equal("C-2", AppUnderTest.Within<TextBlock>(keysReadoutButton, _ => true).Text);
-        AssertReadoutFits(AppUnderTest.Within<TextBlock>(keysReadoutButton, _ => true), "C-2", 10);
-        keyboard.Octave = 8;
-        app.Settle();
-        Assert.Equal("C8", AppUnderTest.Within<TextBlock>(keysReadoutButton, _ => true).Text);
 
         // Count-in indicator remains in the counter area and keyboard readout remains reachable.
         app.ViewModel.IsCountInEnabled = true;
@@ -666,9 +657,7 @@ public sealed class WorkspaceShowcaseTests
         Assert.False(timeFitBox.IsEffectivelyVisible);
 
         Assert.Equal("Computer keyboard", AutomationProperties.GetName(keyboardButton));
-        app.Click(keyboardButton);
-        app.Click(keysReadoutButton);
-        app.Settle();
+        app.RightClick(keyboardButton);
         Assert.True(keysReadout.IsEffectivelyVisible);
         Assert.Equal("Computer keyboard octave and velocity", AutomationProperties.GetName(keysReadout));
     });

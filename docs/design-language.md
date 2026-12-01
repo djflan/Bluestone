@@ -183,12 +183,19 @@ Lit things behave like real light, restrained and purposeful.
     quick click visibly lights; a mode lamp stays lit while its mode is on. Loop, metronome, Pre (count-in), and the
     computer keyboard are small illuminated icons in the same unit. The MIDI input light is status-only, not a mode:
     an unframed lamp that lights amber (`Transport.MidiLamp`, shipped equal to `Signal.Note`) on incoming MIDI, so it
-    never reads as a cyan mode lamp.
+    never reads as a cyan mode lamp. Panic follows it past a short hairline divider (`Height.TransportLampDivider`), as a
+    full-size lamp button with a centered warning-triangle glyph: muted and unlit at rest, red on hover, and glowing red
+    briefly when fired. The Settings gear at the far
+    right uses the same unframed glyph language and lights cyan while its panel is open.
     Every lamp keeps its focus-visible feedback.
   - **Readouts and editing.** Tempo sits above the time signature, both left-aligned, in one shared edit target. Activating it opens
-    labeled tempo/meter fields; Enter commits, Escape cancels, and keyboard focus returns to the target. Loop-range
-    and keyboard-octave readouts stay visible in their mode chips. Their editors and full keyboard settings (channel
-    and velocity) stay reachable; open editors follow the transport when resizing.
+    labeled tempo/meter fields; Enter commits, Escape cancels, and keyboard focus returns to the target. The loop-range
+    readout stays visible beside the loop lamp, showing "–" when no range is set; the keyboard lamp shows no octave.
+    A lamp's settings never get a second button: right-click the lamp, or focus it and press Shift+F10 or the menu
+    key, to open a compact popover anchored to it (`FlyoutPresenter.transportPopover`, at most
+    `Width.TransportPopoverMax` wide): loop start and length, a 1–16 count-in bar grid, or the computer keyboard's
+    octave and velocity steppers with channel and last note. Opened from the keyboard, focus moves into the popover and
+    returns to the lamp when it closes. Open popovers follow the transport when resizing.
   - **Counter and segments.** The counter box's width depends on the meter and layout, not on the current beat, text
     length, or play state. Approved target widths are 170 px at normal (1440) and 110 px at compact (1040) for 1–8
     beats; 188 px and 128 px for 9–12; and 188 px and 150 px for 13–16. Beat segments share the box's inner width
@@ -274,6 +281,7 @@ surfaces: the mixer, device panels, and transport. A new control needs a reason 
 | `ConsoleFader`, `GainLedGutter`, `LedLadderMeter`, `ConsoleScale` | Gain and level on the console's dB taper | Non-dB values or progress (use `ProgressBar`) |
 | `ChainJunction`, `ChainOutMeter`, `ClipLamp` | The seams between devices and the Out card; `ClipLamp` is the shared clip-lamp wording and Alt-click (clear every clip in the chain) for them and the Out strip | Anything that isn't a device seam |
 | `LedFade` | A lit glyph over its dark twin, for styled keys that can't draw their own fade | Controls that draw their own fade |
+| `LedBar` | A lit rounded bar, such as a transport beat segment, that throws the same LED light as the meters and keys | Levels or progress (use `LedLadderMeter` or `ProgressBar`) |
 | `IndicatorPreview` | A still sample of an indicator family in Settings ▸ Display | Live meters |
 | `ColourPicker`, `ColourPickerPopup`, `ColourWheel`, `BrightnessFader` | Editing one theme color | Choosing among fixed options |
 | `TimelineView`, `RulerView`, `PlayheadOverlay`, `PianoRollView` | The arrangement and editors | Other views |

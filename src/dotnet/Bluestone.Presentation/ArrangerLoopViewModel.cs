@@ -33,8 +33,12 @@ public sealed partial class ArrangerLoopViewModel : ObservableObject
     [ObservableProperty]
     public partial string LengthText { get; private set; } = string.Empty;
 
+    /// <summary>What the range readout shows when there is no range.</summary>
+    public const string NoRange = "–";
+
+    /// <summary>The range as first-last bar ("5-9"), or "–" without a range.</summary>
     [ObservableProperty]
-    public partial string RangeText { get; private set; } = "Loop";
+    public partial string RangeText { get; private set; } = NoRange;
 
     /// <summary>What the transport's loop button says it will do.</summary>
     [ObservableProperty]
@@ -120,7 +124,7 @@ public sealed partial class ArrangerLoopViewModel : ObservableObject
         {
             StartText = string.Empty;
             LengthText = string.Empty;
-            RangeText = "Loop";
+            RangeText = NoRange;
         }
 
         ToggleTip = loop.IsEnabled
