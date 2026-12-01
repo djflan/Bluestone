@@ -4,7 +4,7 @@ using Avalonia.Media;
 namespace Bluestone.Desktop.Theme;
 
 /// <summary>
-/// The transport's lit glyphs' glow (a drop shadow with no offset), at the musician's <see cref="Glow.Strength"/>: styles
+/// The lit tool glyphs' glow (a drop shadow with no offset; the top transport's lamps throw LED light instead, <see cref="LedLight"/>), at the musician's <see cref="Glow.Strength"/>: styles
 /// bind their <c>Effect</c> to <see cref="Accent"/> and <see cref="Record"/>, which are null while the glow is off, so an
 /// unlit setting draws no blur at all. Rebuilt by <see cref="Glow.Use"/>. UI thread only.
 /// </summary>

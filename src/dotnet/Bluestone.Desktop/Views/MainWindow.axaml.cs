@@ -1,12 +1,14 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Bluestone.Desktop.Controls;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Presentation;
 
@@ -16,14 +18,25 @@ public partial class MainWindow : Window
 {
     private readonly DispatcherTimer _frameTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer _autosaveTimer = new() { Interval = TimeSpan.FromSeconds(60) };
+    private readonly DispatcherTimer _panicFlashTimer = new();
     private MainViewModel? _viewModel;
+    private double _minimumSupportedWindowWidth;
+    private bool _transportPaneCollapsePending;
     private bool _keyboardToggleHeld;
     private ClipId? _renamingClip;
     private bool _closeConfirmed;
     private bool _syncingScroll;
     private readonly Dictionary<WorkspaceView, ViewWindow> _detached = [];
 
-    public MainWindow() => InitializeComponent();
+    public MainWindow()
+    {
+        InitializeComponent();
+        _panicFlashTimer.Tick += (_, _) =>
+        {
+            _panicFlashTimer.Stop();
+            PanicLamp.IsLit = false;
+        };
+    }
 
     /// <summary>
     /// Whether the macOS menu bar carries the menu and its shortcuts. Otherwise the window shows its own menu and binds
@@ -34,6 +47,7 @@ public partial class MainWindow : Window
     public void Attach(MainViewModel viewModel)
     {
         _viewModel = viewModel;
+        _minimumSupportedWindowWidth = MinWidth;
         DataContext = viewModel;
 
         _frameTimer.Tick += (_, _) => OnFrame();
@@ -91,6 +105,24 @@ public partial class MainWindow : Window
         viewModel.SelectedTracks.CollectionChanged += (_, _) => SyncSelectedLanes();
         viewModel.Tracks.CollectionChanged += (_, _) => SyncSelectedLanes();
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        viewModel.Workspace.Inspector.PropertyChanged += (_, _) => UpdateTransportLayout();
+        viewModel.Workspace.Browser.PropertyChanged += (_, _) => UpdateTransportLayout();
+        // Flash immediately when motion is enabled; otherwise hold lit for the same interval.
+        viewModel.Panicked += (_, _) =>
+        {
+            _panicFlashTimer.Stop();
+            PanicLamp.IsLit = true;
+            if (LedMotion.Fades)
+            {
+                PanicLamp.IsLit = false;
+            }
+            else
+            {
+                _panicFlashTimer.Interval = PanicLamp.FadeDuration;
+                _panicFlashTimer.Start();
+            }
+        };
+        SizeChanged += (_, _) => UpdateTransportLayout();
         AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnKeyboardKeyUp, RoutingStrategies.Tunnel);
         Deactivated += (_, _) =>
@@ -112,12 +144,75 @@ public partial class MainWindow : Window
         AttachEventList(viewModel);
         AttachWorkspace(viewModel);
         ApplyEditorVisibility();
+        UpdateTransportLayout();
 
         TempoBox.LostFocus += (_, _) => viewModel.CommitTempo(TempoBox.Text ?? string.Empty);
         MeterBox.LostFocus += (_, _) => viewModel.CommitMeter(MeterBox.Text ?? string.Empty);
         LoopStartBox.LostFocus += (_, _) => CommitLoopField(LoopStartBox, viewModel.Loop.StartText, viewModel.Loop.CommitStart);
         LoopLengthBox.LostFocus += (_, _) => CommitLoopField(LoopLengthBox, viewModel.Loop.LengthText, viewModel.Loop.CommitLength);
-        AttachTransportOverflow(viewModel);
+        var popovers = new (Control Anchor, Flyout Flyout)[]
+        {
+            (TempoMeterButton, TempoMeterButton.Flyout as Flyout ?? throw new InvalidOperationException("The tempo flyout is unavailable.")),
+            (LoopChip, AttachedPopover(LoopChip)),
+            (CountInButton, AttachedPopover(CountInButton)),
+            (ComputerKeyboardButton, AttachedPopover(ComputerKeyboardButton)),
+        };
+        foreach (var (anchor, flyout) in popovers)
+        {
+            flyout.Popup.AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
+            flyout.Opened += UpdatePlacement;
+            anchor.LayoutUpdated += UpdatePlacement;
+
+            void UpdatePlacement(object? sender, EventArgs e)
+            {
+                if (!flyout.IsOpen)
+                {
+                    return;
+                }
+
+                // Track the window-relative anchor; the centered unit moves without changing anchor-local bounds.
+                if (anchor.TranslatePoint(default, this) is not { } origin)
+                {
+                    return;
+                }
+
+                flyout.Popup.PlacementTarget = this;
+                flyout.Popup.PlacementRect = new Rect(origin, anchor.Bounds.Size);
+            }
+        }
+
+        AttachLampPopover(LoopChip, LoopButton, () => LoopStartBox);
+        AttachLampPopover(CountInButton, CountInButton, () => CountInBarsList.ContainerFromIndex(Math.Max(0, CountInBarsList.SelectedIndex)));
+        AttachLampPopover(ComputerKeyboardButton, ComputerKeyboardButton, () => KeysReadout.GetVisualDescendants().OfType<Button>().FirstOrDefault());
+        CountInBarsList.Tapped += (_, _) => AttachedPopover(CountInButton).Hide();
+        CountInBarsList.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key is Key.Up or Key.Down or Key.Left or Key.Right)
+            {
+                var index = Math.Max(0, CountInBarsList.SelectedIndex);
+                var row = index / 4;
+                var column = index % 4;
+                (row, column) = e.Key switch
+                {
+                    Key.Up => (Math.Max(0, row - 1), column),
+                    Key.Down => (Math.Min(3, row + 1), column),
+                    Key.Left => (row, Math.Max(0, column - 1)),
+                    _ => (row, Math.Min(3, column + 1)),
+                };
+                var nextIndex = row * 4 + column;
+                CountInBarsList.SelectedIndex = nextIndex;
+                CountInBarsList.ContainerFromIndex(nextIndex)?.Focus(NavigationMethod.Directional);
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key is Key.Return or Key.Enter or Key.Space)
+            {
+                AttachedPopover(CountInButton).Hide();
+                CountInButton.Focus(NavigationMethod.Tab);
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
 
         var command = CommandModifier;
         var nativeMenuBar = UseNativeMenuBar;
@@ -131,160 +226,138 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnDrop);
     }
 
-    private readonly Dictionary<Control, double> _transportWidths = [];
-    private bool _transportMoreFromKeyboard;
-    private Control[] _transportItems = [];
-    private Control[] _transportOverflowOrder = [];
-    private double _minimumSupportedWindowWidth;
-    private bool _transportPaneCollapsePending;
+    private bool _tempoMeterFromKeyboard;
+
+    private static Flyout AttachedPopover(Control anchor) => FlyoutBase.GetAttachedFlyout(anchor) as Flyout
+        ?? throw new InvalidOperationException($"The right-click popover for {anchor.Name} is unavailable.");
 
     /// <summary>
-    /// Keeps the transport one row: what doesn't fit moves, least needed first, into the More flyout and comes back, in its
-    /// original order, when there is room again. Position, the transport keys and tempo never move.
+    /// Right-click on a transport lamp (or Shift+F10 / the menu key while it has focus) opens its popover. Opened from
+    /// the keyboard, focus moves into the popover and returns to <paramref name="lamp"/> when it closes.
     /// </summary>
-    private void AttachTransportOverflow(MainViewModel viewModel)
+    private static void AttachLampPopover(Control anchor, Control lamp, Func<Control?> firstField)
     {
-        TransportOverflow.DataContext = viewModel;
-        _minimumSupportedWindowWidth = MinWidth;
-        _transportItems = [.. TransportControls.Children];
-        _transportOverflowOrder = [KeysGroup, LoopWell, InputActivity, ModeGutter, MeterWell];
-        SizeChanged += (_, _) => FitTransport();
-        TransportFooter.SizeChanged += (_, _) => FitTransport();
-        TransportControls.SizeChanged += (_, _) => FitTransport();
+        var flyout = AttachedPopover(anchor);
+        var fromKeyboard = false;
+        void Open(bool keyboard)
+        {
+            if (flyout.IsOpen)
+            {
+                return;
+            }
+
+            fromKeyboard = keyboard;
+            FlyoutBase.ShowAttachedFlyout(anchor);
+        }
+
+        anchor.ContextRequested += (_, e) =>
+        {
+            Open(!e.TryGetPosition(null, out Point _));
+            e.Handled = true;
+        };
+        lamp.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Apps || (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift))
+            {
+                Open(keyboard: true);
+                e.Handled = true;
+            }
+        };
+        flyout.Opened += (_, _) =>
+        {
+            if (fromKeyboard)
+            {
+                Dispatcher.UIThread.Post(() => firstField()?.Focus(NavigationMethod.Tab), DispatcherPriority.Input);
+            }
+        };
+        flyout.Closed += (_, _) =>
+        {
+            if (fromKeyboard)
+            {
+                fromKeyboard = false;
+                if (lamp.IsEffectivelyVisible)
+                {
+                    lamp.Focus(NavigationMethod.Tab);
+                }
+            }
+        };
     }
 
-    private void FitTransport()
+    private void OnTempoMeterFlyoutOpened(object? sender, EventArgs e)
     {
-        var spacing = TransportControls.Spacing;
-        foreach (var item in TransportControls.Children)
+        _tempoMeterFromKeyboard = TempoMeterButton.Classes.Contains(":focus-visible");
+        TempoBox.Focus(_tempoMeterFromKeyboard ? NavigationMethod.Tab : NavigationMethod.Pointer);
+    }
+
+    private void OnTempoMeterFlyoutClosed(object? sender, EventArgs e)
+    {
+        if (_tempoMeterFromKeyboard)
         {
-            if (item.IsVisible && item.Bounds.Width > 0)
+            _tempoMeterFromKeyboard = false;
+            if (TempoMeterButton.IsEffectivelyVisible)
             {
-                _transportWidths[item] = item.Bounds.Width;
+                TempoMeterButton.Focus(NavigationMethod.Tab);
             }
         }
+    }
 
-        if (TransportMoreGutter.IsVisible && TransportMoreGutter.Bounds.Width > 0)
+    private void UpdateTransportLayout()
+    {
+        var viewModel = _viewModel;
+        if (viewModel is null)
         {
-            _transportWidths[TransportMoreGutter] = TransportMoreGutter.Bounds.Width;
+            return;
         }
 
-        double WidthOf(Control c) => _transportWidths.TryGetValue(c, out var w) ? w : c.DesiredSize.Width;
-        var available = TransportFooter.Bounds.Width;
-        var overflow = new HashSet<Control>();
-        bool Fits()
+        if (Bounds.Width > 0 && Bounds.Width < _minimumSupportedWindowWidth && !_transportPaneCollapsePending)
         {
-            var shown = _transportItems.Where(i => i.IsVisible && !overflow.Contains(i)).ToList();
-            var width = shown.Sum(WidthOf) + (spacing * Math.Max(0, shown.Count - 1));
-            return width + (overflow.Count > 0 ? WidthOf(TransportMoreGutter) + spacing : 0) <= available;
-        }
-
-        foreach (var candidate in _transportOverflowOrder)
-        {
-            if (Fits())
-            {
-                break;
-            }
-
-            if (candidate.IsVisible)
-            {
-                overflow.Add(candidate);
-            }
-        }
-
-        // The first layout pass arranges the footer before the window has a width: that is not a narrow window. Once the
-        // window has a width, a footer squeezed to nothing by the side panes is the narrowest case, not an unmeasured one.
-        var measured = Bounds.Width > 0;
-        if (measured && !Fits() && Bounds.Width < _minimumSupportedWindowWidth && !_transportPaneCollapsePending && _viewModel is { } viewModel)
-        {
-            var collapsedPane = false;
-            if (viewModel.IsInspectorVisible)
-            {
-                viewModel.Workspace.Inspector.CollapseCommand.Execute(null);
-                collapsedPane = true;
-            }
-            else if (viewModel.Workspace.Browser.IsDocked)
-            {
-                viewModel.Workspace.Browser.CollapseCommand.Execute(null);
-                collapsedPane = true;
-            }
-
-            if (collapsedPane)
+            Action? collapsePane = viewModel.IsInspectorVisible
+                ? () => viewModel.Workspace.Inspector.CollapseCommand.Execute(null)
+                : viewModel.Workspace.Browser.IsDocked
+                    ? () => viewModel.Workspace.Browser.CollapseCommand.Execute(null)
+                    : null;
+            if (collapsePane is not null)
             {
                 _transportPaneCollapsePending = true;
+                collapsePane();
                 Dispatcher.UIThread.Post(() =>
                 {
                     _transportPaneCollapsePending = false;
-                    FitTransport();
+                    UpdateTransportLayout();
                 }, DispatcherPriority.Background);
                 return;
             }
         }
 
-        var inRow = _transportItems.Where(i => !overflow.Contains(i)).ToList();
-        var inMore = _transportItems.Where(overflow.Contains).ToList();
-        if (inRow.SequenceEqual(TransportControls.Children) && inMore.SequenceEqual(TransportOverflow.Children))
-        {
-            return;
-        }
+        var compact = Bounds.Width < 1280;
+        var beats = Math.Clamp(viewModel.TransportBeatCount, 1, 16);
+        var widthKey = compact
+            ? beats <= 8 ? "Width.TransportCounter.Compact"
+                : beats <= 12 ? "Width.TransportCounter.CompactMid"
+                : "Width.TransportCounter.CompactWide"
+            : beats <= 8 ? "Width.TransportCounter.Normal"
+                : "Width.TransportCounter.NormalWide";
+        var application = Avalonia.Application.Current
+            ?? throw new InvalidOperationException("Application resources are unavailable.");
+        var counterWidth = (double)application.FindResource(widthKey)!;
 
-        // Move only what changes places, so a control that stays (a Tempo box being typed in) is never detached and keeps focus.
-        foreach (var item in TransportControls.Children.Where(overflow.Contains).ToList())
-        {
-            TransportControls.Children.Remove(item);
-        }
-
-        foreach (var item in TransportOverflow.Children.Where(c => !overflow.Contains(c)).ToList())
-        {
-            TransportOverflow.Children.Remove(item);
-        }
-
-        PlaceInOrder(TransportControls.Children, inRow);
-        PlaceInOrder(TransportOverflow.Children, inMore);
-
-        TransportMoreGutter.IsVisible = overflow.Count > 0;
-        if (overflow.Count == 0)
-        {
-            TransportMore.Flyout?.Hide();
-        }
+        TransportCounter.Width = counterWidth;
+        SetClass(TransportBar, "compact", compact);
+        SetClass(TransportBar, "countingIn", viewModel.IsCountingIn);
     }
 
-    /// <summary>Opened from the keyboard, More takes focus at its first control (the loop start), so Tab moves through it.</summary>
-    private void OnTransportMoreOpened(object? sender, EventArgs e)
+    private static void SetClass(Control control, string name, bool enabled)
     {
-        _transportMoreFromKeyboard = TransportMore.Classes.Contains(":focus-visible");
-        if (_transportMoreFromKeyboard)
+        if (enabled)
         {
-            TransportOverflow.GetVisualDescendants().OfType<InputElement>()
-                .FirstOrDefault(c => c.Focusable && c.IsEffectivelyVisible && c.IsEffectivelyEnabled)?.Focus(NavigationMethod.Tab);
-        }
-    }
-
-    /// <summary>Closing More opened from the keyboard (Escape) hands focus back to More, not to the window.</summary>
-    private void OnTransportMoreClosed(object? sender, EventArgs e)
-    {
-        if (_transportMoreFromKeyboard)
-        {
-            _transportMoreFromKeyboard = false;
-            if (TransportMore.IsEffectivelyVisible)
+            if (!control.Classes.Contains(name))
             {
-                TransportMore.Focus(NavigationMethod.Tab);
+                control.Classes.Add(name);
             }
         }
-    }
-
-    /// <summary>
-    /// Inserts each wanted control missing from <paramref name="children"/> at its index. What is already there is a subsequence
-    /// of <paramref name="wanted"/> in the same order, so nothing already in place moves.
-    /// </summary>
-    private static void PlaceInOrder(Avalonia.Controls.Controls children, List<Control> wanted)
-    {
-        for (var i = 0; i < wanted.Count; i++)
+        else
         {
-            if (i >= children.Count || !ReferenceEquals(children[i], wanted[i]))
-            {
-                children.Insert(i, wanted[i]);
-            }
+            control.Classes.Remove(name);
         }
     }
 
@@ -535,6 +608,11 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(MainViewModel.IsEditorVisible))
         {
             ApplyEditorVisibility();
+        }
+
+        if (e.PropertyName is nameof(MainViewModel.TransportBeatCount) or nameof(MainViewModel.IsCountingIn))
+        {
+            UpdateTransportLayout();
         }
     }
 
@@ -1119,6 +1197,22 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (IsTransportPopoverOpen())
+        {
+            var popupEditing = FocusedTextBox() is { IsFocused: true } focusedPopupTextBox ? focusedPopupTextBox : null;
+            if (popupEditing is null && sender is Popup popup)
+            {
+                popupEditing = popup.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(textBox => textBox.IsFocused);
+            }
+
+            if (popupEditing is not null)
+            {
+                HandleTextKey(popupEditing, e, vm);
+            }
+
+            return;
+        }
+
         var command = CommandModifier;
         var modifiers = e.KeyModifiers;
         if (FocusedTextBox() is { } editing)
@@ -1184,12 +1278,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Enter activates these toolbar toggles and the transport's More rather than starting a track rename. Space remains the play shortcut.
+        // Enter activates toolbar and transport controls rather than renaming a track. Space remains the play shortcut.
         if (e.Key is Key.Return or Key.Enter && modifiers == KeyModifiers.None
             && FocusManager?.GetFocusedElement() is { } focused
             && (ReferenceEquals(focused, InspectorButton) || ReferenceEquals(focused, BrowserButton)
                 || ReferenceEquals(focused, MixerButton) || ReferenceEquals(focused, EditorsButton) || ReferenceEquals(focused, SettingsButton)
-                || ReferenceEquals(focused, TransportMore)))
+                || focused is Button transportButton && transportButton.GetVisualAncestors().Contains(TransportBar)))
         {
             return;
         }
@@ -1266,6 +1360,12 @@ public partial class MainWindow : Window
                 break;
         }
     }
+
+    private bool IsTransportPopoverOpen() =>
+        TempoMeterButton.Flyout?.IsOpen == true
+        || (FlyoutBase.GetAttachedFlyout(LoopChip) as Flyout)?.IsOpen == true
+        || (FlyoutBase.GetAttachedFlyout(CountInButton) as Flyout)?.IsOpen == true
+        || (FlyoutBase.GetAttachedFlyout(ComputerKeyboardButton) as Flyout)?.IsOpen == true;
 
     /// <summary>
     /// Computer keyboard notes, by physical position so the layout is the same on AZERTY and others:
@@ -1399,6 +1499,20 @@ public partial class MainWindow : Window
                     : editing == LoopStartBox ? vm.Loop.StartText
                     : vm.Loop.LengthText;
             }
+
+            if (editing == TempoBox || editing == MeterBox)
+            {
+                TempoMeterButton.Focus(NavigationMethod.Tab);
+                TempoMeterButton.Flyout?.Hide();
+            }
+            else
+            {
+                LoopButton.Focus(NavigationMethod.Tab);
+                AttachedPopover(LoopChip).Hide();
+            }
+
+            e.Handled = true;
+            return;
         }
         else if (editing.Classes.Contains("commit") && e.Key == Key.Escape)
         {
@@ -1434,6 +1548,7 @@ public partial class MainWindow : Window
             _detached.Clear();
             _frameTimer.Stop();
             _autosaveTimer.Stop();
+            _panicFlashTimer.Stop();
             Close();
         }
     }

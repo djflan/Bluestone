@@ -57,6 +57,7 @@ internal static class ThemeApplier
             Stops("Shadow.AccentGlow", "Shadow.AccentGlowColor"),
             Stops("Shadow.AccentGlowTight", "Shadow.AccentGlowTightColor"),
             Stops("Shadow.Inset", "Shadow.InsetColor"),
+            Stops("Shadow.TransportUnit", "Shadow.TransportInsetColor", "Shadow.TransportHighlightColor"),
             Stops("Shadow.RecordGlow", "Shadow.RecordGlowColor"),
         ]);
 

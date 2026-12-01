@@ -72,6 +72,22 @@ public sealed class DisplaySettingsTests : IDisposable
     }
 
     [Fact]
+    public void BeatLamps_DefaultToTrail_SaveTheirChoice_AndReadAnUnknownValueAsTheDefault()
+    {
+        var store = new DisplaySettingsStore(File());
+        var display = new DisplayViewModel();
+        display.Use(store);
+        Assert.Equal(BeatLampStyle.Trail, display.BeatLamps);
+
+        display.BeatLampsChoice = DisplayViewModel.BeatLampStyles.Single(s => s.Style == BeatLampStyle.Flash);
+        Assert.Equal(BeatLampStyle.Flash, store.Load().BeatLamps);
+        Assert.Contains("\"beatLamps\": \"flash\"", System.IO.File.ReadAllText(File()));
+
+        System.IO.File.WriteAllText(File(), """{ "beatLamps": "sparkle", "ledFade": false }""");
+        Assert.Equal(new DisplaySettings { LedFade = false }, store.Load());
+    }
+
+    [Fact]
     public void AFailedSave_IsReportedOnce_UntilASaveSucceedsAgain()
     {
         // A file where the settings folder should be: every save fails with an IOException.

@@ -32,7 +32,7 @@ internal sealed class LedSprite(Bitmap image, double pad)
 internal static class LedLight
 {
     /// <summary>The bitmaps' pixel density: sharp on a 2× display, and soft light needs no more on a 3× one.</summary>
-    private const double Scale = 2;
+    internal const double Scale = 2;
 
     /// <summary>Brightness levels a fading lamp's light passes through (a lamp at <c>LedLevels.Steps</c> is level 4).</summary>
     public const int Levels = 4;
@@ -71,8 +71,67 @@ internal static class LedLight
     /// </summary>
     public static LedSprite? Bake(Color color, Size size, double radius, bool ellipse, double intensity, double spread = 1)
     {
+        if (size.Width <= 0 || size.Height <= 0 || Light(intensity, spread) is not { } light)
+        {
+            return null;
+        }
+
+        return Paint(size, light.Pad, (canvas, lamp) =>
+        {
+            using var paint = new SKPaint { IsAntialias = true, BlendMode = SKBlendMode.Plus };
+
+            // The spill: the lamp's own colour, wide and faint, on the surface it sits in.
+            using (var spill = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)light.SpillSigma))
+            {
+                paint.MaskFilter = spill;
+                Layers(canvas, paint, color, light.SpillGain, lamp.Inflate(spread), radius + spread, ellipse);
+            }
+
+            // The bloom: hotter and tighter, the lens scattering its core.
+            using (var bloom = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)light.BloomSigma))
+            {
+                paint.MaskFilter = bloom;
+                Layers(canvas, paint, Palette.Lighten(color, 0.15), light.BloomGain, lamp.Inflate(0.3), radius + 0.3, ellipse);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Bakes the light of a lamp shaped like <paramref name="mask"/> (a lit legend: its alpha, <see cref="Scale"/> pixels
+    /// to the DIP, covering <paramref name="size"/>), with the same spill and bloom as a round or square lamp's, so a
+    /// lit glyph glows in its own shape instead of as a disc. Null while the glow is off or the light would be invisible.
+    /// </summary>
+    public static LedSprite? BakeShape(Color color, SKImage mask, Size size, double intensity, double spread = 1)
+    {
+        if (size.Width <= 0 || size.Height <= 0 || Light(intensity, spread) is not { } light)
+        {
+            return null;
+        }
+
+        return Paint(size, light.Pad, (canvas, lamp) =>
+        {
+            var target = new SKRect((float)lamp.X, (float)lamp.Y, (float)lamp.Right, (float)lamp.Bottom);
+            Shape(light.SpillSigma, color, light.SpillGain);
+            Shape(light.BloomSigma, Palette.Lighten(color, 0.15), light.BloomGain);
+
+            void Shape(double sigma, Color tint, double gain)
+            {
+                using var blur = SKImageFilter.CreateBlur((float)sigma, (float)sigma);
+                for (; gain > 0.01; gain -= 1)
+                {
+                    using var colour = SKColorFilter.CreateBlendMode(Sk(Palette.Alpha(tint, Math.Min(1, gain))), SKBlendMode.SrcIn);
+                    using var paint = new SKPaint { IsAntialias = true, BlendMode = SKBlendMode.Plus, ColorFilter = colour, ImageFilter = blur };
+                    canvas.DrawImage(mask, target, new SKSamplingOptions(SKFilterMode.Linear), paint);
+                }
+            }
+        });
+    }
+
+    /// <summary>The light's blurs and gains, or null while the glow is off or the light would be invisible.</summary>
+    private static Spread? Light(double intensity, double spread)
+    {
         var s = Glow.Strength;
-        if (!Glow.IsOn || intensity <= 0 || size.Width <= 0 || size.Height <= 0)
+        if (!Glow.IsOn || intensity <= 0)
         {
             return null;
         }
@@ -84,12 +143,12 @@ internal static class LedLight
         var spillGain = SpillGain * intensity * s;
         // The bloom never outshines the lamp's own edge (it would read as a ring), so it stops at full alpha.
         var bloomGain = Math.Min(1, BloomGain * intensity * s);
-        if (spillGain < 0.01 && bloomGain < 0.01)
-        {
-            return null;
-        }
+        return spillGain < 0.01 && bloomGain < 0.01 ? null : new Spread(spillSigma, bloomSigma, spillGain, bloomGain, Math.Ceiling((spillSigma * 2.8) + 1));
+    }
 
-        var pad = Math.Ceiling((spillSigma * 2.8) + 1);
+    // A light's canvas: the lamp drawn at (pad, pad) by paint, in DIPs, then wrapped as a sprite.
+    private static LedSprite Paint(Size size, double pad, Action<SKCanvas, Rect> paint)
+    {
         var width = (int)Math.Ceiling((size.Width + (2 * pad)) * Scale);
         var height = (int)Math.Ceiling((size.Height + (2 * pad)) * Scale);
         var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -98,24 +157,7 @@ internal static class LedLight
         {
             canvas.Clear(SKColors.Transparent);
             canvas.Scale((float)Scale);
-            var lamp = new Rect(pad, pad, size.Width, size.Height);
-            using var paint = new SKPaint { IsAntialias = true, BlendMode = SKBlendMode.Plus };
-
-            // The spill: the lamp's own colour, wide and faint, on the surface it sits in.
-            using (var spill = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)spillSigma))
-            {
-                paint.MaskFilter = spill;
-                Layers(canvas, paint, color, spillGain, lamp.Inflate(spread), radius + spread, ellipse);
-            }
-
-            // The bloom: hotter and tighter, the lens scattering its core.
-            using (var bloom = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)bloomSigma))
-            {
-                paint.MaskFilter = bloom;
-                Layers(canvas, paint, Palette.Lighten(color, 0.15), bloomGain, lamp.Inflate(0.3), radius + 0.3, ellipse);
-            }
-
-            paint.MaskFilter = null;
+            paint(canvas, new Rect(pad, pad, size.Width, size.Height));
         }
 
         // At 96 DPI the bitmap's size is its pixel size, so drawing it into a rectangle takes every pixel (at a higher DPI
@@ -149,4 +191,6 @@ internal static class LedLight
     }
 
     private static SKColor Sk(Color c) => new(c.R, c.G, c.B, c.A);
+
+    private sealed record Spread(double SpillSigma, double BloomSigma, double SpillGain, double BloomGain, double Pad);
 }

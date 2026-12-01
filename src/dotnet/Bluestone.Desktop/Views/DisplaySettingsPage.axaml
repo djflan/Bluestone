@@ -357,6 +357,13 @@
                   AutomationProperties.Name="LED warm-up" AutomationProperties.HelpText="LEDs ease on as they light, like a lamp warming." />
         <TextBlock Classes="settingHint" TextWrapping="Wrap"
                    Text="Both are ignored while the system's Reduce motion setting is on, or when Bluestone can't read it; LEDs then switch instantly." />
+        <Grid Classes="settingRow" ColumnDefinitions="140,*">
+          <TextBlock Classes="label" Text="Beat lamps" />
+          <ComboBox x:Name="BeatLampsBox" Grid.Column="1" ItemsSource="{x:Static vm:DisplayViewModel.BeatLampStyles}" SelectedItem="{Binding BeatLampsChoice}"
+                    HorizontalAlignment="Stretch" AutomationProperties.Name="Beat lamps" />
+        </Grid>
+        <TextBlock Classes="settingHint" TextWrapping="Wrap"
+                   Text="How the beat lamps under the transport's position follow the count. A trail fades over three beats at the tempo." />
       </StackPanel>
 
       <StackPanel Classes="settingsGroup">

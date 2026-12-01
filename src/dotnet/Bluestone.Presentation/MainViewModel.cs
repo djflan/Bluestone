@@ -55,6 +55,52 @@ public sealed record MessageItem(MessageSeverity Severity, string Source, string
     public string SeverityText => Severity.ToString();
 }
 
+/// <summary>A beat displayed by the transport.</summary>
+public sealed class TransportBeatSegment : ObservableObject
+{
+    private bool _isCurrent;
+    private bool _isPast;
+    private long _pulse;
+
+    internal TransportBeatSegment(int beatNumber, bool isCurrent, bool isPast, long pulse)
+    {
+        BeatNumber = beatNumber;
+        _isCurrent = isCurrent;
+        _isPast = isPast;
+        _pulse = pulse;
+    }
+
+    public int BeatNumber { get; }
+
+    public bool IsCurrent
+    {
+        get => _isCurrent;
+        private set => SetProperty(ref _isCurrent, value);
+    }
+
+    public bool IsPast
+    {
+        get => _isPast;
+        private set => SetProperty(ref _isPast, value);
+    }
+
+    public long Pulse
+    {
+        get => _pulse;
+        private set => SetProperty(ref _pulse, value);
+    }
+
+    internal void SetPosition(bool isCurrent, bool isPast, long pulse)
+    {
+        IsCurrent = isCurrent;
+        IsPast = isPast;
+        if (isCurrent)
+        {
+            Pulse = pulse;
+        }
+    }
+}
+
 /// <summary>
 /// The main window's state and commands. A thin client of <see cref="ProjectSession"/> and
 /// <see cref="PlaybackController"/>: it owns no musical data and never schedules MIDI.
@@ -71,11 +117,24 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly PluginDeviceHost? _plugins;
     private readonly IUiDispatcher _dispatcher;
     private readonly MidiMonitor? _monitor;
+    private readonly ObservableCollection<TransportBeatSegment> _transportBeatSegments = CreateTransportBeatSegments(4, 1, 0);
     private IReadOnlyList<EndpointDescriptor> _outputDescriptors = [];
     private int _refreshing;
     private int _refreshAgain;
     private long _lastInputCount;
     private int _inputActivityFrames;
+    private long _lastTransportBeatBar = -1;
+    private int _lastTransportBeat = -1;
+    private long _lastTransportTick = long.MinValue;
+    private long _lastTransportLoopWraps;
+    private long _transportBeatPulse;
+    private bool _wasCountingIn;
+    private TimeSpan _countInDisplayStartedAt;
+    private TimeSpan _countInDisplayBeatLength;
+    private int _countInDisplayBeatCount = 4;
+    private long _lastCountInBeatIndex = -1;
+    private long _countInDisplayGeneration;
+    private long _lastCountInDisplayGeneration = -1;
     private ProjectId _workspaceProject;
     private string? _workspacePath;
     private int _statusQueued;
@@ -91,6 +150,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _monitor = monitor;
+        TransportBeatSegments = new ReadOnlyObservableCollection<TransportBeatSegment>(_transportBeatSegments);
+        Display.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DisplayViewModel.BeatLamps))
+            {
+                UpdateTransportBeatFade();
+                OnPropertyChanged(nameof(TransportBeatsFlash));
+            }
+        };
         Project = session.Project;
         Selection = new SelectionViewModel(this);
         Browser = new BrowserViewModel(this);
@@ -497,10 +565,40 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public string WindowTitle => $"{ProjectName}{(IsDirty ? " — edited" : string.Empty)} · Bluestone";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash))]
     public partial bool IsPlaying { get; private set; }
 
     [ObservableProperty]
     public partial long PlayheadTick { get; private set; }
+
+    [ObservableProperty]
+    public partial int TransportBeatCount { get; private set; } = 4;
+
+    [ObservableProperty]
+    public partial int TransportCurrentBeat { get; private set; } = 1;
+
+    public ReadOnlyObservableCollection<TransportBeatSegment> TransportBeatSegments { get; }
+
+    /// <summary>How many beats a passed beat lamp takes to fade out in <see cref="BeatLampStyle.Trail"/>.</summary>
+    public const int TransportBeatTrailBeats = 3;
+
+    /// <summary>How long a beat lamp takes to fade after its flash in <see cref="BeatLampStyle.Flash"/>.</summary>
+    public static readonly TimeSpan TransportBeatFlashFade = TimeSpan.FromMilliseconds(450);
+
+    private TimeSpan _transportBeatLength = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// How long a beat lamp takes to fade out: <see cref="TransportBeatTrailBeats"/> beats at the tempo and meter under the
+    /// playhead for a trail, or <see cref="TransportBeatFlashFade"/> for a flash.
+    /// </summary>
+    [ObservableProperty]
+    public partial TimeSpan TransportBeatFade { get; private set; } = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>Whether a beat lamp flashes on its beat and fades at once (Flash while rolling) rather than holding lit.</summary>
+    public bool TransportBeatsFlash => Display.BeatLamps == BeatLampStyle.Flash && IsTransportRolling;
+
+    private void UpdateTransportBeatFade() =>
+        TransportBeatFade = Display.BeatLamps == BeatLampStyle.Flash ? TransportBeatFlashFade : _transportBeatLength * TransportBeatTrailBeats;
 
     [ObservableProperty]
     public partial string PositionText { get; private set; } = "1.1.000";
@@ -520,12 +618,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial string OutputsText { get; private set; } = string.Empty;
 
-    public string PlayButtonText => IsPlaying ? "Pause" : "Play";
+    public string PlayButtonText => IsTransportRolling ? "Stop" : "Play";
+
+    public bool IsTransportRolling => IsPlaying || IsRecording || IsCountingIn;
+
+    public bool IsRecordLampLit => IsRecording || IsCountingIn;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash))]
     public partial bool IsRecording { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash))]
     public partial bool IsCountingIn { get; private set; }
 
     /// <summary>True for a moment after MIDI input arrives, for the activity indicator.</summary>
@@ -561,9 +665,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial bool IsCountInEnabled { get; set; } = true;
 
-    /// <summary>Bars of count-in when <see cref="IsCountInEnabled"/>: 1 or 2.</summary>
+    /// <summary>Bars of count-in when <see cref="IsCountInEnabled"/>: 1 to <see cref="MaxCountInBars"/>.</summary>
     [ObservableProperty]
     public partial int CountInBars { get; set; } = 1;
+
+    public const int MaxCountInBars = 16;
+
+    /// <summary>The count-in lengths offered: 1 to <see cref="MaxCountInBars"/> bars.</summary>
+    public IReadOnlyList<int> CountInBarChoices { get; } = Enumerable.Range(1, MaxCountInBars).ToArray();
 
     /// <summary>Replace what is under a take instead of merging with it.</summary>
     [ObservableProperty]
@@ -616,7 +725,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnCountInBarsChanged(int value)
     {
-        var clamped = Math.Clamp(value, 1, 4);
+        var clamped = Math.Clamp(value, 1, MaxCountInBars);
         if (clamped != value)
         {
             CountInBars = clamped;
@@ -859,10 +968,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var engine = _playback.Transport;
         var sequence = Project.Sequence;
         var tick = engine.Position;
+        var loopWraps = engine.LoopWraps;
         IsPlaying = engine.State == TransportState.Playing;
         IsCountingIn = engine.IsCountingIn;
         RefreshSignals(tick.Value, System.Diagnostics.Stopwatch.GetTimestamp());
-        OnPropertyChanged(nameof(PlayButtonText));
         IsRecording = _playback.Recorder.IsRecording;
         if (IsRecording && _playback.Recorder.RecordingTrack is { } recording)
         {
@@ -886,10 +995,63 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PlayheadTick = tick.Value;
         SoundingNotes = _playback.Recorder.HeldNotes
             | (IsPlaying && !IsCountingIn && Editor.Track is { } edited && IsAudible(sequence, edited) ? NotesAt(edited, tick.Value) : 0);
-        PositionText = Formatting.Position(sequence.MeterMap.ToBarBeatTick(tick));
+        var barBeat = sequence.MeterMap.ToBarBeatTick(tick);
+        var meter = sequence.MeterMap.SignatureAt(tick);
+        var tempo = sequence.TempoMap.TempoAt(tick);
+        if (meter.TryGetTicksPerBeat(sequence.TempoMap.Ppqn, out var ticksPerBeat))
+        {
+            _transportBeatLength = TimeSpan.FromMicroseconds(
+                (double)tempo.MicrosecondsPerQuarterNote * ticksPerBeat.Value / sequence.TempoMap.Ppqn.TicksPerQuarterNote);
+            UpdateTransportBeatFade();
+        }
+
+        PositionText = Formatting.Position(barBeat);
+        TransportBeatCount = meter.Numerator;
+        var displayBeat = barBeat.Beat;
+        if (IsCountingIn)
+        {
+            var now = engine.Clock.Now;
+            if (!_wasCountingIn || _lastCountInDisplayGeneration != _countInDisplayGeneration)
+            {
+                _countInDisplayStartedAt = now;
+                _countInDisplayBeatLength = _transportBeatLength;
+                _countInDisplayBeatCount = meter.Numerator;
+                _lastCountInBeatIndex = -1;
+                _lastCountInDisplayGeneration = _countInDisplayGeneration;
+            }
+
+            var elapsed = now - _countInDisplayStartedAt;
+            var beatIndex = _countInDisplayBeatLength.Ticks > 0 ? Math.Max(0, elapsed.Ticks / _countInDisplayBeatLength.Ticks) : 0;
+            displayBeat = (int)(beatIndex % _countInDisplayBeatCount) + 1;
+            if (!_wasCountingIn || beatIndex != _lastCountInBeatIndex)
+            {
+                _transportBeatPulse++;
+            }
+
+            _lastCountInBeatIndex = beatIndex;
+            TransportBeatCount = _countInDisplayBeatCount;
+        }
+        else
+        {
+            if (_wasCountingIn || barBeat.Bar != _lastTransportBeatBar || barBeat.Beat != _lastTransportBeat
+                || tick.Value < _lastTransportTick || loopWraps != _lastTransportLoopWraps)
+            {
+                _transportBeatPulse++;
+            }
+
+            _lastCountInBeatIndex = -1;
+        }
+
+        _wasCountingIn = IsCountingIn;
+        _lastTransportBeatBar = barBeat.Bar;
+        _lastTransportBeat = barBeat.Beat;
+        _lastTransportTick = tick.Value;
+        _lastTransportLoopWraps = loopWraps;
+        TransportCurrentBeat = displayBeat;
+        UpdateTransportBeatSegments(TransportBeatCount, displayBeat, _transportBeatPulse);
         TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));
-        TempoText = Formatting.Tempo(sequence.TempoMap.TempoAt(tick));
-        MeterText = sequence.MeterMap.SignatureAt(tick).ToString();
+        TempoText = Formatting.Tempo(tempo);
+        MeterText = meter.ToString();
 
         var stats = engine.SnapshotStatistics();
         TimingText = stats.Dispatched == 0
@@ -907,6 +1069,36 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 MonitorEntries.RemoveAt(0);
             }
+        }
+    }
+
+    private static ObservableCollection<TransportBeatSegment> CreateTransportBeatSegments(int count, int currentBeat, long pulse)
+    {
+        var segments = new ObservableCollection<TransportBeatSegment>();
+        for (var beat = 1; beat <= Math.Min(count, 16); beat++)
+        {
+            segments.Add(new TransportBeatSegment(beat, beat == currentBeat, beat < currentBeat, beat == currentBeat ? pulse : 0));
+        }
+
+        return segments;
+    }
+
+    private void UpdateTransportBeatSegments(int count, int currentBeat, long pulse)
+    {
+        if (_transportBeatSegments.Count != Math.Min(count, 16))
+        {
+            _transportBeatSegments.Clear();
+            foreach (var segment in CreateTransportBeatSegments(count, currentBeat, pulse))
+            {
+                _transportBeatSegments.Add(segment);
+            }
+
+            return;
+        }
+
+        foreach (var segment in _transportBeatSegments)
+        {
+            segment.SetPosition(segment.BeatNumber == currentBeat, segment.BeatNumber < currentBeat, pulse);
         }
     }
 
@@ -1143,6 +1335,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         var options = new RecordOptions(IsCountInEnabled ? CountInBars : 0, IsReplaceRecording);
+        if (options.CountInBars > 0)
+        {
+            _countInDisplayGeneration++;
+        }
+
         await RunAsync("Record", () => _playback.RecordAsync(target.Id, options));
         ApplyThru();
         IsRecording = _playback.Recorder.IsRecording;
@@ -1275,10 +1472,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ReturnToStart() => SeekTo(0);
 
+    /// <summary>Raised each time Panic fires, from the button or its shortcut, so the view can flash its lamp.</summary>
+    public event EventHandler? Panicked;
+
     [RelayCommand]
     private void Panic()
     {
         _playback.Panic();
+        Panicked?.Invoke(this, EventArgs.Empty);
         AddMessage(MessageSeverity.Info, "Panic", "Sent All Notes Off, All Sound Off, and sustain off on every channel of every output.");
     }
 

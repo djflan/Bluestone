@@ -164,5 +164,57 @@ The minimal-UI work changes the desktop layer's reflection of this model, not th
 - **Fixed side regions.** The Inspector and Browser are docked at one fixed, equal width (`Width.SidePane`, 240 DIP)
   and run the full height down to the status line. Their inner-edge resize handles are removed; `LeftExtent` and
   `RightExtent` are still saved and loaded but no longer applied. The detail region still resizes by its top edge.
-- **Transport in the center column.** The transport is the footer of the center column, between the side regions,
-  one row high (`Height.TransportBar`, 44 DIP). It never wraps; controls that don't fit move into a **More** flyout.
+- **Historical transport placement (superseded 2026-11-30 below).** The minimal-UI decision placed the transport
+  in the center-column footer, between the side regions, one row high (`Height.TransportBar`, 44 DIP), with a
+  **More** flyout for controls that did not fit. This records the earlier decision, not the current placement.
+
+## Supersession note (2026-11-30): consolidated adaptive top-bar transport
+
+[Issue #148](https://github.com/djflan/Bluestone/issues/148) supersedes only the transport-placement and overflow
+portion of the 2026-11-29 minimal-chrome note. The approved direction is a consolidated **top-bar** transport,
+not a center-column footer. The remaining workspace regions, ownership, and local layout decisions stand.
+The [saved transport handoff](../transport-redesign/README.md) records the selected round 5 concept 03,
+**"All lamps"**, with counter widths superseded by adaptive stress-test card 03. This is the selected design,
+not a new design-selection round or evidence that the application has been validated.
+
+- **One stable row.** Keep all controls present inside one consolidated top-bar unit, without wrapping, hiding
+  controls, or a More overflow flyout. Preserve the surrounding top-bar identity, menus, workspace, and Settings
+  behavior.
+- **Lamp actions and modes.** Play becomes Stop in the same target during playback, recording, and count-in.
+  Record glows red during count-in and recording. Permanent locate lamps provide go to start, back one bar, and
+  forward one bar, preserving return-to-start. Loop, metronome, Pre/count-in, and computer keyboard are mode lamps;
+  MIDI input activity is status-only, not a clickable mode. Count-in position and beat indication are red; during
+  count-in the elapsed-time text is replaced by the count-in label at normal width; compact width retains the red
+  position and beats without the label. The tooltip retains elapsed time.
+- **Preserve interaction.** Keep the loop-range readout, loop editing, full keyboard settings and readout
+  (octave, velocity, channel, and last note), existing shortcuts, editing commits, keyboard reachability,
+  focus/return behavior, and accessible names and states. Interactive lamps remain semantic buttons or toggles,
+  not decorative indicators with pointer-only handlers. At compact width elapsed time may move to a tooltip;
+  during count-in the tooltip retains elapsed time. Tempo and meter are stacked in one edit target that opens
+  labeled fields. Enter commits, Escape cancels, keyboard focus returns to the trigger, and open editors follow
+  their anchors when resizing. Controls may not disappear.
+- **Adaptive presentation through 16 beats.** The approved reference's counter-box widths (not whole-unit widths)
+  are 170/110 px for 1–8 beats, 188/128 px for 9–12, and 188/150 px for 13–16, normal/compact respectively
+  (1440/1040 window references). Beat segments share the available inner width. Width depends on meter and
+  layout, not current beat, text length, playback state, or enabled modes. Extreme position, elapsed-time, and
+  tempo text shrinks inside its box rather than clipping or moving controls. Production presentation
+  uses current theme and `Font.*` tokens, not raw mockup CSS.
+- **Unchanged implementation boundary.** Presentation derives observable meter/beat and control state from
+  existing playback state; Desktop owns top-bar composition, lamp visuals, adaptive sizing, and text fitting.
+  Reuse existing transport, seek, and edit commands. This changes presentation only: no domain musical-time
+  change, engine scheduling/timing change, project-format migration, or engine/plugin protocol change.
+- **Deferred limits and approval.** Presentation support beyond 16 beats and text beyond four-digit bars is
+  deferred; these are not restrictions on the musical model and must not clamp or corrupt project values.
+  Four-digit bars remain in the intended validation scope. Windows running-app validation at 1040/1440 DIP is
+  complete; the user approved the running app. Approval of the mockup is not a hardware or timing verification,
+  which is not claimed by this note.
+- **As built, departing from the reference at the user's request.** Every transport control is an unframed lamp
+  (the glyph lights and throws LED light; no frame, fill, or outline), not the reference's framed keys. Go to start
+  sits just left of Play. Loop, count-in, and computer-keyboard settings open from a right-click (or Shift+F10 or
+  menu key) popover on each lamp instead of secondary buttons; the count-in popover offers 1 to 16 bars. The
+  keyboard lamp no longer shows the octave; the octave is in its popover. The loop-range readout shows the first
+  and last bar and is sized to its text, so a long range widens the unit rather than shrinking; it changes only when
+  the loop is edited. The MIDI input lamp is amber (`Transport.MidiLamp`), and Panic moved into the unit as a
+  warning-triangle lamp. Beat lamps fade smoothly, following Settings ▸ Display ▸ **Beat lamps** (Trail or Flash), an
+  application-wide display setting, not project data. The project's name is no longer repeated in the top bar; the
+  window title carries it.

@@ -15,6 +15,16 @@ public enum JunctionLevelStyle
     Peak,
 }
 
+/// <summary>How the transport's beat lamps follow the count.</summary>
+public enum BeatLampStyle
+{
+    /// <summary>The current beat holds lit and passed beats fade out over a few beats, a trail behind the count (the default).</summary>
+    Trail,
+
+    /// <summary>While the transport rolls, each beat lamp flashes as its beat hits and fades straight away.</summary>
+    Flash,
+}
+
 /// <summary>
 /// How Bluestone draws things that are a matter of taste, not of the project. One set for the whole application. Colors are
 /// not here: the meter gradients and the MIDI LED color belong to the theme (<see cref="ThemeDefinition"/>, ADR 0053).
@@ -41,6 +51,9 @@ public sealed record DisplaySettings
     /// <summary>Whether chain meters show the 0 dBFS notch.</summary>
     public bool ShowZeroDbNotch { get; init; } = true;
 
+    /// <summary>How the transport's beat lamps follow the count.</summary>
+    public BeatLampStyle BeatLamps { get; init; } = BeatLampStyle.Trail;
+
     public const int MinGlowStrength = 0;
     public const int DefaultGlowStrength = 100;
     public const int MaxGlowStrength = 200;
@@ -57,7 +70,7 @@ public sealed class DisplaySettingsStore(string path)
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new LenientEnum<JunctionLevelStyle>() },
+        Converters = { new LenientEnum<JunctionLevelStyle>(), new LenientEnum<BeatLampStyle>() },
     };
 
     public string Path { get; } = path ?? throw new ArgumentNullException(nameof(path));
@@ -82,9 +95,11 @@ public sealed class DisplaySettingsStore(string path)
             // old indicator positions, sizes, and LED shapes, and the colors now in the theme) are ignored.
             var defaults = new DisplaySettings();
             var levelStyle = root.TryGetProperty("levelStyle", out var style) ? style.Deserialize<JunctionLevelStyle>(Options) : defaults.LevelStyle;
+            var beatLamps = root.TryGetProperty("beatLamps", out var beats) ? beats.Deserialize<BeatLampStyle>(Options) : defaults.BeatLamps;
             return new DisplaySettings
             {
                 LevelStyle = Enum.IsDefined(levelStyle) ? levelStyle : defaults.LevelStyle,
+                BeatLamps = Enum.IsDefined(beatLamps) ? beatLamps : defaults.BeatLamps,
                 LedFade = Flag(root, "ledFade") ?? defaults.LedFade,
                 LedWarmup = Flag(root, "ledWarmup") ?? defaults.LedWarmup,
                 LedGlow = Flag(root, "ledGlow") ?? defaults.LedGlow,
@@ -144,6 +159,12 @@ public sealed record LevelStyleOption(JunctionLevelStyle Style, string Name)
     public override string ToString() => Name;
 }
 
+/// <summary>A <see cref="BeatLampStyle"/> as a list choice.</summary>
+public sealed record BeatLampOption(BeatLampStyle Style, string Name)
+{
+    public override string ToString() => Name;
+}
+
 /// <summary>
 /// Settings ▸ Display: application-wide display preferences, saved as soon as they change. The meter gradients and the MIDI
 /// LED color are the active theme's (ADR 0053): editing one writes it into the theme's file.
@@ -178,6 +199,12 @@ public sealed partial class DisplayViewModel : ObservableObject
     [
         new(JunctionLevelStyle.RmsAndPeak, "Average level, with the peak held"),
         new(JunctionLevelStyle.Peak, "Peak level"),
+    ];
+
+    public static IReadOnlyList<BeatLampOption> BeatLampStyles { get; } =
+    [
+        new(BeatLampStyle.Trail, "Trail: the current beat holds, passed beats fade"),
+        new(BeatLampStyle.Flash, "Flash: each beat flashes as it hits"),
     ];
 
     /// <summary>Colours offered as one-click swatches, for a gradient stop or the MIDI LED.</summary>
@@ -220,6 +247,18 @@ public sealed partial class DisplayViewModel : ObservableObject
     {
         get => LevelStyles.First(s => s.Style == LevelStyle);
         set => LevelStyle = value?.Style ?? JunctionLevelStyle.Peak;
+    }
+
+    /// <summary>How the transport's beat lamps follow the count.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BeatLampsChoice))]
+    public partial BeatLampStyle BeatLamps { get; set; } = BeatLampStyle.Trail;
+
+    /// <summary><see cref="BeatLamps"/> as a list choice, for the Settings page.</summary>
+    public BeatLampOption BeatLampsChoice
+    {
+        get => BeatLampStyles.First(s => s.Style == BeatLamps);
+        set => BeatLamps = value?.Style ?? BeatLampStyle.Trail;
     }
 
     /// <summary>
@@ -427,6 +466,7 @@ public sealed partial class DisplayViewModel : ObservableObject
             GlowStrength = settings.GlowStrength;
             ShowPeakMarker = settings.ShowPeakMarker;
             ShowZeroDbNotch = settings.ShowZeroDbNotch;
+            BeatLamps = settings.BeatLamps;
         }
         finally
         {
@@ -444,7 +484,10 @@ public sealed partial class DisplayViewModel : ObservableObject
         GlowStrength = GlowStrength,
         ShowPeakMarker = ShowPeakMarker,
         ShowZeroDbNotch = ShowZeroDbNotch,
+        BeatLamps = BeatLamps,
     };
+
+    partial void OnBeatLampsChanged(BeatLampStyle value) => SaveDisplay();
 
     partial void OnLevelStyleChanged(JunctionLevelStyle value) => SaveDisplay();
 

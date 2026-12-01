@@ -88,10 +88,11 @@ internal sealed class AppUnderTest : IAsyncDisposable
         bool nativeMenuBar = false,
         IUserInteraction? dialogs = null,
         WorkspaceStore? layoutStore = null,
-        ComputerKeyboardViewModel? keyboard = null)
+        ComputerKeyboardViewModel? keyboard = null,
+        IMonotonicClock? clock = null)
     {
         session ??= new ProjectSession();
-        var clock = SystemMonotonicClock.Instance;
+        clock ??= SystemMonotonicClock.Instance;
         var provider = new LoopbackMidiProvider(clock);
         var port = provider.CreatePort("Synth", "synth");
         var endpoints = new EndpointDirectory([provider]);
@@ -146,6 +147,26 @@ internal sealed class AppUnderTest : IAsyncDisposable
         root.MouseDown(centre, MouseButton.Left);
         root.MouseUp(centre, MouseButton.Left);
         Settle();
+    }
+
+    /// <summary>Presses and releases the right button at the centre of <paramref name="control"/>, as for a context menu.</summary>
+    public void RightClick(Control control)
+    {
+        var at = InWindow(control, new Point(control.Bounds.Width / 2, control.Bounds.Height / 2));
+        Window.MouseDown(at, MouseButton.Right);
+        Window.MouseUp(at, MouseButton.Right);
+        Settle();
+    }
+
+    public async Task OpenTempoEditorAsync()
+    {
+        Click(Find<Button>("TempoMeterButton"));
+        await WaitUntilAsync(() =>
+        {
+            Settle();
+            var field = Find<TextBox>("TempoBox");
+            return field.IsEffectivelyVisible && TopLevel.GetTopLevel(field) is not null && field.IsFocused;
+        }, "tempo and time-signature editor to open and focus tempo");
     }
 
     /// <summary>Chooses <paramref name="menu"/> ▸ <paramref name="item"/> in the window's menu bar (Windows and Linux) with the mouse.</summary>

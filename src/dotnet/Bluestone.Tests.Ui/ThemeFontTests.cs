@@ -1,11 +1,14 @@
 using System.Globalization;
 using System.Reflection;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Bluestone.Desktop.Controls;
+using Bluestone.Midi.Endpoints;
+using Bluestone.Midi.Timing;
 using AvaloniaApplication = Avalonia.Application;
 
 namespace Bluestone.Tests.Ui;
@@ -97,21 +100,41 @@ public sealed class ThemeFontTests
     [Fact]
     public Task TheRealWindowAndItsStyledControls_UseTheFontTokens() => HeadlessApp.RunAsync(async () =>
     {
-        await using var app = await AppUnderTest.OpenAsync();
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: new Bluestone.Presentation.ComputerKeyboardViewModel(
+                new ComputerKeyboardProvider(SystemMonotonicClock.Instance)));
         AssertSharpShapedBy(new Typeface(app.Window.FontFamily), "Noto Music");
         var ui = Family("Font.Ui");
         var mono = Family("Font.Mono");
 
         Assert.Equal(ui, app.Window.FontFamily);
-        var label = app.Window.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("fieldLabel"));
+        app.RightClick(app.Find<Border>("LoopChip"));
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Settle();
+            return app.Window.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.Classes.Contains("fieldLabel") && t.IsEffectivelyVisible && TopLevel.GetTopLevel(t) is not null);
+        }, "loop field labels to appear");
+        var label = app.Window.GetVisualDescendants().OfType<TextBlock>()
+            .First(t => t.Classes.Contains("fieldLabel") && t.IsEffectivelyVisible && TopLevel.GetTopLevel(t) is not null);
         Assert.Equal(ui, label.FontFamily);
         AssertSharpShapedBy(new Typeface(label.FontFamily, FontStyle.Normal, label.FontWeight), "Noto Music");
 
+        app.Press(Key.Escape);
+        await app.OpenTempoEditorAsync();
         var tempo = app.Find<TextBox>("TempoBox");
         Assert.Equal(mono, tempo.FontFamily);
         AssertSharpShapedBy(new Typeface(tempo.FontFamily, FontStyle.Normal, tempo.FontWeight), null);
 
-        var readout = app.Window.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("keysValue"));
+        var keysReadout = app.Find<StackPanel>("KeysReadout");
+        app.Press(Key.Escape);
+        app.RightClick(app.Find<Avalonia.Controls.Primitives.ToggleButton>("ComputerKeyboardButton"));
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Settle();
+            return keysReadout.IsEffectivelyVisible && TopLevel.GetTopLevel(keysReadout) is not null;
+        }, "computer-keyboard readout to appear");
+        var readout = keysReadout.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("keysValue"));
         Assert.Equal(mono, readout.FontFamily);
         Assert.Equal(FontWeight.Medium, readout.FontWeight);
         AssertSharpShapedBy(new Typeface(readout.FontFamily, FontStyle.Normal, readout.FontWeight), null);

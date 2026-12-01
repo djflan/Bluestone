@@ -346,10 +346,7 @@
             <ComboBoxItem Content="Replace" />
           </ComboBox>
           <TextBlock Grid.Row="2" Text="Count-in" Classes="label" />
-          <ComboBox Grid.Row="2" Grid.Column="1" x:Name="CountInBox" HorizontalAlignment="Stretch" AutomationProperties.Name="Count-in length">
-            <ComboBoxItem Content="1 bar" />
-            <ComboBoxItem Content="2 bars" />
-          </ComboBox>
+          <ComboBox Grid.Row="2" Grid.Column="1" x:Name="CountInBox" HorizontalAlignment="Stretch" AutomationProperties.Name="Count-in length" />
           <TextBlock Grid.Row="3" Text="Click" Classes="label" />
           <TextBlock Grid.Row="3" Grid.Column="1" Classes="secondary" FontSize="{StaticResource FontSize.Small}" Text="Audio click routed through Master"
                      TextWrapping="Wrap" AutomationProperties.Name="Metronome click routing" />

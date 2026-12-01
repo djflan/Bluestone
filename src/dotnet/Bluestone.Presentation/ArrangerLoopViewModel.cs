@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bluestone.Application.Editing;
 using Bluestone.Domain.Projects;
 using Bluestone.Domain.Time;
@@ -31,6 +32,13 @@ public sealed partial class ArrangerLoopViewModel : ObservableObject
     /// <summary>The range's length as bars.beats.ticks, or empty without a range.</summary>
     [ObservableProperty]
     public partial string LengthText { get; private set; } = string.Empty;
+
+    /// <summary>What the range readout shows when there is no range.</summary>
+    public const string NoRange = "–";
+
+    /// <summary>The range's start and end bar positions ("5-9"), or "–" without a range.</summary>
+    [ObservableProperty]
+    public partial string RangeText { get; private set; } = NoRange;
 
     /// <summary>What the transport's loop button says it will do.</summary>
     [ObservableProperty]
@@ -106,13 +114,17 @@ public sealed partial class ArrangerLoopViewModel : ObservableObject
         var meter = Project.Sequence.MeterMap;
         if (loop.Range is { } range)
         {
-            StartText = Formatting.Position(meter.ToBarBeatTick(range.Start));
+            var start = meter.ToBarBeatTick(range.Start);
+            var end = meter.ToBarBeatTick(range.End);
+            StartText = Formatting.Position(start);
             LengthText = Formatting.Length(range.Length, meter, range.Start);
+            RangeText = string.Create(CultureInfo.InvariantCulture, $"{start.Bar}-{end.Bar}");
         }
         else
         {
             StartText = string.Empty;
             LengthText = string.Empty;
+            RangeText = NoRange;
         }
 
         ToggleTip = loop.IsEnabled

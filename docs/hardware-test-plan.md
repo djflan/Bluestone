@@ -42,7 +42,7 @@ system default output and leave Master audible.
 
 | # | Step | Expected |
 | - | ---- | -------- |
-| 12 | Select a track routed to the instrument and play its keys, with **MIDI thru** on | You hear what you play through the track's output, on the track's channel; the LCD's **IN** light blinks |
+| 12 | Select a track routed to the instrument and play its keys, with **MIDI thru** on | You hear what you play through the track's output, on the track's channel; the transport's MIDI input lamp lights amber |
 | 13 | Turn **MIDI thru** off and play | Nothing is echoed; the IN light still blinks |
 | 14 | With the metronome enabled, arm the track (red button) and press R | The configured count-in clicks are heard as audio through Master, then recording begins; the playhead turns red |
 | 15 | Play a phrase, press Space | The take appears in the track and the piano roll; one **Undo** removes it all |

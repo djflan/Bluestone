@@ -3,6 +3,7 @@ using Bluestone.Application.Sessions;
 using Bluestone.Application.Status;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
+using Bluestone.Domain.Projects;
 using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
@@ -77,6 +78,23 @@ public sealed class MainViewModelTests : IAsyncLifetime
     }
 
     private static Task Settle() => Task.Delay(20, TestContext.Current.CancellationToken);
+
+    private void PumpFor(TimeSpan duration)
+    {
+        var elapsed = TimeSpan.Zero;
+        while (elapsed < duration)
+        {
+            var step = duration - elapsed;
+            if (step > TimeSpan.FromMilliseconds(10))
+            {
+                step = TimeSpan.FromMilliseconds(10);
+            }
+
+            _clock.Advance(step);
+            _playback.Engine.Pump();
+            elapsed += step;
+        }
+    }
 
     [Fact]
     public async Task ImportMidi_ShowsTracksAsOfflineUntilRouted()
@@ -314,6 +332,13 @@ public sealed class MainViewModelTests : IAsyncLifetime
         await ImportAsync();
         _vm.SeekTo(480 * 5);
         _vm.Selection.Output = _vm.Selection.OutputChoices.Single(o => o.Name == "Synth");
+        var firstBeat = _vm.TransportBeatSegments[0];
+        var secondBeat = _vm.TransportBeatSegments[1];
+        var firstBeatChanged = false;
+        var secondBeatChanged = false;
+        firstBeat.PropertyChanged += (_, e) => firstBeatChanged |= e.PropertyName == nameof(TransportBeatSegment.IsCurrent);
+        firstBeat.PropertyChanged += (_, e) => firstBeatChanged |= e.PropertyName == nameof(TransportBeatSegment.IsPast);
+        secondBeat.PropertyChanged += (_, e) => secondBeatChanged |= e.PropertyName == nameof(TransportBeatSegment.IsCurrent);
 
         _vm.OnFrame();
 
@@ -321,6 +346,258 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.Equal("0:02.500", _vm.TimeText);
         Assert.Equal("120.0", _vm.TempoText);
         Assert.Equal("4/4", _vm.MeterText);
+        Assert.Equal(4, _vm.TransportBeatCount);
+        Assert.Equal(2, _vm.TransportCurrentBeat);
+        Assert.False(firstBeat.IsCurrent);
+        Assert.True(firstBeat.IsPast);
+        Assert.True(secondBeat.IsCurrent);
+        Assert.False(secondBeat.IsPast);
+        Assert.True(firstBeatChanged);
+        Assert.True(secondBeatChanged);
+    }
+
+    [Fact]
+    public async Task OnFrame_WhenTransportStateDoesNotChange_DoesNotNotifyDerivedTransportProperties()
+    {
+        await ImportAsync();
+        var changed = new HashSet<string>();
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainViewModel.IsTransportRolling) or nameof(MainViewModel.IsRecordLampLit) or nameof(MainViewModel.PlayButtonText))
+            {
+                changed.Add(e.PropertyName);
+            }
+        };
+
+        _vm.OnFrame();
+
+        Assert.Empty(changed);
+    }
+
+    [Fact]
+    public async Task OnFrame_CountInAndStop_UpdateDerivedTransportState()
+    {
+        await ImportAsync();
+        _vm.IsCountInEnabled = true;
+        _vm.CountInBars = 1;
+        var changed = new HashSet<string>();
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainViewModel.IsTransportRolling) or nameof(MainViewModel.IsRecordLampLit) or nameof(MainViewModel.PlayButtonText))
+            {
+                changed.Add(e.PropertyName);
+            }
+        };
+
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        Assert.True(_vm.IsCountingIn);
+        Assert.True(_vm.IsTransportRolling);
+        Assert.True(_vm.IsRecordLampLit);
+        Assert.Equal("Stop", _vm.PlayButtonText);
+        Assert.Equal(
+            [nameof(MainViewModel.IsRecordLampLit), nameof(MainViewModel.IsTransportRolling), nameof(MainViewModel.PlayButtonText)],
+            changed.OrderBy(name => name));
+
+        changed.Clear();
+        PumpFor(TimeSpan.FromMilliseconds(2500));
+        _vm.OnFrame();
+        Assert.True(_vm.IsRecording);
+
+        _playback.Stop();
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        Assert.False(_vm.IsTransportRolling);
+        Assert.False(_vm.IsRecordLampLit);
+        Assert.Equal("Play", _vm.PlayButtonText);
+        Assert.Equal(
+            [nameof(MainViewModel.IsRecordLampLit), nameof(MainViewModel.IsTransportRolling), nameof(MainViewModel.PlayButtonText)],
+            changed.OrderBy(name => name));
+    }
+
+    [Fact]
+    public async Task OnFrame_CountInAdvancesDisplayedBeatsAndPulsesWithoutMovingThePlayhead()
+    {
+        await ImportAsync();
+        _vm.IsCountInEnabled = true;
+        _vm.CountInBars = 2;
+        var playhead = _vm.PlayheadTick;
+
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        Assert.True(_vm.IsCountingIn);
+        Assert.Equal(1, _vm.TransportCurrentBeat);
+        var previousPulse = _vm.TransportBeatSegments[0].Pulse;
+
+        foreach (var beat in new[] { 2, 3, 4, 1, 2 })
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            _vm.OnFrame();
+
+            Assert.True(_vm.IsCountingIn);
+            Assert.Equal(beat, _vm.TransportCurrentBeat);
+            Assert.True(_vm.TransportBeatSegments[beat - 1].IsCurrent);
+            Assert.True(_vm.TransportBeatSegments[beat - 1].Pulse > previousPulse);
+            Assert.Equal(playhead, _vm.PlayheadTick);
+            previousPulse = _vm.TransportBeatSegments[beat - 1].Pulse;
+        }
+    }
+
+    [Fact]
+    public async Task OnFrame_CountInKeepsItsStartGridAndRestartsItsDisplayPhase()
+    {
+        await ImportAsync();
+        _vm.IsCountInEnabled = true;
+        _vm.CountInBars = 2;
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        _clock.Advance(TimeSpan.FromMilliseconds(500));
+        _vm.OnFrame();
+        Assert.Equal(2, _vm.TransportCurrentBeat);
+
+        _vm.CommitTempo("60");
+        _vm.CommitMeter("3/4");
+        _vm.OnFrame();
+        Assert.True(_vm.IsCountingIn);
+        Assert.Equal(4, _vm.TransportBeatCount);
+        Assert.Equal(2, _vm.TransportCurrentBeat);
+        Assert.Equal(4, _vm.TransportBeatSegments.Count);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(1000));
+        _vm.OnFrame();
+        Assert.Equal(4, _vm.TransportCurrentBeat);
+        Assert.True(_vm.TransportBeatSegments[3].IsCurrent);
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _clock.Advance(TimeSpan.FromMilliseconds(250));
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        Assert.True(_vm.IsCountingIn);
+        Assert.Equal(3, _vm.TransportBeatCount);
+        Assert.Equal(1, _vm.TransportCurrentBeat);
+    }
+
+    [Theory]
+    [InlineData(50, false)]
+    [InlineData(60, true)]
+    public async Task OnFrame_ShortLoopWrapsBetweenFrames_RetriggerTheBeatPulse(int elapsedMilliseconds, bool positionAdvances)
+    {
+        await ImportAsync();
+        _vm.Display.BeatLamps = BeatLampStyle.Flash;
+        _vm.Loop.SetRange(new TickRange(Tick.Zero, new Tick(24)), enable: true);
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        var beat = _vm.TransportBeatSegments[0];
+        var initialPulse = beat.Pulse;
+        PumpFor(TimeSpan.FromMilliseconds(10));
+        _vm.OnFrame();
+        Assert.True(_vm.IsTransportRolling);
+        Assert.Equal(0, _playback.Engine.LoopWraps);
+        Assert.Equal(initialPulse, beat.Pulse);
+        var previousPosition = _playback.Engine.Position.Value;
+
+        PumpFor(TimeSpan.FromMilliseconds(elapsedMilliseconds));
+        Assert.True(_playback.Engine.LoopWraps >= 2);
+        Assert.True(_playback.Engine.Position.Value >= previousPosition);
+        Assert.Equal(positionAdvances, _playback.Engine.Position.Value > previousPosition);
+        _vm.OnFrame();
+
+        Assert.True(beat.IsCurrent);
+        Assert.True(beat.Pulse > initialPulse);
+        var nextPulse = beat.Pulse;
+        _vm.OnFrame();
+        Assert.Equal(nextPulse, beat.Pulse);
+    }
+
+    [Fact]
+    public async Task OnFrame_ReportsBeatWithinTheActiveMeter()
+    {
+        await ImportAsync();
+        _vm.CommitMeter("3/4");
+        _vm.SeekTo(480 * 2);
+        var originalFirstBeat = _vm.TransportBeatSegments[0];
+        var collectionChanged = false;
+        ((System.Collections.Specialized.INotifyCollectionChanged)_vm.TransportBeatSegments).CollectionChanged += (_, _) => collectionChanged = true;
+
+        _vm.OnFrame();
+
+        Assert.Equal("1.3.000", _vm.PositionText);
+        Assert.Equal(3, _vm.TransportBeatCount);
+        Assert.Equal(3, _vm.TransportCurrentBeat);
+        Assert.Equal([1, 2, 3], _vm.TransportBeatSegments.Select(segment => segment.BeatNumber));
+        Assert.Equal([false, false, true], _vm.TransportBeatSegments.Select(segment => segment.IsCurrent));
+        Assert.Equal([true, true, false], _vm.TransportBeatSegments.Select(segment => segment.IsPast));
+        Assert.NotSame(originalFirstBeat, _vm.TransportBeatSegments[0]);
+        Assert.True(collectionChanged);
+    }
+
+    [Fact]
+    public async Task OnFrame_WithWideMeter_KeepsBeatCountAndCapsDisplaySegments()
+    {
+        await ImportAsync();
+        _vm.CommitMeter("32/16");
+        _vm.SeekTo(120 * 15L);
+
+        _vm.OnFrame();
+
+        Assert.Equal(32, _vm.TransportBeatCount);
+        Assert.Equal(16, _vm.TransportCurrentBeat);
+        Assert.Equal(16, _vm.TransportBeatSegments.Count);
+        Assert.Equal([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], _vm.TransportBeatSegments.Select(segment => segment.BeatNumber));
+        Assert.Equal([true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false], _vm.TransportBeatSegments.Select(segment => segment.IsPast));
+        Assert.Equal([false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true], _vm.TransportBeatSegments.Select(segment => segment.IsCurrent));
+
+        _vm.SeekTo(120 * 19L);
+        _vm.OnFrame();
+
+        Assert.Equal(20, _vm.TransportCurrentBeat);
+        Assert.Equal(16, _vm.TransportBeatSegments.Count);
+        Assert.All(_vm.TransportBeatSegments, segment => Assert.True(segment.IsPast));
+        Assert.All(_vm.TransportBeatSegments, segment => Assert.False(segment.IsCurrent));
+    }
+
+    [Fact]
+    public async Task LoopRangeText_ShowsFourDigitBars()
+    {
+        await ImportAsync();
+        var meter = _session.Project.Sequence.MeterMap;
+        Assert.True(meter.TryGetTick(new BarBeatTick(1000, 1, 0), out var start));
+        Assert.True(meter.TryGetTick(new BarBeatTick(1008, 1, 0), out var end));
+
+        _vm.Loop.SetRange(new TickRange(start, end), enable: true);
+        await Settle();
+
+        Assert.Equal("1000-1008", _vm.Loop.RangeText);
+        Assert.Equal(new TickRange(start, end), _session.Project.Loop.Range);
+
+        _vm.UndoCommand.Execute(null);
+        await Settle();
+        Assert.Null(_session.Project.Loop.Range);
+        Assert.Equal(ArrangerLoopViewModel.NoRange, _vm.Loop.RangeText);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(16, 16)]
+    [InlineData(17, 16)]
+    public async Task CountInBars_StayBetweenOneAndSixteen(int requested, int expected)
+    {
+        await ImportAsync();
+        _vm.CountInBars = requested;
+        Assert.Equal(expected, _vm.CountInBars);
+        Assert.Equal(Enumerable.Range(1, 16), _vm.CountInBarChoices);
     }
 
     [Fact]

@@ -2,6 +2,11 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Metadata;
+using Bluestone.Desktop.Theme;
+using SkiaSharp;
 
 namespace Bluestone.Desktop.Controls;
 
@@ -15,7 +20,7 @@ namespace Bluestone.Desktop.Controls;
 /// Given an <see cref="AutomationProperties.NameProperty"/>, a lamp is a screen-reader element of its own whose item status
 /// is "Active" while lit and "Idle" otherwise; unnamed (a key's face) it stays out of the tree, under its key.
 /// </summary>
-public sealed class LedFade : Panel, ILedAnimator
+public sealed class LedFade : Control, ILedAnimator
 {
     /// <summary>Whether the lit child shows.</summary>
     public static readonly StyledProperty<bool> IsLitProperty = AvaloniaProperty.Register<LedFade, bool>(nameof(IsLit));
@@ -24,29 +29,153 @@ public sealed class LedFade : Panel, ILedAnimator
     public static readonly StyledProperty<TimeSpan> FadeDurationProperty =
         AvaloniaProperty.Register<LedFade, TimeSpan>(nameof(FadeDuration), TimeSpan.FromMilliseconds(SquareKey.FadeMs));
 
+    /// <summary>
+    /// The colour of the light the lit child throws, as a physical LED's (<see cref="LedLight"/>): a spill and bloom
+    /// around it that fades with it. Transparent (the default) throws none.
+    /// </summary>
+    public static readonly StyledProperty<Color> LightColorProperty =
+        AvaloniaProperty.Register<LedFade, Color>(nameof(LightColor), Colors.Transparent);
+
+    /// <summary>How bright that light is: 1 a lit LED's; a line glyph lights less of its lens, so it takes less.</summary>
+    public static readonly StyledProperty<double> LightIntensityProperty =
+        AvaloniaProperty.Register<LedFade, double>(nameof(LightIntensity), 1);
+
     private readonly LedLevels _lamp;
     private int _shownStep = -1;
+    private LedSprite? _light;
+    private (int, Color, double, Size)? _lightKey;
     private bool _shownTarget;
 
     public LedFade()
     {
         _lamp = new LedLevels(this, SquareKey.FadeMs, count: 1);
+        // Its own children rather than a Panel's, so it can draw the light behind them (a Panel's Render is sealed).
+        Children.CollectionChanged += OnChildrenChanged;
         AutomationProperties.SetItemStatus(this, "Idle");
         // After the lamp's own handler, which settles it on leaving the window.
         DetachedFromVisualTree += (_, _) => Sync();
     }
 
+    /// <summary>The dark face, then the lit one, laid over each other.</summary>
+    [Content]
+    public Avalonia.Controls.Controls Children { get; } = [];
+
     public bool IsLit { get => GetValue(IsLitProperty); set => SetValue(IsLitProperty, value); }
 
     public TimeSpan FadeDuration { get => GetValue(FadeDurationProperty); set => SetValue(FadeDurationProperty, value); }
 
+    public Color LightColor { get => GetValue(LightColorProperty); set => SetValue(LightColorProperty, value); }
+
+    public double LightIntensity { get => GetValue(LightIntensityProperty); set => SetValue(LightIntensityProperty, value); }
+
     /// <summary>How lit the lit child is (for tests).</summary>
     internal LedLevels Lamp => _lamp;
+
+    /// <summary>The light drawn on the last render, or null if none was (for tests).</summary>
+    internal LedSprite? DrawnLight { get; private set; }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        Glow.Changed += OnGlowChanged;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        Glow.Changed -= OnGlowChanged;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnGlowChanged(object? sender, EventArgs e) => InvalidateVisual();
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var size = default(Size);
+        foreach (var child in Children)
+        {
+            child.Measure(availableSize);
+            size = new Size(Math.Max(size.Width, child.DesiredSize.Width), Math.Max(size.Height, child.DesiredSize.Height));
+        }
+
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        foreach (var child in Children)
+        {
+            child.Arrange(new Rect(finalSize));
+        }
+
+        return finalSize;
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        DrawnLight = null;
+        var step = _lamp.Step(0);
+        if (step <= 0 || LightColor.A == 0 || Children.Count < 2)
+        {
+            return;
+        }
+
+        // Behind the lit glyph, in its own shape: a backlit legend's light, not a disc.
+        var glyph = Children[1];
+        if (Light(glyph) is not { } light)
+        {
+            return;
+        }
+
+        using (context.PushOpacity(step / (double)LedLevels.Steps))
+        {
+            light.Draw(context, glyph.Bounds);
+        }
+
+        DrawnLight = light;
+    }
+
+    // The lit glyph's light, baked from its pixels the first time it shows fully lit, and again only when the glow setting,
+    // the colour, the intensity, or its size changes.
+    private LedSprite? Light(Control glyph)
+    {
+        var key = (Glow.Version, LightColor, LightIntensity, glyph.Bounds.Size);
+        if (_lightKey == key)
+        {
+            return _light;
+        }
+
+        if (!Glow.IsOn)
+        {
+            (_light, _lightKey) = (null, key);
+            return null;
+        }
+
+        if (!glyph.IsVisible || glyph.Opacity < 1 || glyph.Bounds.Width < 1 || glyph.Bounds.Height < 1)
+        {
+            // Mid-fade, or not laid out: keep the last light until the glyph shows whole again.
+            return _light;
+        }
+
+        var scale = LedLight.Scale;
+        var pixels = new PixelSize((int)Math.Ceiling(glyph.Bounds.Width * scale), (int)Math.Ceiling(glyph.Bounds.Height * scale));
+        using var target = new RenderTargetBitmap(pixels, new Vector(96 * scale, 96 * scale));
+        target.Render(glyph);
+        var info = new SKImageInfo(pixels.Width, pixels.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var mask = new SKBitmap(info);
+        target.CopyPixels(new PixelRect(pixels), mask.GetPixels(), mask.ByteCount, mask.RowBytes);
+        using var image = SKImage.FromBitmap(mask);
+        (_light, _lightKey) = (LedLight.BakeShape(LightColor, image, glyph.Bounds.Size, LightIntensity), key);
+        return _light;
+    }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == FadeDurationProperty)
+        if (change.Property == LightColorProperty || change.Property == LightIntensityProperty)
+        {
+            InvalidateVisual();
+        }
+        else if (change.Property == FadeDurationProperty)
         {
             _lamp.FadeMs = FadeDuration.TotalMilliseconds;
         }
@@ -66,9 +195,35 @@ public sealed class LedFade : Panel, ILedAnimator
 
     protected override AutomationPeer OnCreateAutomationPeer() => new LampPeer(this);
 
-    protected override void ChildrenChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    private void OnChildrenChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
-        base.ChildrenChanged(sender, e);
+        if (e.OldItems is { } gone)
+        {
+            foreach (Control child in gone)
+            {
+                LogicalChildren.Remove(child);
+                VisualChildren.Remove(child);
+            }
+        }
+
+        if (e.NewItems is { } added)
+        {
+            var at = e.NewStartingIndex;
+            foreach (Control child in added)
+            {
+                LogicalChildren.Insert(Math.Min(at, LogicalChildren.Count), child);
+                VisualChildren.Insert(Math.Min(at, VisualChildren.Count), child);
+                at++;
+            }
+        }
+
+        if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+        {
+            LogicalChildren.Clear();
+            VisualChildren.Clear();
+        }
+
+        InvalidateMeasure();
         _shownStep = -1;
         Sync();
     }
@@ -88,6 +243,11 @@ public sealed class LedFade : Panel, ILedAnimator
         if (step == _shownStep && target == _shownTarget)
         {
             return;
+        }
+
+        if (step != _shownStep && LightColor.A != 0)
+        {
+            InvalidateVisual();
         }
 
         _shownStep = step;
