@@ -487,6 +487,40 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.Equal(1, _vm.TransportCurrentBeat);
     }
 
+    [Theory]
+    [InlineData(50, false)]
+    [InlineData(60, true)]
+    public async Task OnFrame_ShortLoopWrapsBetweenFrames_RetriggerTheBeatPulse(int elapsedMilliseconds, bool positionAdvances)
+    {
+        await ImportAsync();
+        _vm.Display.BeatLamps = BeatLampStyle.Flash;
+        _vm.Loop.SetRange(new TickRange(Tick.Zero, new Tick(24)), enable: true);
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        var beat = _vm.TransportBeatSegments[0];
+        var initialPulse = beat.Pulse;
+        PumpFor(TimeSpan.FromMilliseconds(10));
+        _vm.OnFrame();
+        Assert.True(_vm.IsTransportRolling);
+        Assert.Equal(0, _playback.Engine.LoopWraps);
+        Assert.Equal(initialPulse, beat.Pulse);
+        var previousPosition = _playback.Engine.Position.Value;
+
+        PumpFor(TimeSpan.FromMilliseconds(elapsedMilliseconds));
+        Assert.True(_playback.Engine.LoopWraps >= 2);
+        Assert.True(_playback.Engine.Position.Value >= previousPosition);
+        Assert.Equal(positionAdvances, _playback.Engine.Position.Value > previousPosition);
+        _vm.OnFrame();
+
+        Assert.True(beat.IsCurrent);
+        Assert.True(beat.Pulse > initialPulse);
+        var nextPulse = beat.Pulse;
+        _vm.OnFrame();
+        Assert.Equal(nextPulse, beat.Pulse);
+    }
+
     [Fact]
     public async Task OnFrame_ReportsBeatWithinTheActiveMeter()
     {

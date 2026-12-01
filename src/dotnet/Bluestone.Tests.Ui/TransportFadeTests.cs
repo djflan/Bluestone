@@ -11,6 +11,8 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Bluestone.Desktop.Controls;
+using Bluestone.Domain.Projects;
+using Bluestone.Domain.Time;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
 using Bluestone.Playback;
@@ -438,6 +440,42 @@ public sealed class TransportFadeTests
         app.ViewModel.OnFrame();
         app.Settle();
         Assert.Equal(1, singleBeat.Lamp.Level(0), 6);
+    });
+
+    [Fact]
+    public Task BeatBars_FlashAgainWhenAShortLoopWrapsBetweenFrames() => HeadlessApp.RunAsync(async () =>
+    {
+        using var ledClock = new ManualLedClock();
+        var playbackClock = new VirtualClock(TimeSpan.FromSeconds(5));
+        await using var app = await AppUnderTest.OpenAsync(clock: playbackClock);
+        Motion(fade: true, reduce: false);
+        app.ViewModel.Display.BeatLamps = BeatLampStyle.Flash;
+        var loopTicks = app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote / 20;
+        app.ViewModel.Loop.SetRange(new TickRange(Tick.Zero, new Tick(loopTicks)), enable: true);
+
+        ledClock.Time = 1000;
+        await app.ViewModel.PlayPauseCommand.ExecuteAsync(null);
+        app.Playback.Engine.Pump();
+        app.ViewModel.OnFrame();
+        app.Settle();
+
+        var beat = Assert.Single(app.Find<ItemsControl>("BeatSegments").GetVisualDescendants().OfType<LedBar>(), bar => bar.IsLit);
+        Assert.True(beat.IsMomentary);
+        Assert.Equal(1, beat.Lamp.Level(0), 6);
+        ledClock.Frame(1450);
+        Assert.Equal(0, beat.Lamp.Level(0), 6);
+        var position = app.Playback.Engine.Position;
+
+        playbackClock.Advance(TimeSpan.FromMilliseconds(50));
+        app.Playback.Engine.Pump();
+        Assert.Equal(2, app.Playback.Engine.LoopWraps);
+        Assert.Equal(position, app.Playback.Engine.Position);
+        app.ViewModel.OnFrame();
+        app.Settle();
+
+        Assert.Equal(1, beat.Lamp.Level(0), 6);
+        ledClock.Frame(1900);
+        Assert.Equal(0, beat.Lamp.Level(0), 6);
     });
 
     // Go to start sits just left of Play; a click lights it at once and it holds the light a moment after release.

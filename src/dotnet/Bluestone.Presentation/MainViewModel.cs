@@ -126,6 +126,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private long _lastTransportBeatBar = -1;
     private int _lastTransportBeat = -1;
     private long _lastTransportTick = long.MinValue;
+    private long _lastTransportLoopWraps;
     private long _transportBeatPulse;
     private bool _wasCountingIn;
     private TimeSpan _countInDisplayStartedAt;
@@ -967,6 +968,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var engine = _playback.Transport;
         var sequence = Project.Sequence;
         var tick = engine.Position;
+        var loopWraps = engine.LoopWraps;
         IsPlaying = engine.State == TransportState.Playing;
         IsCountingIn = engine.IsCountingIn;
         RefreshSignals(tick.Value, System.Diagnostics.Stopwatch.GetTimestamp());
@@ -1031,7 +1033,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
         else
         {
-            if (_wasCountingIn || barBeat.Bar != _lastTransportBeatBar || barBeat.Beat != _lastTransportBeat || tick.Value < _lastTransportTick)
+            if (_wasCountingIn || barBeat.Bar != _lastTransportBeatBar || barBeat.Beat != _lastTransportBeat
+                || tick.Value < _lastTransportTick || loopWraps != _lastTransportLoopWraps)
             {
                 _transportBeatPulse++;
             }
@@ -1043,6 +1046,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _lastTransportBeatBar = barBeat.Bar;
         _lastTransportBeat = barBeat.Beat;
         _lastTransportTick = tick.Value;
+        _lastTransportLoopWraps = loopWraps;
         TransportCurrentBeat = displayBeat;
         UpdateTransportBeatSegments(TransportBeatCount, displayBeat, _transportBeatPulse);
         TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));

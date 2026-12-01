@@ -88,10 +88,11 @@ internal sealed class AppUnderTest : IAsyncDisposable
         bool nativeMenuBar = false,
         IUserInteraction? dialogs = null,
         WorkspaceStore? layoutStore = null,
-        ComputerKeyboardViewModel? keyboard = null)
+        ComputerKeyboardViewModel? keyboard = null,
+        IMonotonicClock? clock = null)
     {
         session ??= new ProjectSession();
-        var clock = SystemMonotonicClock.Instance;
+        clock ??= SystemMonotonicClock.Instance;
         var provider = new LoopbackMidiProvider(clock);
         var port = provider.CreatePort("Synth", "synth");
         var endpoints = new EndpointDirectory([provider]);
