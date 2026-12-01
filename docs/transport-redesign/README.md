@@ -2,9 +2,34 @@
 
 ## Status and how to resume
 
-This is a paused, **unfinished and unvalidated** `/team build`, not a finished feature or a PR-ready change.
-The user approved the rendered design direction, but has not approved a running-app implementation.
-The work was paused while a separate device-chain/UI branch was still underway.
+**Update (2026-11-30): implemented** on `team/adaptive-top-transport-resume`; the user approved the running app.
+The rest of this file is the original paused handoff, kept as the record of the approved direction
+and constraints. Where it disagrees with the build, the build and these documents are current:
+[ADR 0036's 2026-11-30 note](../adr/0036-semantic-workspace-and-device-view.md), the
+[design language](../design-language.md) (section 6, "One-row transport in the top bar"), the
+[user guide](../user-guide.md#the-window), and
+[engineering handoff section 7](../engineering-handoff.md#7-unresolved-implementation-backlog), item 18, which lists
+what is deferred. At the user's request the build departs from the constraints below in these ways:
+
+- Every transport control is an unframed lamp (no frame, fill, or outline), not the reference's framed keys.
+- The keyboard lamp no longer shows the octave. Loop, count-in (1 to 16 bars), and keyboard settings open from a
+  right-click (or Shift+F10 or menu key) popover on each lamp, which replaces the "visible keyboard-octave readout"
+  constraint below.
+- The loop-range readout is sized to its text and does not shrink, so a long range widens the transport; it changes
+  only when the loop is edited.
+- Go to start sits next to Play; Panic is a warning-triangle lamp at the unit's right end; the MIDI input lamp is
+  amber.
+- Beat lamps fade smoothly, as Settings ▸ Display ▸ **Beat lamps** chooses: Trail (the default) or Flash.
+- The project's name is no longer repeated in the top bar; the window title carries it.
+
+The "What is saved in code" and "Remaining implementation and validation" sections below describe the paused
+snapshot, not the current code.
+
+The original handoff follows.
+
+At the time this handoff was written, this was a paused, **unfinished and unvalidated** `/team build`, not a finished
+feature or PR-ready change. The user had approved the rendered design direction, but not a running-app implementation.
+Work was paused while a separate device-chain/UI branch was still underway.
 
 All references needed to resume are in this branch; the previous conversation and its machine-local session files
 are not required.

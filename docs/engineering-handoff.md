@@ -414,9 +414,11 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       output channel-pair picker; editable plugin folders; File ▸ Open Recent; all panel toggles under View; clearer
       status-bar wording ("MIDI outs: 1", timing statistics in a tooltip); limiting which tracks **Use for all tracks**
       rewrites (it also changes plugin tracks), or confirming first; test plugins labeled as tests and removed from
-      Suggested; missing devices shown by name with a badge instead of brackets; the BARS label over elapsed time; a
-      neutral Panic glyph; the empty loop well's "– + –"; a rebindable computer-keyboard toggle; and a notice when a
-      MIDI port disappears.
+      Suggested; missing devices shown by name with a badge instead of brackets; a rebindable computer-keyboard toggle;
+      and a notice when a MIDI port disappears. The adaptive top-bar transport (issue #148, item 18) removed the BARS
+      label over elapsed time and the empty loop well's "– + –" (an empty loop range now reads "–"), and replaced the
+      octagon Panic glyph with a warning triangle that is muted at rest and red only on hover or when fired; whether
+      that settles the "neutral Panic glyph" request is the owner's call.
 18. **Minimal chrome and Pip Foot junction (branch `team/minimal-ui-2-chrome`, ADRs 0036 and 0037 notes of
     2026-11-29), deferred or not built:**
     - **Pane switcher:** the designed quick switcher between panes was built on a stacked branch that was dropped; not
@@ -425,28 +427,43 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
       existing search and category filters.
     - **Detached, full-screen Device View** with the chain stacked in rows and re-laid out (snapped) on resize: a
       council idea, not designed or built.
-    - **Adaptive top-bar transport ([issue #148](https://github.com/djflan/Bluestone/issues/148); active on
-      `team/adaptive-top-transport-resume`):** the user selected the Right option and round 5 concept 03 ("All lamps")
-      with adaptive stress-test card 03 sizing. The transport is in the top bar, with responsive counter sizing,
-      mode/status lamps, and preserved loop and keyboard interactions. The initial application captures were rejected;
-      the corrected version has the continuous recessed frame, reference-sized glyphs, stacked left-aligned tempo/meter,
-      shared loop/keyboard lamp-and-value pairs, and MIDI status last. Tempo/meter editing opens a labeled flyout; all transport
-      editors follow their anchors on resize and preserve commit/cancel and focus return.
-      Final local gates passed: Release solution build (zero warnings/errors), formatting, unit 2225 passed/7 skipped,
-      integration 197 passed/13 skipped, and UI 472 passed/6 skipped. Native Release captures at exact 1040/1440 DIP
-      cover stopped, playing, count-in, recording, and keyboard off/on, reviewed beside the approved reference.
-      All 14 stress rows have rendered coverage and measured font-size floors. Elapsed time follows the position,
-      loop and octave values sit beside their icons, MIDI status has no extra divider, enabled count-in is a cyan
-      lamp that turns red only while counting in, and counter/tempo digits use regular weight, as in the reference. The
-      fixed control allocation is 464 DIP, including the 24-DIP MIDI lamp, the Panic divider, and the 24-DIP Panic
-      target, to preserve readable loop text and 24-DIP targets; loop, count-in, and keyboard settings open from
-      right-click (or Shift+F10) popovers on their lamps, with no secondary buttons or octave readout; approved counter widths are unchanged. At the user's request, every transport control is
-      now an unframed lamp button (no frame, fill, or outline idle or lit; the glyph lights, hover and press give a
-      soft fill, focus keeps its ring), departing from the reference's framed keys, and the MIDI input lamp lights
-      in its own amber `Transport.MidiLamp`. Final user approval, PR readiness, and PR creation remain pending.
-      Screen-reader and cross-platform rendering have not been verified.
-      Support beyond 16 beat segments and bar numbers of five or more digits is deferred without clamping the musical
-      model. Physical MIDI, audio, and timing verification is outside this option and is not claimed.
+    - **Adaptive top-bar transport ([issue #148](https://github.com/djflan/Bluestone/issues/148), branch
+      `team/adaptive-top-transport-resume`):** built. The user selected the Right option and round 5 concept 03 ("All
+      lamps") with adaptive stress-test card 03 sizing. The transport is one row in the top bar: a continuous recessed
+      frame with go to start, Play/Stop, and Record; back and forward one bar; the adaptive counter with beat lamps;
+      stacked left-aligned tempo/meter in one edit target (a labeled flyout); the loop lamp with its range; the
+      metronome, Pre, and computer-keyboard lamps; the amber MIDI input lamp (`Transport.MidiLamp`); and, past a
+      hairline, a warning-triangle Panic lamp that flashes red when fired. All transport editors follow their anchors
+      on resize and preserve commit/cancel and focus return. Enabled count-in is a cyan lamp that turns red only while
+      counting in, and counter/tempo digits use regular weight, as in the reference.
+      At the user's request the build departs from the reference: every transport control is an unframed lamp (no
+      frame, fill, or outline idle or lit; the glyph lights and throws `Theme/LedLight` light, hover and press give a
+      soft fill, focus keeps its ring); go to start sits next to Play, and the locate lamps hold their light briefly
+      after a click (`Motion.ActionFlash`); loop, count-in (1 to 16 bars), and keyboard settings open from right-click
+      (or Shift+F10 or menu key) popovers on their lamps, with no secondary buttons, and the keyboard lamp shows no
+      octave; the loop-range readout ("5-9", or "–") is sized to its text rather than a fixed slot; beat lamps fade
+      smoothly per Settings ▸ Display ▸ **Beat lamps** (Trail, the default, or Flash); and the project name is no
+      longer repeated in the top bar. Approved counter widths are unchanged. Below the 1040-DIP minimum window width,
+      the Inspector then Browser collapse to keep the arranger usable and can be reopened from the status bar or View menu.
+      Earlier validation, recorded at `7242e5e` (before the unframed lamps, popovers, and beat-lamp setting) and not
+      re-run for these notes: Release solution
+      build (zero warnings/errors), formatting, unit 2225 passed/7 skipped, integration 197 passed/13 skipped, and UI
+      472 passed/6 skipped; native Release captures at exact 1040/1440 DIP of stopped, playing, count-in, recording,
+      and keyboard off/on, reviewed beside the approved reference; and rendered coverage with measured font-size floors
+      for all 14 stress rows. Final user approval was given in chat after the revised beat-lamp preview; PR readiness
+      is complete.
+      Deferred or not built:
+      - The **Trail** length is fixed at three beats (`MainViewModel.TransportBeatTrailBeats`) and is not user-settable.
+      - A long loop range widens the transport, since the readout is sized to its text and does not shrink; the
+        width changes only when the loop is edited.
+      - The count-in length (1 to 16 bars) is not saved between sessions; recording preferences as app-wide settings
+        remain in item 17.
+      - Unused tokens and styles from earlier layouts remain: `Width.TransportFixed`, `Width.TransportLoopRange`,
+        `Height.TransportBar`, and the `RecessedWell.field`/`timeWell` transport well styles.
+      - Support beyond 16 beat segments (a longer meter shows 16 lamps) and bar numbers of five or more digits,
+        without clamping the musical model.
+      - Screen-reader and cross-platform (macOS, Linux) rendering have not been verified. Physical MIDI, audio, and
+        timing verification is outside this option and is not claimed.
     - **User-adjustable side-pane widths:** removed in favor of the fixed, equal `Width.SidePane` (240 DIP); saved
       `LeftExtent` and `RightExtent` values are still read and written but ignored.
 19. **F7 brand identity and animated splash (branch `agents/bluestone-f7-identity-redesign`), deferred or not built:**

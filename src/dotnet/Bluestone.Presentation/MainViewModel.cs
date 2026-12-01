@@ -60,12 +60,14 @@ public sealed class TransportBeatSegment : ObservableObject
 {
     private bool _isCurrent;
     private bool _isPast;
+    private long _pulse;
 
-    internal TransportBeatSegment(int beatNumber, bool isCurrent, bool isPast)
+    internal TransportBeatSegment(int beatNumber, bool isCurrent, bool isPast, long pulse)
     {
         BeatNumber = beatNumber;
         _isCurrent = isCurrent;
         _isPast = isPast;
+        _pulse = pulse;
     }
 
     public int BeatNumber { get; }
@@ -82,10 +84,20 @@ public sealed class TransportBeatSegment : ObservableObject
         private set => SetProperty(ref _isPast, value);
     }
 
-    internal void SetPosition(bool isCurrent, bool isPast)
+    public long Pulse
+    {
+        get => _pulse;
+        private set => SetProperty(ref _pulse, value);
+    }
+
+    internal void SetPosition(bool isCurrent, bool isPast, long pulse)
     {
         IsCurrent = isCurrent;
         IsPast = isPast;
+        if (isCurrent)
+        {
+            Pulse = pulse;
+        }
     }
 }
 
@@ -105,12 +117,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly PluginDeviceHost? _plugins;
     private readonly IUiDispatcher _dispatcher;
     private readonly MidiMonitor? _monitor;
-    private readonly ObservableCollection<TransportBeatSegment> _transportBeatSegments = CreateTransportBeatSegments(4, 1);
+    private readonly ObservableCollection<TransportBeatSegment> _transportBeatSegments = CreateTransportBeatSegments(4, 1, 0);
     private IReadOnlyList<EndpointDescriptor> _outputDescriptors = [];
     private int _refreshing;
     private int _refreshAgain;
     private long _lastInputCount;
     private int _inputActivityFrames;
+    private long _lastTransportBeatBar = -1;
+    private int _lastTransportBeat = -1;
+    private long _lastTransportTick = long.MinValue;
+    private long _transportBeatPulse;
     private ProjectId _workspaceProject;
     private string? _workspacePath;
     private int _statusQueued;
@@ -975,7 +991,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PositionText = Formatting.Position(barBeat);
         TransportBeatCount = meter.Numerator;
         TransportCurrentBeat = barBeat.Beat;
-        UpdateTransportBeatSegments(meter.Numerator, barBeat.Beat);
+        if (barBeat.Bar != _lastTransportBeatBar || barBeat.Beat != _lastTransportBeat || tick.Value < _lastTransportTick)
+        {
+            _transportBeatPulse++;
+        }
+
+        _lastTransportBeatBar = barBeat.Bar;
+        _lastTransportBeat = barBeat.Beat;
+        _lastTransportTick = tick.Value;
+        UpdateTransportBeatSegments(meter.Numerator, barBeat.Beat, _transportBeatPulse);
         TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));
         var tempo = sequence.TempoMap.TempoAt(tick);
         TempoText = Formatting.Tempo(tempo);
@@ -1006,23 +1030,23 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private static ObservableCollection<TransportBeatSegment> CreateTransportBeatSegments(int count, int currentBeat)
+    private static ObservableCollection<TransportBeatSegment> CreateTransportBeatSegments(int count, int currentBeat, long pulse)
     {
         var segments = new ObservableCollection<TransportBeatSegment>();
         for (var beat = 1; beat <= Math.Min(count, 16); beat++)
         {
-            segments.Add(new TransportBeatSegment(beat, beat == currentBeat, beat < currentBeat));
+            segments.Add(new TransportBeatSegment(beat, beat == currentBeat, beat < currentBeat, beat == currentBeat ? pulse : 0));
         }
 
         return segments;
     }
 
-    private void UpdateTransportBeatSegments(int count, int currentBeat)
+    private void UpdateTransportBeatSegments(int count, int currentBeat, long pulse)
     {
         if (_transportBeatSegments.Count != Math.Min(count, 16))
         {
             _transportBeatSegments.Clear();
-            foreach (var segment in CreateTransportBeatSegments(count, currentBeat))
+            foreach (var segment in CreateTransportBeatSegments(count, currentBeat, pulse))
             {
                 _transportBeatSegments.Add(segment);
             }
@@ -1032,7 +1056,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         foreach (var segment in _transportBeatSegments)
         {
-            segment.SetPosition(segment.BeatNumber == currentBeat, segment.BeatNumber < currentBeat);
+            segment.SetPosition(segment.BeatNumber == currentBeat, segment.BeatNumber < currentBeat, pulse);
         }
     }
 

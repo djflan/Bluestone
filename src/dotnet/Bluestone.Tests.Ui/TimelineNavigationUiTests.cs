@@ -48,7 +48,7 @@ public sealed class TimelineNavigationUiTests
     {
         await using var app = await AppUnderTest.OpenAsync(nativeMenuBar: wideDocks);
         // At the window's minimum size, with the fixed side panes open and the detail region raised as far as it goes, the
-        // arranger is as small as it gets. (Below the minimum width the side panes give way to the transport.)
+        // arranger is as small as it gets.
         app.Window.Width = wideDocks ? app.Window.MinWidth : 1440;
         app.Window.Height = wideDocks ? app.Window.MinHeight : 900;
         if (wideDocks)

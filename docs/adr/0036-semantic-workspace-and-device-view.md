@@ -186,8 +186,8 @@ not a new design-selection round or evidence that the application has been valid
   MIDI input activity is status-only, not a clickable mode. Count-in position and beat indication are red; during
   count-in the elapsed-time text is replaced by the count-in label at normal width; compact width retains the red
   position and beats without the label. The tooltip retains elapsed time.
-- **Preserve interaction.** Keep loop-range and keyboard-octave readouts, loop editing, full keyboard settings
-  and readout (including channel and velocity), existing shortcuts, editing commits, keyboard reachability,
+- **Preserve interaction.** Keep the loop-range readout, loop editing, full keyboard settings and readout
+  (octave, velocity, channel, and last note), existing shortcuts, editing commits, keyboard reachability,
   focus/return behavior, and accessible names and states. Interactive lamps remain semantic buttons or toggles,
   not decorative indicators with pointer-only handlers. At compact width elapsed time may move to a tooltip;
   during count-in the tooltip retains elapsed time. Tempo and meter are stacked in one edit target that opens
@@ -196,8 +196,8 @@ not a new design-selection round or evidence that the application has been valid
 - **Adaptive presentation through 16 beats.** The approved reference's counter-box widths (not whole-unit widths)
   are 170/110 px for 1–8 beats, 188/128 px for 9–12, and 188/150 px for 13–16, normal/compact respectively
   (1440/1040 window references). Beat segments share the available inner width. Width depends on meter and
-  layout, not current beat, text length, playback state, or enabled modes. Extreme position, elapsed-time,
-  tempo, and loop text shrinks inside its box rather than clipping or moving controls. Production presentation
+  layout, not current beat, text length, playback state, or enabled modes. Extreme position, elapsed-time, and
+  tempo text shrinks inside its box rather than clipping or moving controls. Production presentation
   uses current theme and `Font.*` tokens, not raw mockup CSS.
 - **Unchanged implementation boundary.** Presentation derives observable meter/beat and control state from
   existing playback state; Desktop owns top-bar composition, lamp visuals, adaptive sizing, and text fitting.
@@ -206,5 +206,15 @@ not a new design-selection round or evidence that the application has been valid
 - **Deferred limits and approval.** Presentation support beyond 16 beats and text beyond four-digit bars is
   deferred; these are not restrictions on the musical model and must not clamp or corrupt project values.
   Four-digit bars remain in the intended validation scope. Windows running-app validation at 1040/1440 DIP is
-  complete; final user approval is pending. Approval of the mockup is not final application approval. No hardware or timing verification is
-  claimed by this note.
+  complete; the user approved the running app. Approval of the mockup is not a hardware or timing verification,
+  which is not claimed by this note.
+- **As built, departing from the reference at the user's request.** Every transport control is an unframed lamp
+  (the glyph lights and throws LED light; no frame, fill, or outline), not the reference's framed keys. Go to start
+  sits just left of Play. Loop, count-in, and computer-keyboard settings open from a right-click (or Shift+F10 or
+  menu key) popover on each lamp instead of secondary buttons; the count-in popover offers 1 to 16 bars. The
+  keyboard lamp no longer shows the octave; the octave is in its popover. The loop-range readout shows the first
+  and last bar and is sized to its text, so a long range widens the unit rather than shrinking; it changes only when
+  the loop is edited. The MIDI input lamp is amber (`Transport.MidiLamp`), and Panic moved into the unit as a
+  warning-triangle lamp. Beat lamps fade smoothly, following Settings ▸ Display ▸ **Beat lamps** (Trail or Flash), an
+  application-wide display setting, not project data. The project's name is no longer repeated in the top bar; the
+  window title carries it.

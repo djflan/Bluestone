@@ -593,21 +593,32 @@ mode lamps stay inside the unit. MIDI input is status-only. Record glows red dur
 count-in position and beat indication are red. During count-in, elapsed-time text is replaced by the count-in label
 at normal width; compact width omits the label, and the tooltip retains elapsed time. Tempo and meter are stacked
 inside one edit target, opening labeled fields in a flyout. Transport flyouts follow their window-relative anchors
-across resizing and route editing keys through the same commit/cancel handling. Preserve loop-range and octave readouts, loop editing, full
-keyboard settings/readout, editing commits, shortcuts, focus/return behavior, and accessible names and states.
-Elapsed time may move to a tooltip at compact width, not controls. Surrounding top-bar and workspace behavior
-must remain intact.
+across resizing and route editing keys through the same commit/cancel handling. Preserve the loop-range readout,
+loop editing, full keyboard settings/readout, editing commits, shortcuts, focus/return behavior, and accessible
+names and states. Loop, count-in, and computer-keyboard settings open from a popover on each lamp (right-click,
+Shift+F10, or the menu key), not from secondary buttons; the keyboard lamp shows no octave. Panic sits at the
+unit's right end. The project's name is the window title's and is not repeated in the top bar.
+Elapsed time may move to a tooltip at compact width (a window narrower than 1280 DIP), not controls. Surrounding
+top-bar and workspace behavior must remain intact. Below the 1040-DIP minimum window width, the Inspector and then
+Browser collapse so the arranger stays usable; both can be reopened from the status bar or View menu.
+
+Beat lamps are `LedBar`s bound to `MainViewModel.TransportBeatSegments`. `MainViewModel` derives the fade from the
+application-wide `DisplayViewModel.BeatLamps` setting (Trail or Flash, saved in the display settings, not the
+project): `TransportBeatFade` is three beats at the tempo and meter under the playhead for Trail, or 0.45 s for
+Flash, and `TransportBeatsFlash` makes each bar momentary while the transport rolls. The timing is display motion
+on the LED clock (`LedMotion`), not engine timing.
 
 This is a Presentation/Desktop change: Presentation derives observable meter/beat and control state from
 existing playback state; Desktop owns composition, lamp visuals, adaptive sizing, and text fitting, using current
 theme and `Font.*` tokens and semantic buttons/toggles. Reuse existing transport, seek, and edit commands.
 Counter widths follow meter/layout bands through 16 beats, never the current beat, text length, playback state,
-or enabled modes; segments stretch or shorten within the box and extreme text shrinks rather than clipping or
-moving controls. No domain musical-time, engine scheduling/timing, project-format, or engine/plugin protocol
+or enabled modes; segments stretch or shorten within the box and extreme position, time, and tempo text shrinks
+rather than clipping or moving controls. The loop-range readout is sized to its text and changes width only when the
+loop is edited. No domain musical-time, engine scheduling/timing, project-format, or engine/plugin protocol
 change is part of this redesign. Presentation support beyond 16 beats and text beyond four-digit bars is
 deferred, not a musical-model clamp; project values must not be restricted or corrupted to fit the UI.
-Four-digit bars remain in the intended validation scope. Windows running-app validation at 1040/1440 DIP is
-complete; final user approval is pending. The selected mockup is not final application approval or a hardware/timing claim.
+four-digit bars remain in the intended validation scope. Windows running-app validation at 1040/1440 DIP is
+complete, and the user approved the running app. The selected mockup is not a hardware/timing claim.
 
 ADR 0051 specifies Settings as a bounded, right-anchored, non-dockable popover over the visible workspace, not a
 `WorkspaceViewKind`. `SettingsViewModel` remains independent of its desktop host; the existing Audio, Plugins, and

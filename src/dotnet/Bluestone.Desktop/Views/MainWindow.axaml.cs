@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Bluestone.Desktop.Controls;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Presentation;
 
@@ -17,14 +18,25 @@ public partial class MainWindow : Window
 {
     private readonly DispatcherTimer _frameTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer _autosaveTimer = new() { Interval = TimeSpan.FromSeconds(60) };
+    private readonly DispatcherTimer _panicFlashTimer = new();
     private MainViewModel? _viewModel;
+    private double _minimumSupportedWindowWidth;
+    private bool _transportPaneCollapsePending;
     private bool _keyboardToggleHeld;
     private ClipId? _renamingClip;
     private bool _closeConfirmed;
     private bool _syncingScroll;
     private readonly Dictionary<WorkspaceView, ViewWindow> _detached = [];
 
-    public MainWindow() => InitializeComponent();
+    public MainWindow()
+    {
+        InitializeComponent();
+        _panicFlashTimer.Tick += (_, _) =>
+        {
+            _panicFlashTimer.Stop();
+            PanicLamp.IsLit = false;
+        };
+    }
 
     /// <summary>
     /// Whether the macOS menu bar carries the menu and its shortcuts. Otherwise the window shows its own menu and binds
@@ -35,6 +47,7 @@ public partial class MainWindow : Window
     public void Attach(MainViewModel viewModel)
     {
         _viewModel = viewModel;
+        _minimumSupportedWindowWidth = MinWidth;
         DataContext = viewModel;
 
         _frameTimer.Tick += (_, _) => OnFrame();
@@ -92,11 +105,22 @@ public partial class MainWindow : Window
         viewModel.SelectedTracks.CollectionChanged += (_, _) => SyncSelectedLanes();
         viewModel.Tracks.CollectionChanged += (_, _) => SyncSelectedLanes();
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
-        // On at once, then straight off: the lamp fades out over Motion.PanicFlash.
+        viewModel.Workspace.Inspector.PropertyChanged += (_, _) => UpdateTransportLayout();
+        viewModel.Workspace.Browser.PropertyChanged += (_, _) => UpdateTransportLayout();
+        // Flash immediately when motion is enabled; otherwise hold lit for the same interval.
         viewModel.Panicked += (_, _) =>
         {
+            _panicFlashTimer.Stop();
             PanicLamp.IsLit = true;
-            PanicLamp.IsLit = false;
+            if (LedMotion.Fades)
+            {
+                PanicLamp.IsLit = false;
+            }
+            else
+            {
+                _panicFlashTimer.Interval = PanicLamp.FadeDuration;
+                _panicFlashTimer.Start();
+            }
         };
         SizeChanged += (_, _) => UpdateTransportLayout();
         AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
@@ -147,8 +171,11 @@ public partial class MainWindow : Window
                 }
 
                 // Track the window-relative anchor; the centered unit moves without changing anchor-local bounds.
-                var origin = anchor.TranslatePoint(default, this)
-                    ?? throw new InvalidOperationException("The transport flyout anchor is detached.");
+                if (anchor.TranslatePoint(default, this) is not { } origin)
+                {
+                    return;
+                }
+
                 flyout.Popup.PlacementTarget = this;
                 flyout.Popup.PlacementRect = new Rect(origin, anchor.Bounds.Size);
             }
@@ -257,13 +284,34 @@ public partial class MainWindow : Window
 
     private void UpdateTransportLayout()
     {
-        if (_viewModel is null)
+        var viewModel = _viewModel;
+        if (viewModel is null)
         {
             return;
         }
 
+        if (Bounds.Width > 0 && Bounds.Width < _minimumSupportedWindowWidth && !_transportPaneCollapsePending)
+        {
+            Action? collapsePane = viewModel.IsInspectorVisible
+                ? () => viewModel.Workspace.Inspector.CollapseCommand.Execute(null)
+                : viewModel.Workspace.Browser.IsDocked
+                    ? () => viewModel.Workspace.Browser.CollapseCommand.Execute(null)
+                    : null;
+            if (collapsePane is not null)
+            {
+                _transportPaneCollapsePending = true;
+                collapsePane();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _transportPaneCollapsePending = false;
+                    UpdateTransportLayout();
+                }, DispatcherPriority.Background);
+                return;
+            }
+        }
+
         var compact = Bounds.Width < 1280;
-        var beats = Math.Clamp(_viewModel.TransportBeatCount, 1, 16);
+        var beats = Math.Clamp(viewModel.TransportBeatCount, 1, 16);
         var widthKey = compact
             ? beats <= 8 ? "Width.TransportCounter.Compact"
                 : beats <= 12 ? "Width.TransportCounter.CompactMid"
@@ -276,7 +324,7 @@ public partial class MainWindow : Window
 
         TransportCounter.Width = counterWidth;
         SetClass(TransportBar, "compact", compact);
-        SetClass(TransportBar, "countingIn", _viewModel.IsCountingIn);
+        SetClass(TransportBar, "countingIn", viewModel.IsCountingIn);
     }
 
     private static void SetClass(Control control, string name, bool enabled)
@@ -1459,6 +1507,7 @@ public partial class MainWindow : Window
             _detached.Clear();
             _frameTimer.Stop();
             _autosaveTimer.Stop();
+            _panicFlashTimer.Stop();
             Close();
         }
     }

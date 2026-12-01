@@ -30,7 +30,7 @@ New builds on the [Releases](https://github.com/djflan/Bluestone/releases) page 
 
 ![Bluestone's workspace: the Inspector, an arranged MIDI performance, a selected three-device chain, and the Browser](docs/images/readme/workspace.png)
 
-![A playing four-device chain with built-in and reference devices, MIDI LEDs, and active audio levels](docs/images/readme/device-chain.png)
+![A four-device chain with built-in and reference devices, MIDI activity, and active audio levels](docs/images/readme/device-chain.png)
 
 The mixer at normal and compact sizes:
 

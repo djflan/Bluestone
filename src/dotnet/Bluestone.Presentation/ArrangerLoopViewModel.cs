@@ -36,7 +36,7 @@ public sealed partial class ArrangerLoopViewModel : ObservableObject
     /// <summary>What the range readout shows when there is no range.</summary>
     public const string NoRange = "–";
 
-    /// <summary>The range as first-last bar ("5-9"), or "–" without a range.</summary>
+    /// <summary>The range's start and end bar positions ("5-9"), or "–" without a range.</summary>
     [ObservableProperty]
     public partial string RangeText { get; private set; } = NoRange;
 

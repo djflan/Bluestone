@@ -384,8 +384,10 @@ public sealed class TransportFadeTests
             return app.ViewModel.IsTransportRolling;
         }, "playback to start");
         Assert.All(Bars(), bar => Assert.True(bar.IsMomentary));
-        clock.Frame(10_450);
+        clock.Frame(10_000);
         var current = Assert.Single(Bars(), bar => bar.IsLit);
+        Assert.Equal(1, current.Lamp.Level(0), 6);
+        clock.Frame(10_450);
         Assert.Equal(0, current.Lamp.Level(0), 6);
         app.ViewModel.PlayPauseCommand.Execute(null);
         await AppUnderTest.WaitUntilAsync(() =>
@@ -395,6 +397,47 @@ public sealed class TransportFadeTests
             return !app.ViewModel.IsTransportRolling;
         }, "playback to stop");
         Assert.All(Bars(), bar => Assert.False(bar.IsMomentary));
+        Assert.Equal(1, current.Lamp.Level(0), 6);
+
+        foreach (var (fade, reduce) in new[] { (false, false), (true, true) })
+        {
+            Motion(fade, reduce);
+            current.IsLit = false;
+            current.IsMomentary = true;
+            current.IsLit = true;
+            Assert.Equal(1, current.Lamp.Level(0), 6);
+            current.IsLit = false;
+            current.IsMomentary = false;
+        }
+
+        Motion(fade: true, reduce: false);
+        app.ViewModel.CommitMeter("1/4");
+        app.ViewModel.SeekTo(0);
+        app.ViewModel.OnFrame();
+        app.Settle();
+        clock.Time = 20_000;
+        app.ViewModel.PlayPauseCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Playback.Engine.Pump();
+            app.Settle();
+            return app.ViewModel.IsTransportRolling;
+        }, "playback to start in a one-beat meter");
+        var singleBeat = Assert.Single(Bars());
+        Assert.True(singleBeat.IsLit);
+        Assert.Equal(1, singleBeat.Lamp.Level(0), 6);
+        var quarterNoteTicks = app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote;
+        app.ViewModel.SeekTo(quarterNoteTicks);
+        app.ViewModel.OnFrame();
+        app.Settle();
+        Assert.True(singleBeat.IsLit);
+        Assert.Equal(1, singleBeat.Lamp.Level(0), 6);
+        clock.Frame(20_450);
+        Assert.Equal(0, singleBeat.Lamp.Level(0), 6);
+        app.ViewModel.SeekTo(0);
+        app.ViewModel.OnFrame();
+        app.Settle();
+        Assert.Equal(1, singleBeat.Lamp.Level(0), 6);
     });
 
     // Go to start sits just left of Play; a click lights it at once and it holds the light a moment after release.
@@ -465,6 +508,15 @@ public sealed class TransportFadeTests
         Assert.Equal(0.25, fade.Lamp.Level(0), 6);
         clock.Frame(1600);
         AssertDark(fade);
+
+        foreach (var (fadeMotion, reduceMotion) in new[] { (false, false), (true, true) })
+        {
+            Motion(fadeMotion, reduceMotion);
+            app.ViewModel.PanicCommand.Execute(null);
+            AssertLit(fade);
+            await AppUnderTest.WaitUntilAsync(() => !fade.Lamp.Target(0), "the no-motion Panic hold to end");
+            AssertDark(fade);
+        }
     });
 
     [Fact]

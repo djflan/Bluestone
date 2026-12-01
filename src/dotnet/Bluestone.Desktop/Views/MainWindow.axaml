@@ -130,7 +130,7 @@
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:TransportBeatSegment">
-                      <controls:LedBar Classes="beatSegment" IsLit="{Binding IsCurrent}"
+                      <controls:LedBar Classes="beatSegment" IsLit="{Binding IsCurrent}" Pulse="{Binding Pulse}"
                                        FadeDuration="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).TransportBeatFade}"
                                        IsMomentary="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).TransportBeatsFlash}" />
                     </DataTemplate>

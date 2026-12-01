@@ -34,6 +34,8 @@ public sealed class LedBar : Control, ILedAnimator
     /// <summary>Whether becoming lit flashes the bar (lit, then fading straight away) rather than holding it lit.</summary>
     public static readonly StyledProperty<bool> IsMomentaryProperty = AvaloniaProperty.Register<LedBar, bool>(nameof(IsMomentary));
 
+    public static readonly StyledProperty<long> PulseProperty = AvaloniaProperty.Register<LedBar, long>(nameof(Pulse));
+
     private readonly LedLevels _lamp;
     private double _shownLevel = -1;
 
@@ -56,6 +58,8 @@ public sealed class LedBar : Control, ILedAnimator
     public TimeSpan FadeDuration { get => GetValue(FadeDurationProperty); set => SetValue(FadeDurationProperty, value); }
 
     public bool IsMomentary { get => GetValue(IsMomentaryProperty); set => SetValue(IsMomentaryProperty, value); }
+
+    public long Pulse { get => GetValue(PulseProperty); set => SetValue(PulseProperty, value); }
 
     /// <summary>How lit the bar is (for tests).</summary>
     internal LedLevels Lamp => _lamp;
@@ -86,21 +90,38 @@ public sealed class LedBar : Control, ILedAnimator
         }
         else if (change.Property == IsLitProperty || (change.Property == IsMomentaryProperty && IsLit))
         {
-            var now = LedMotion.Now;
-            _lamp.Set(0, IsLit, now);
-            // Without a fade the flash would never show, so a momentary bar then holds lit like any other.
-            if (IsLit && IsMomentary && LedMotion.Fades && _lamp.FadeMs > 0)
-            {
-                _lamp.Set(0, false, now);
-            }
-
-            if (_lamp.IsRunning)
-            {
-                LedMotion.Start(this, this);
-            }
-
-            Sync();
+            SetLit(IsLit, restart: false);
         }
+        else if (change.Property == PulseProperty && IsLit && IsMomentary)
+        {
+            SetLit(lit: true, restart: true);
+        }
+    }
+
+    private void SetLit(bool lit, bool restart)
+    {
+        var now = LedMotion.Now;
+        if (restart)
+        {
+            _lamp.Set(0, lit, now, instant: true);
+        }
+        else
+        {
+            _lamp.Set(0, lit, now);
+        }
+
+        // Without a fade the flash would never show, so a momentary bar then holds lit like any other.
+        if (lit && IsMomentary && LedMotion.Fades && _lamp.FadeMs > 0)
+        {
+            _lamp.Set(0, false, now);
+        }
+
+        if (_lamp.IsRunning)
+        {
+            LedMotion.Start(this, this);
+        }
+
+        Sync();
     }
 
     bool ILedAnimator.Advance(TopLevel top, double now)

@@ -24,8 +24,7 @@ public sealed class TrackDeviceDropTests
         await using var app = await AppUnderTest.OpenAsync(dialogs: dialogs, nativeMenuBar: true);
         app.Window.SetRenderScaling(1.1);
 
-        // The compressed case is the window at its minimum size; below the minimum width the side panes give way to the
-        // transport, so they cannot squeeze the arranger further.
+        // The compressed case is the window at its minimum size with both fixed side panes open.
         app.Window.Width = app.Window.MinWidth;
         app.Window.Height = compressed ? app.Window.MinHeight : 671;
         app.Find<NativeMenuBar>("MenuBar").IsVisible = false;
@@ -64,6 +63,37 @@ public sealed class TrackDeviceDropTests
         await AppUnderTest.WaitUntilAsync(() => dialogs.OpenCount == 1, "the MIDI import dialog to open");
         Assert.Equal("Import MIDI File", dialogs.LastTitle);
         Assert.Empty(app.ViewModel.Tracks); // The fake dialog cancels without changing the project.
+        AssertWithinArranger(app, area, newTrack);
+        app.ClickAt(newTrack, new Point(newTrack.Bounds.Width / 2, newTrack.Bounds.Height / 2));
+        Assert.Single(app.ViewModel.Tracks);
+    });
+
+    [Fact]
+    public Task EmptyArrangement_BelowMinimumWindowSize_CollapsesSidePanes_AndKeepsActionsClickable() => HeadlessApp.RunAsync(async () =>
+    {
+        var dialogs = new ImportDialog();
+        await using var app = await AppUnderTest.OpenAsync(dialogs: dialogs, nativeMenuBar: true);
+        app.Window.MinWidth = 0;
+        app.Window.MinHeight = 0;
+        app.Window.SetRenderScaling(1.1);
+        app.Window.Width = 800;
+        app.Window.Height = 500;
+        app.Find<NativeMenuBar>("MenuBar").IsVisible = false;
+        app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.Mixer.ShowCommand.Execute(null);
+        app.ViewModel.Workspace.DetailExtent = 1000;
+        app.Settle();
+        await app.SettleTransitionsAsync();
+
+        Assert.False(app.ViewModel.IsInspectorVisible, "Below the minimum width the inspector gives way to the arranger.");
+        Assert.False(app.ViewModel.Workspace.Browser.IsDocked, "Below the minimum width the Browser gives way to the arranger.");
+        var import = app.Window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && Equals(b.Content, "Import MIDI…"));
+        var newTrack = app.Window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && Equals(b.Content, "New Track"));
+        var area = app.Find<Control>("TrackDropArea");
+        AssertWithinArranger(app, area, import);
+        app.ClickAt(import, new Point(import.Bounds.Width / 2, import.Bounds.Height / 2));
+        await AppUnderTest.WaitUntilAsync(() => dialogs.OpenCount == 1, "the MIDI import dialog to open");
         AssertWithinArranger(app, area, newTrack);
         app.ClickAt(newTrack, new Point(newTrack.Bounds.Width / 2, newTrack.Bounds.Height / 2));
         Assert.Single(app.ViewModel.Tracks);

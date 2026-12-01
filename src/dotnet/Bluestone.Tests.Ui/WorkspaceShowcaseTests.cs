@@ -455,6 +455,32 @@ public sealed class WorkspaceShowcaseTests
         }
     });
 
+    [Fact]
+    public Task TopBar_ActionsAndTransportDoNotOverlapBelowMinimumWidth() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        app.Window.MinWidth = 0;
+        app.Window.Width = 800;
+        app.Window.Height = 640;
+        app.Settle();
+
+        var topBar = app.Find<Border>("TopBar");
+        var topBarOrigin = app.InWindow(topBar, default);
+        var buttons = topBar.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).ToArray();
+        var bounds = buttons.Select(button => new Rect(app.InWindow(button, default), button.Bounds.Size)).ToArray();
+        Assert.All(buttons, button => Assert.True(button.Bounds.Width >= 22, $"{button.Name ?? button.GetType().Name} has no usable hit target."));
+        Assert.All(bounds, rect => Assert.True(
+            rect.Left >= topBarOrigin.X - 0.5 && rect.Right <= topBarOrigin.X + topBar.Bounds.Width + 0.5,
+            $"A top-bar button is clipped: {rect}, top bar {topBar.Bounds}."));
+        for (var i = 0; i < bounds.Length; i++)
+        {
+            for (var j = i + 1; j < bounds.Length; j++)
+            {
+                Assert.False(bounds[i].Intersects(bounds[j]), $"Top-bar buttons overlap: {buttons[i].Name} {bounds[i]} and {buttons[j].Name} {bounds[j]}.");
+            }
+        }
+    });
+
     [Theory]
     [InlineData(1040, 4, 110)]
     [InlineData(1040, 9, 128)]

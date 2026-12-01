@@ -18,22 +18,33 @@ Without hardware, route tracks to **Bluestone Monitor** and open the MIDI monito
 
 ## The window
 
-The top bar holds undo, redo, Settings, Panic, and the consolidated transport. The status line's left and right
-ends show or hide the Inspector and Browser; the top bar shows or hides the Mixer and editors. The transport stays
-in one row with no **More** flyout or controls that disappear at narrower widths. It holds go to start, back and
-forward one bar, Play/Stop in the same button, Record, the loop-range readout and loop mode, position and elapsed
-time, tempo and time signature, metronome and **Pre** (count-in), MIDI input activity, the computer-keyboard
-mode, and Panic. A mode lamp stays lit while its mode is on; Record glows red during count-in and recording, and
-the position and beat indication turn red during count-in. MIDI input activity is status-only and flashes when MIDI
-arrives; screen readers name it "MIDI input activity." Tempo is stacked above the time signature: click that readout,
-or focus it and press Enter, to edit either value. Enter commits and Escape cancels the current field, then returns
-focus to the readout. During count-in, the elapsed-time text is replaced by the count-in label at normal width;
-compact width keeps the red position and beat indication. The tooltip still carries elapsed time. The loop
-range shows "–" when none is set. Right-click the loop, **Pre**, or computer-keyboard lamp (or focus it and press
-Shift+F10) for its settings: the loop's start and length, with the same Enter/Escape behavior; the number of count-in
-bars, 1 to 16; or the keyboard's octave and velocity, with its channel and last note. At the narrowest width, elapsed time may move into a
-tooltip; the other controls remain present. The Inspector and Browser have a fixed, equal width and run down to the
-status line. Each track header has square **M**, **S**, and record-arm keys.
+The top bar holds the Mixer and editor toggles, undo and redo, the transport in the middle, and Settings at the right.
+The project's name is in the window title, not the top bar. The status line's left and right ends show or hide the
+Inspector and Browser. The transport stays in one row with no **More** flyout or controls that disappear at narrower
+widths. From left to right it holds go to start, Play/Stop in the same button, and Record; back and forward one bar;
+the position and elapsed time, with a beat lamp for each beat of the bar under them; tempo over the time signature;
+the loop lamp and its range; the metronome, **Pre** (count-in), and computer-keyboard lamps; the MIDI input lamp; and
+Panic.
+
+Every transport control is a lamp: its symbol lights, with no frame around it. A mode lamp stays lit while its mode
+is on. Go to start and back and forward one bar light briefly when pressed. Record glows red during count-in and
+recording, and the position, beat lamps, and **Pre** turn red during count-in. The MIDI input lamp is status only: it
+lights amber when MIDI arrives, and screen readers name it "MIDI input activity." Panic is a warning triangle that
+turns red under the pointer and glows red for a moment each time it fires, from the button or Ctrl/Cmd + . (period).
+
+Tempo is stacked above the time signature: click that readout, or focus it and press Enter, to edit either value.
+Enter commits and Escape cancels the current field, then returns focus to the readout. The loop range shows the
+loop's start and end bar positions (for example 5-9), or "–" when none is set. Right-click the loop, **Pre**, or
+computer-keyboard lamp (or focus it and press Shift+F10 or the menu key) for its settings: the loop's start and
+length, with the same Enter/Escape behavior; the number of count-in bars, 1 to 16; or the keyboard's octave and
+velocity, with its channel and last note. The keyboard lamp itself doesn't show the octave.
+
+When the window is narrower than 1280 DIP, the transport uses its compact layout: elapsed time moves into the
+counter's tooltip and the other controls remain present. During count-in, the elapsed time is replaced by a count-in
+label in the normal layout; the compact layout shows only the red position and beat lamps. The tooltip always
+carries the elapsed time. If the window becomes narrower than its 1040-DIP minimum, the Inspector and then Browser
+collapse to keep the arranger usable; reopen either from the status bar or **View**. The Inspector and Browser have a
+fixed, equal width and run down to the status line. Each track header has square **M**, **S**, and record-arm keys.
 
 Open **Settings** from the toolbar, the menu, or Ctrl/Cmd + ,. **Window ▸ Audio Settings…** and **Window ▸ Plugins…** open their pages directly.
 
@@ -44,10 +55,11 @@ Settings opens in a popover on the right, over the workspace, growing to the win
 Bluestone's lights always mean something is actually happening, so a glance tells you the state of the session:
 
 - **Meters and junctions** light cell by cell with the signal passing through them; the red lamp above a meter means it clipped (in the Mixer, click the meter to clear it).
-- **MIDI lights** show notes: the transport's MIDI input light flashes when MIDI arrives from a device, and a chain's junctions stay lit while notes are held.
+- **MIDI lights** show notes: the transport's MIDI input lamp flashes amber when MIDI arrives from a device, and a chain's junctions stay lit while notes are held.
+- **Beat lamps** under the transport's position follow the count, one per beat of the bar (up to 16); see **Beat lamps** under [Display settings](#display-settings) for Trail and Flash.
 - **Lit keys** are latched: **M** (mute), **S** (solo), and record-arm light their whole face while on; the transport's Play, Record, Loop, and other toggles light their symbol.
 - **The selected device** in Device View is lit from the top; the others stay calm.
-- **Aqua** marks what you've selected, where the keyboard focus is, and transport toggles that are on (Record lights red).
+- **Aqua** marks what you've selected, where the keyboard focus is, and transport toggles that are on (Record, count-in, and Panic light red; MIDI input lights amber).
 
 Nothing glows for decoration, and color is never the only sign: keys carry letters or glyphs, and problems are written out in words. **Settings ▸ Display** sets how strongly lights glow (or turns glow off) and whether they fade.
 
@@ -117,7 +129,9 @@ The event list (D) shows every event on the track with editable position, channe
 ## Record MIDI
 
 Arm a track with its record key, or record into the selected track, then press R. From a stop, Bluestone begins
-recording, after a count-in when **Pre** is lit in the top-bar transport. With the metronome enabled, count-in and
+recording, after a count-in when **Pre** is lit in the top-bar transport. Right-click **Pre** (or use **Recording** in
+the inspector) to set the count-in from 1 to 16 bars; the length isn't saved between sessions. With the metronome
+enabled, count-in and
 metronome beats are audio clicks routed through Master; keep audio running and Master audible to hear them. The
 metronome does not send MIDI. **Click while playing** enables ordinary clicks during playback outside recording.
 During playback, R punches in and out. Space stops and adds the take as one undo step.
@@ -126,7 +140,7 @@ Takes can merge with or replace existing material from **Recording ▸ Takes** i
 
 ### Computer keyboard
 
-Turn on computer-keyboard input with backquote or the transport button. The middle row plays white keys (`A S D F G H J K L ; '`), and the row above plays black keys (`W E T Y U O P`). Z/X change octave and C/V change velocity.
+Turn on computer-keyboard input with backquote or the transport's keyboard lamp; right-click the lamp (or focus it and press Shift+F10) to see and step the octave and velocity, with the channel and last note. The middle row plays white keys (`A S D F G H J K L ; '`), and the row above plays black keys (`W E T Y U O P`). Z/X change octave and C/V change velocity.
 
 The keyboard records, plays through devices, and appears in the MIDI monitor like another input. A note always releases on the channel and route where it began, even if selection changes while it is held.
 
@@ -216,11 +230,11 @@ Drag a handle, or focus it and press Left or Right, to change where its color be
 
 Under **LEDS**, **LED glow** (on by default) gives lit LEDs a realistic light: gain LEDs have a hot core and a lens highlight, meter cells pool light on the well with the top three lit cells of each column brightening toward the top, and clip lamps, the **M**, **S**, and record keys, power buttons, MIDI lights, transport lamps, knob arcs, and fader marks glow too. **Glow strength** sets how bright that light is, from 0% to 200% of the default (100%). Turning **LED glow** off skips the glow drawing altogether, which saves work on a slower computer; LEDs still light, and the meters' top cells are still a little brighter.
 
-The **LED fade** and **LED warm-up** check boxes are both on by default and can be cleared independently. Warm-up softly lights meter cells and gain LEDs over about 20 ms; held peaks, clip lamps, MIDI indicators, and lit keys light immediately. Fade softens the return to dark: about 90 ms for meter cells and held peaks; 140 ms for gain LEDs, clip lamps, the Device chain MIDI light, and the transport's **IN** and computer-keyboard note lights; and 60 ms for lit keys, including the transport buttons. This is display motion only: it does not change the measured levels, peak hold, clip latch, or audio. It sits on top of the meters' existing fall.
+The **LED fade** and **LED warm-up** check boxes are both on by default and can be cleared independently. Warm-up softly lights meter cells and gain LEDs over about 20 ms; held peaks, clip lamps, MIDI indicators, and lit keys light immediately. Fade softens the return to dark: about 90 ms for meter cells and held peaks; 140 ms for gain LEDs, clip lamps, the Device chain MIDI light, the transport's MIDI input lamp, and the computer keyboard's note light; 60 ms for lit keys, including the transport's Play, Record, and mode lamps; 300 ms for the go to start and back and forward one bar lamps after a press; and 600 ms for Panic after it fires. This is display motion only: it does not change the measured levels, peak hold, clip latch, or audio. It sits on top of the meters' existing fall.
 
-**Beat lamps** sets how the bars under the transport's position follow the count. **Trail**, the default, holds the current beat's bar lit and fades each passed bar over three beats at the tempo, leaving a trail behind the count. **Flash** lights each bar as its beat hits and fades it over about half a second while the transport rolls; when stopped, the current beat's bar stays lit. With LED fade off or Reduce motion on, the bars switch instantly and the current beat's bar stays lit.
+**Beat lamps** sets how the bars under the transport's position follow the count. **Trail**, the default, holds the current beat's bar lit and fades each passed bar over three beats at the current tempo, leaving a trail behind the count. **Flash** lights each bar as its beat hits and fades it over 0.45 seconds while the transport rolls; when stopped, the current beat's bar stays lit. With LED fade off or Reduce motion on, the bars switch instantly and the current beat's bar stays lit. The trail length is fixed at three beats. Flash retriggers when playback crosses a beat boundary, including a loop wrap to the same beat number.
 
-Both effects behave as off when the operating system requests reduced motion: macOS uses Reduce motion, and Windows uses its client-area animation preference, read at startup and when the main window becomes active. After changing that system preference, return to Bluestone to refresh it. On Linux the two check boxes decide alone. If Bluestone can't read the system preference, it reduces motion. Under **Device View**, **Levels show** chooses whether the meters between devices and on the Out card follow the peak alone (the default) or the average level with the peak held above it. A previously saved choice is preserved. These settings, like the theme, are saved on this computer, not in the project. If they can't be saved (for example, a read-only settings folder), they still apply until you quit, and a warning appears in Messages.
+LED fade and LED warm-up behave as off when the operating system requests reduced motion: macOS uses Reduce motion, and Windows uses its client-area animation preference, read at startup and when the main window becomes active. After changing that system preference, return to Bluestone to refresh it. On Linux the two check boxes decide alone. If Bluestone can't read the system preference, it reduces motion. Under **Device View**, **Levels show** chooses whether the meters between devices and on the Out card follow the peak alone (the default) or the average level with the peak held above it. A previously saved choice is preserved. These settings, like the theme, are saved on this computer, not in the project. If they can't be saved (for example, a read-only settings folder), they still apply until you quit, and a warning appears in Messages.
 
 ## Status line and messages
 

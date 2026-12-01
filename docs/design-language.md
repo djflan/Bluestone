@@ -148,9 +148,9 @@ Lit things behave like real light, restrained and purposeful.
   Use the named `Inset.*` thicknesses for panel, section, header, and row padding.
 - **Standard heights:** `Height.Control` for controls, `Height.Compact` for dense rows of controls, `Height.Row` for
   list and track rows, `Height.Header` for pane headers, `Height.EditorTabRow` for the editor
-  tab row, `Height.EditorHeader` for an editor's tool row, `Height.TransportWell` for transport readouts, and
-  `Height.TopBar`, `Height.TransportBar`, and `Height.StatusBar` for the bars. Bar and header heights are always set by
-  these keys, never as literals in a view.
+  tab row, `Height.EditorHeader` for an editor's tool row, `Height.TopBar` and `Height.StatusBar` for the bars, and
+  `Height.TransportUnit` for the transport's frame inside the top bar (`Height.TransportInterior` for its readouts).
+  Bar and header heights are always set by these keys, never as literals in a view.
 - **Low-profile headers.** A pane header is a flat band of the pane's own surface, `Height.Header` tall, with one
   `Line.Divider` rule under it and no other rules; groups in a header are set apart by space. Pane titles
   ("Inspector" and "Browser" in `TextBlock.dockTitle`, and the arrangement's "Tracks") are sentence case,
@@ -159,7 +159,7 @@ Lit things behave like real light, restrained and purposeful.
   on the chain's own surface. Detail tabs are words without icons; the current tab is accent and weight, not a filled
   cell.
 - **Quiet labels are still read.** `TextBlock.muted` and `TextBlock.label` are `Text.Secondary`, never `Text.Muted`;
-  a well's caption ("Loop", "Bars") is sentence case at `FontSize.Caption`. Chrome that only repeats what is shown
+  a well's caption is sentence case at `FontSize.Caption`. Chrome that only repeats what is shown
   elsewhere is hidden by a style rather than shrunk: the track number, a ready track's status line, and the status
   line's MIDI output and input names.
 - **Side panes.** The Inspector and Browser are fixed and equal, `Width.SidePane` (240) each, and run the full height
@@ -179,8 +179,10 @@ Lit things behave like real light, restrained and purposeful.
     rather than in an LED's eight steps. Settings ▸ Display ▸ **Beat lamps** picks how they follow the count
     (`MainViewModel.TransportBeatFade`). **Trail** (the default): the current beat's bar holds lit, and once the count moves
     on it fades over three beats at the tempo, a comet-like trail of dimming bars. **Flash**: while rolling, each bar
-    flashes as its beat hits and fades over 0.45 s; stopped, the current beat holds lit. Both are instant with LED fade off
-    or under Reduce motion, when a flashing bar simply holds lit for its beat. Hover and press give a soft fill, and keyboard focus
+    flashes as its beat hits and fades over 0.45 s; stopped, the current beat holds lit. Both are instant with LED fade
+    off or under Reduce motion, when a flashing bar simply holds lit for its beat. Flash retriggers when playback
+    crosses a beat boundary, including a loop wrap to the same beat number. The Trail length is
+    fixed at three beats (`MainViewModel.TransportBeatTrailBeats`). Hover and press give a soft fill, and keyboard focus
     keeps its ring. Play becomes Stop in the same target while playing, recording, or counting in. Record glows red during
     count-in and recording. Go to start sits just left of Play; it and back and forward one bar are permanent momentary lamps:
     hover brightens the glyph, and a press lights it, holding a moment after release (`Motion.ActionFlash`) so even a
@@ -189,25 +191,31 @@ Lit things behave like real light, restrained and purposeful.
     an unframed lamp that lights amber (`Transport.MidiLamp`, shipped equal to `Signal.Note`) on incoming MIDI, so it
     never reads as a cyan mode lamp. Panic follows it past a short hairline divider (`Height.TransportLampDivider`), as a
     full-size lamp button with a centered warning-triangle glyph: muted and unlit at rest, red on hover, and glowing red
-    briefly when fired. The Settings gear at the far
+    briefly when fired (`Motion.PanicFlash`), from the button or its shortcut. The Settings gear at the far
     right uses the same unframed glyph language and lights cyan while its panel is open.
     Every lamp keeps its focus-visible feedback.
   - **Readouts and editing.** Tempo sits above the time signature, both left-aligned, in one shared edit target. Activating it opens
     labeled tempo/meter fields; Enter commits, Escape cancels, and keyboard focus returns to the target. The loop-range
-    readout stays visible beside the loop lamp, showing "–" when no range is set; the keyboard lamp shows no octave.
+    readout stays visible beside the loop lamp as the loop's start and end bar positions ("5-9"), or "–" when no range is set. It
+    is sized to its text, so a short range sits right by its lamp; it changes only when the loop is edited. The keyboard
+    lamp shows no octave.
     A lamp's settings never get a second button: right-click the lamp, or focus it and press Shift+F10 or the menu
     key, to open a compact popover anchored to it (`FlyoutPresenter.transportPopover`, at most
     `Width.TransportPopoverMax` wide): loop start and length, a 1–16 count-in bar grid, or the computer keyboard's
     octave and velocity steppers with channel and last note. Opened from the keyboard, focus moves into the popover and
     returns to the lamp when it closes. Open popovers follow the transport when resizing.
   - **Counter and segments.** The counter box's width depends on the meter and layout, not on the current beat, text
-    length, or play state. Approved target widths are 170 px at normal (1440) and 110 px at compact (1040) for 1–8
-    beats; 188 px and 128 px for 9–12; and 188 px and 150 px for 13–16. Beat segments share the box's inner width
-    and stretch or shorten with it.
-  - **Extreme text.** Text shrinks to fit its box, so the transport never widens, clips, or moves another control.
+    length, or play state. The layout is compact when the window is narrower than 1280 DIP. Approved target widths are
+    170 px at normal (1440) and 110 px at compact (1040) for 1–8 beats; 188 px and 128 px for 9–12; and 188 px and
+    150 px for 13–16 (`Width.TransportCounter.*`). Beat segments share the box's inner width and stretch or shorten
+    with it; a meter over 16 beats shows 16. Below the 1040-DIP minimum window width, the Inspector and then Browser
+    collapse to preserve usable arranger space; both remain reopenable from the status bar or View menu.
+  - **Extreme text.** Position, elapsed time, tempo, and meter shrink to fit their boxes, so they never widen, clip, or
+    move another control. The loop-range readout is the one exception: it is sized to its text, so a long range widens
+    the transport rather than shrinking, and it changes only when the loop is edited.
     During count-in, the elapsed-time text is replaced by the count-in label at normal width; compact width keeps
-    the red position and beat indication without adding the label. The tooltip retains elapsed time.
-    At the narrowest width, elapsed time is also available in a tooltip. Count-in stays recognizable from the red
+    the red position and beat indication without adding the label. At compact width elapsed time is hidden from the
+    row and stays in the counter's tooltip, which always carries it. Count-in stays recognizable from the red
     position and beat indication.
 - **Hit targets.** New and changed clickable controls are at least `Size.HitTarget` (24×24), header keys
   (`Button.tool.small`) included. A small key (`Size.ToolTiny`) keeps its visible plate and pads its hit area around it,
@@ -328,7 +336,10 @@ Every interactive control defines each state that applies to it, with tokens:
 
 ## 11. Motion
 
-- Motion only explains a change. Durations come from `Motion.Fast`, `Motion.Normal`, and `Motion.LampRelease`.
+- Motion only explains a change. Durations come from `Motion.Fast`, `Motion.Normal`, `Motion.LampRelease`, and, for
+  the transport's momentary lamps, `Motion.ActionFlash` (locate lamps) and `Motion.PanicFlash` (Panic). The beat
+  lamps' fade is computed, not a token: three beats at the tempo for Trail, 0.45 s for Flash
+  (`MainViewModel.TransportBeatTrailBeats` and `TransportBeatFlashFade`).
 - LEDs warm up and fade through `Controls/LedMotion.cs`, following the **LED fade** and **LED warm-up** settings.
 - When the system asks for reduced motion, every change lands at once.
 - Nothing moves during playback except the playhead, meters, and lights.
@@ -341,7 +352,9 @@ arrangement, the inspector, the Browser, the editors and Device View, the Mixer,
 and the status line, with Settings as a popover ([ADR 0051](adr/0051-settings-popover.md)). Use these names, as the
 [user guide](user-guide.md) does. A new view joins a region; it doesn't invent free-floating docking.
 
-The layout is fixed: the top bar across the window, holding the consolidated transport; under it the Inspector at the
+The layout is fixed: the top bar across the window, holding the Mixer and Editors toggles and undo and redo at the
+left, the consolidated transport in the middle, and the Settings gear at the right (the project's name is the window
+title's, not repeated in the top bar); under it the Inspector at the
 left and the Browser at the right, each `Width.SidePane` and running down to the status line; between them the
 arrangement over the detail region; and the status line across the foot, holding the Inspector and Browser toggles at
 its ends under the panes they show. See [spacing, density, and geometry](#6-spacing-density-and-geometry) for the
