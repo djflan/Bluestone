@@ -468,10 +468,12 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.True(_vm.IsCountingIn);
         Assert.Equal(4, _vm.TransportBeatCount);
         Assert.Equal(2, _vm.TransportCurrentBeat);
+        Assert.Equal(4, _vm.TransportBeatSegments.Count);
 
-        _clock.Advance(TimeSpan.FromMilliseconds(500));
+        _clock.Advance(TimeSpan.FromMilliseconds(1000));
         _vm.OnFrame();
-        Assert.Equal(3, _vm.TransportCurrentBeat);
+        Assert.Equal(4, _vm.TransportCurrentBeat);
+        Assert.True(_vm.TransportBeatSegments[3].IsCurrent);
 
         await _vm.PlayPauseCommand.ExecuteAsync(null);
         _playback.Engine.Pump();

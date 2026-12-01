@@ -1044,7 +1044,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _lastTransportBeat = barBeat.Beat;
         _lastTransportTick = tick.Value;
         TransportCurrentBeat = displayBeat;
-        UpdateTransportBeatSegments(meter.Numerator, displayBeat, _transportBeatPulse);
+        UpdateTransportBeatSegments(TransportBeatCount, displayBeat, _transportBeatPulse);
         TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));
         TempoText = Formatting.Tempo(tempo);
         MeterText = meter.ToString();
