@@ -127,6 +127,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private int _lastTransportBeat = -1;
     private long _lastTransportTick = long.MinValue;
     private long _transportBeatPulse;
+    private bool _wasCountingIn;
+    private TimeSpan _countInDisplayStartedAt;
+    private TimeSpan _countInDisplayBeatLength;
+    private int _countInDisplayBeatCount = 4;
+    private long _lastCountInBeatIndex = -1;
+    private long _countInDisplayGeneration;
+    private long _lastCountInDisplayGeneration = -1;
     private ProjectId _workspaceProject;
     private string? _workspacePath;
     private int _statusQueued;
@@ -988,28 +995,59 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             | (IsPlaying && !IsCountingIn && Editor.Track is { } edited && IsAudible(sequence, edited) ? NotesAt(edited, tick.Value) : 0);
         var barBeat = sequence.MeterMap.ToBarBeatTick(tick);
         var meter = sequence.MeterMap.SignatureAt(tick);
-        PositionText = Formatting.Position(barBeat);
-        TransportBeatCount = meter.Numerator;
-        TransportCurrentBeat = barBeat.Beat;
-        if (barBeat.Bar != _lastTransportBeatBar || barBeat.Beat != _lastTransportBeat || tick.Value < _lastTransportTick)
-        {
-            _transportBeatPulse++;
-        }
-
-        _lastTransportBeatBar = barBeat.Bar;
-        _lastTransportBeat = barBeat.Beat;
-        _lastTransportTick = tick.Value;
-        UpdateTransportBeatSegments(meter.Numerator, barBeat.Beat, _transportBeatPulse);
-        TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));
         var tempo = sequence.TempoMap.TempoAt(tick);
-        TempoText = Formatting.Tempo(tempo);
-        MeterText = meter.ToString();
         if (meter.TryGetTicksPerBeat(sequence.TempoMap.Ppqn, out var ticksPerBeat))
         {
             _transportBeatLength = TimeSpan.FromMicroseconds(
                 (double)tempo.MicrosecondsPerQuarterNote * ticksPerBeat.Value / sequence.TempoMap.Ppqn.TicksPerQuarterNote);
             UpdateTransportBeatFade();
         }
+
+        PositionText = Formatting.Position(barBeat);
+        TransportBeatCount = meter.Numerator;
+        var displayBeat = barBeat.Beat;
+        if (IsCountingIn)
+        {
+            var now = engine.Clock.Now;
+            if (!_wasCountingIn || _lastCountInDisplayGeneration != _countInDisplayGeneration)
+            {
+                _countInDisplayStartedAt = now;
+                _countInDisplayBeatLength = _transportBeatLength;
+                _countInDisplayBeatCount = meter.Numerator;
+                _lastCountInBeatIndex = -1;
+                _lastCountInDisplayGeneration = _countInDisplayGeneration;
+            }
+
+            var elapsed = now - _countInDisplayStartedAt;
+            var beatIndex = _countInDisplayBeatLength.Ticks > 0 ? Math.Max(0, elapsed.Ticks / _countInDisplayBeatLength.Ticks) : 0;
+            displayBeat = (int)(beatIndex % _countInDisplayBeatCount) + 1;
+            if (!_wasCountingIn || beatIndex != _lastCountInBeatIndex)
+            {
+                _transportBeatPulse++;
+            }
+
+            _lastCountInBeatIndex = beatIndex;
+            TransportBeatCount = _countInDisplayBeatCount;
+        }
+        else
+        {
+            if (_wasCountingIn || barBeat.Bar != _lastTransportBeatBar || barBeat.Beat != _lastTransportBeat || tick.Value < _lastTransportTick)
+            {
+                _transportBeatPulse++;
+            }
+
+            _lastCountInBeatIndex = -1;
+        }
+
+        _wasCountingIn = IsCountingIn;
+        _lastTransportBeatBar = barBeat.Bar;
+        _lastTransportBeat = barBeat.Beat;
+        _lastTransportTick = tick.Value;
+        TransportCurrentBeat = displayBeat;
+        UpdateTransportBeatSegments(meter.Numerator, displayBeat, _transportBeatPulse);
+        TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));
+        TempoText = Formatting.Tempo(tempo);
+        MeterText = meter.ToString();
 
         var stats = engine.SnapshotStatistics();
         TimingText = stats.Dispatched == 0
@@ -1293,6 +1331,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         var options = new RecordOptions(IsCountInEnabled ? CountInBars : 0, IsReplaceRecording);
+        if (options.CountInBars > 0)
+        {
+            _countInDisplayGeneration++;
+        }
+
         await RunAsync("Record", () => _playback.RecordAsync(target.Id, options));
         ApplyThru();
         IsRecording = _playback.Recorder.IsRecording;

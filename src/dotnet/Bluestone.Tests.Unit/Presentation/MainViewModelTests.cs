@@ -419,6 +419,73 @@ public sealed class MainViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OnFrame_CountInAdvancesDisplayedBeatsAndPulsesWithoutMovingThePlayhead()
+    {
+        await ImportAsync();
+        _vm.IsCountInEnabled = true;
+        _vm.CountInBars = 2;
+        var playhead = _vm.PlayheadTick;
+
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        Assert.True(_vm.IsCountingIn);
+        Assert.Equal(1, _vm.TransportCurrentBeat);
+        var previousPulse = _vm.TransportBeatSegments[0].Pulse;
+
+        foreach (var beat in new[] { 2, 3, 4, 1, 2 })
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            _vm.OnFrame();
+
+            Assert.True(_vm.IsCountingIn);
+            Assert.Equal(beat, _vm.TransportCurrentBeat);
+            Assert.True(_vm.TransportBeatSegments[beat - 1].IsCurrent);
+            Assert.True(_vm.TransportBeatSegments[beat - 1].Pulse > previousPulse);
+            Assert.Equal(playhead, _vm.PlayheadTick);
+            previousPulse = _vm.TransportBeatSegments[beat - 1].Pulse;
+        }
+    }
+
+    [Fact]
+    public async Task OnFrame_CountInKeepsItsStartGridAndRestartsItsDisplayPhase()
+    {
+        await ImportAsync();
+        _vm.IsCountInEnabled = true;
+        _vm.CountInBars = 2;
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        _clock.Advance(TimeSpan.FromMilliseconds(500));
+        _vm.OnFrame();
+        Assert.Equal(2, _vm.TransportCurrentBeat);
+
+        _vm.CommitTempo("60");
+        _vm.CommitMeter("3/4");
+        _vm.OnFrame();
+        Assert.True(_vm.IsCountingIn);
+        Assert.Equal(4, _vm.TransportBeatCount);
+        Assert.Equal(2, _vm.TransportCurrentBeat);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(500));
+        _vm.OnFrame();
+        Assert.Equal(3, _vm.TransportCurrentBeat);
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _clock.Advance(TimeSpan.FromMilliseconds(250));
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        Assert.True(_vm.IsCountingIn);
+        Assert.Equal(3, _vm.TransportBeatCount);
+        Assert.Equal(1, _vm.TransportCurrentBeat);
+    }
+
+    [Fact]
     public async Task OnFrame_ReportsBeatWithinTheActiveMeter()
     {
         await ImportAsync();

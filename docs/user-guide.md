@@ -36,7 +36,8 @@ Tempo is stacked above the time signature: click that readout, or focus it and p
 Enter commits and Escape cancels the current field, then returns focus to the readout. The loop range shows the
 loop's start and end bar positions (for example 5-9), or "–" when none is set. Right-click the loop, **Pre**, or
 computer-keyboard lamp (or focus it and press Shift+F10 or the menu key) for its settings: the loop's start and
-length, with the same Enter/Escape behavior; the number of count-in bars, 1 to 16; or the keyboard's octave and
+length, with the same Enter/Escape behavior; the number of count-in bars, 1 to 16, selected with arrow keys and
+confirmed with Enter or Space; or the keyboard's octave and
 velocity, with its channel and last note. The keyboard lamp itself doesn't show the octave.
 
 When the window is narrower than 1280 DIP, the transport uses its compact layout: elapsed time moves into the

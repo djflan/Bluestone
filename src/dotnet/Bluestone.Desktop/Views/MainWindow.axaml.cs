@@ -185,15 +185,34 @@ public partial class MainWindow : Window
         AttachLampPopover(CountInButton, CountInButton, () => CountInBarsList.ContainerFromIndex(Math.Max(0, CountInBarsList.SelectedIndex)));
         AttachLampPopover(ComputerKeyboardButton, ComputerKeyboardButton, () => KeysReadout.GetVisualDescendants().OfType<Button>().FirstOrDefault());
         CountInBarsList.Tapped += (_, _) => AttachedPopover(CountInButton).Hide();
-        CountInBarsList.KeyDown += (_, e) =>
+        CountInBarsList.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key is Key.Enter or Key.Space)
+            if (e.Key is Key.Up or Key.Down or Key.Left or Key.Right)
+            {
+                var index = Math.Max(0, CountInBarsList.SelectedIndex);
+                var row = index / 4;
+                var column = index % 4;
+                (row, column) = e.Key switch
+                {
+                    Key.Up => (Math.Max(0, row - 1), column),
+                    Key.Down => (Math.Min(3, row + 1), column),
+                    Key.Left => (row, Math.Max(0, column - 1)),
+                    _ => (row, Math.Min(3, column + 1)),
+                };
+                var nextIndex = row * 4 + column;
+                CountInBarsList.SelectedIndex = nextIndex;
+                CountInBarsList.ContainerFromIndex(nextIndex)?.Focus(NavigationMethod.Directional);
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key is Key.Return or Key.Enter or Key.Space)
             {
                 AttachedPopover(CountInButton).Hide();
                 CountInButton.Focus(NavigationMethod.Tab);
                 e.Handled = true;
             }
-        };
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
 
         var command = CommandModifier;
         var nativeMenuBar = UseNativeMenuBar;
@@ -1178,6 +1197,22 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (IsTransportPopoverOpen())
+        {
+            var popupEditing = FocusedTextBox() is { IsFocused: true } focusedPopupTextBox ? focusedPopupTextBox : null;
+            if (popupEditing is null && sender is Popup popup)
+            {
+                popupEditing = popup.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(textBox => textBox.IsFocused);
+            }
+
+            if (popupEditing is not null)
+            {
+                HandleTextKey(popupEditing, e, vm);
+            }
+
+            return;
+        }
+
         var command = CommandModifier;
         var modifiers = e.KeyModifiers;
         if (FocusedTextBox() is { } editing)
@@ -1325,6 +1360,12 @@ public partial class MainWindow : Window
                 break;
         }
     }
+
+    private bool IsTransportPopoverOpen() =>
+        TempoMeterButton.Flyout?.IsOpen == true
+        || (FlyoutBase.GetAttachedFlyout(LoopChip) as Flyout)?.IsOpen == true
+        || (FlyoutBase.GetAttachedFlyout(CountInButton) as Flyout)?.IsOpen == true
+        || (FlyoutBase.GetAttachedFlyout(ComputerKeyboardButton) as Flyout)?.IsOpen == true;
 
     /// <summary>
     /// Computer keyboard notes, by physical position so the layout is the same on AZERTY and others:

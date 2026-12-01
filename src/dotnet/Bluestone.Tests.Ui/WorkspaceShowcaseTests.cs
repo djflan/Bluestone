@@ -353,6 +353,83 @@ public sealed class WorkspaceShowcaseTests
     });
 
     [Fact]
+    public Task CountInPopover_KeyboardNavigationAndConfirmationStayWithThePicker() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        var countIn = app.Find<Avalonia.Controls.Primitives.ToggleButton>("CountInButton");
+        var list = app.Find<ListBox>("CountInBarsList");
+        var selectedTrack = app.ViewModel.SelectedTrack;
+        Assert.True(countIn.Focus(NavigationMethod.Tab));
+
+        async Task OpenPicker()
+        {
+            app.Press(Key.F10, RawInputModifiers.Shift);
+            await AppUnderTest.WaitUntilAsync(() =>
+            {
+                app.Settle();
+                var selectedItem = list.ContainerFromIndex(Math.Max(0, list.SelectedIndex));
+                return list.IsEffectivelyVisible && TopLevel.GetTopLevel(list) is not null && selectedItem?.IsFocused == true;
+            }, "count-in picker to open from the keyboard");
+        }
+
+        await OpenPicker();
+        app.Press(Key.Down);
+        Assert.Equal(5, app.ViewModel.CountInBars);
+        Assert.Same(selectedTrack, app.ViewModel.SelectedTrack);
+        Assert.False(app.ViewModel.IsPlaying);
+        Assert.False(app.ViewModel.IsRecording);
+
+        app.Press(Key.Enter);
+        await app.SettleTransitionsAsync();
+        Assert.Null(TopLevel.GetTopLevel(list));
+        Assert.True(countIn.IsFocused);
+        Assert.Equal(5, app.ViewModel.CountInBars);
+
+        await OpenPicker();
+        app.Press(Key.Up);
+        Assert.Equal(1, app.ViewModel.CountInBars);
+        app.Press(Key.Right);
+        Assert.Equal(2, app.ViewModel.CountInBars);
+        app.Press(Key.Space);
+        await app.SettleTransitionsAsync();
+        Assert.Null(TopLevel.GetTopLevel(list));
+        Assert.True(countIn.IsFocused);
+        Assert.Equal(2, app.ViewModel.CountInBars);
+        Assert.Same(selectedTrack, app.ViewModel.SelectedTrack);
+        Assert.False(app.ViewModel.IsPlaying);
+    });
+
+    [Fact]
+    public Task ComputerKeyboardPopover_EnterAndSpaceActivateFocusedSteppers() => HeadlessApp.RunAsync(async () =>
+    {
+        var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
+        await using var app = await OpenSongAsync(keyboard: keyboard);
+        var lamp = app.Find<Avalonia.Controls.Primitives.ToggleButton>("ComputerKeyboardButton");
+        var octaveDown = AppUnderTest.Within<Button>(app.Find<StackPanel>("KeysReadout"), button => AutomationProperties.GetName(button) == "Octave down");
+        var velocityDown = AppUnderTest.Within<Button>(app.Find<StackPanel>("KeysReadout"), button => AutomationProperties.GetName(button) == "Velocity down");
+        var selectedTrack = app.ViewModel.SelectedTrack;
+        Assert.True(lamp.Focus(NavigationMethod.Tab));
+        app.Press(Key.F10, RawInputModifiers.Shift);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Settle();
+            return octaveDown.IsEffectivelyVisible && TopLevel.GetTopLevel(octaveDown) is not null && octaveDown.IsFocused;
+        }, "computer-keyboard popover and octave stepper to open");
+
+        app.Press(Key.Enter);
+        Assert.Equal(2, keyboard.Octave);
+        Assert.False(app.ViewModel.IsPlaying);
+        Assert.Same(selectedTrack, app.ViewModel.SelectedTrack);
+
+        velocityDown.Focus(NavigationMethod.Tab);
+        Assert.True(velocityDown.IsFocused);
+        app.Press(Key.Space);
+        Assert.Equal(90, keyboard.Velocity);
+        Assert.False(app.ViewModel.IsPlaying);
+        Assert.Same(selectedTrack, app.ViewModel.SelectedTrack);
+    });
+
+    [Fact]
     public Task LoopRangeEditing_OpensFromTheLoopLampsContextKey_AndReturnsFocusToTheLamp() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await OpenSongAsync();
