@@ -10,7 +10,10 @@ namespace Bluestone.Desktop.Controls;
 /// <see cref="LitBackground"/> face over it while <see cref="IsLit"/>. The lit face throws a physical LED's light
 /// (<see cref="LedLight"/>) in <see cref="LightColor"/> around its rounded shape, as the meters' and keys' LEDs do; going
 /// dark, face and light fade out together over <see cref="FadeDuration"/> on <see cref="LedMotion"/>'s clock, as a
-/// <see cref="LedFade"/> does (instantly with LED fade off or under Reduce motion). The light follows the glow setting.
+/// <see cref="LedFade"/> does (instantly with LED fade off or under Reduce motion). A <see cref="IsMomentary"/> bar
+/// flashes instead: it lights fully when it becomes lit and starts fading at once, even while it stays lit (with no fade
+/// to show the flash, it holds lit). The light
+/// follows the glow setting.
 /// </summary>
 public sealed class LedBar : Control, ILedAnimator
 {
@@ -28,6 +31,9 @@ public sealed class LedBar : Control, ILedAnimator
     public static readonly StyledProperty<bool> IsLitProperty = LedFade.IsLitProperty.AddOwner<LedBar>();
 
     public static readonly StyledProperty<TimeSpan> FadeDurationProperty = LedFade.FadeDurationProperty.AddOwner<LedBar>();
+
+    /// <summary>Whether becoming lit flashes the bar (lit, then fading straight away) rather than holding it lit.</summary>
+    public static readonly StyledProperty<bool> IsMomentaryProperty = AvaloniaProperty.Register<LedBar, bool>(nameof(IsMomentary));
 
     private readonly LedLevels _lamp;
     private int _shownStep = -1;
@@ -49,6 +55,8 @@ public sealed class LedBar : Control, ILedAnimator
     public bool IsLit { get => GetValue(IsLitProperty); set => SetValue(IsLitProperty, value); }
 
     public TimeSpan FadeDuration { get => GetValue(FadeDurationProperty); set => SetValue(FadeDurationProperty, value); }
+
+    public bool IsMomentary { get => GetValue(IsMomentaryProperty); set => SetValue(IsMomentaryProperty, value); }
 
     /// <summary>How lit the bar is (for tests).</summary>
     internal LedLevels Lamp => _lamp;
@@ -77,9 +85,16 @@ public sealed class LedBar : Control, ILedAnimator
         {
             _lamp.FadeMs = FadeDuration.TotalMilliseconds;
         }
-        else if (change.Property == IsLitProperty)
+        else if (change.Property == IsLitProperty || (change.Property == IsMomentaryProperty && IsLit))
         {
-            _lamp.Set(0, IsLit, LedMotion.Now);
+            var now = LedMotion.Now;
+            _lamp.Set(0, IsLit, now);
+            // Without a fade the flash would never show, so a momentary bar then holds lit like any other.
+            if (IsLit && IsMomentary && LedMotion.Fades && _lamp.FadeMs > 0)
+            {
+                _lamp.Set(0, false, now);
+            }
+
             if (_lamp.IsRunning)
             {
                 LedMotion.Start(this, this);

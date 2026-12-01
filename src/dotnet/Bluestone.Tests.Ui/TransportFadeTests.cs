@@ -282,7 +282,7 @@ public sealed class TransportFadeTests
         var loop = FadeIn(Toggle(app, "Loop"));
         var record = FadeIn(app.Find<ToggleButton>("RecordButton"));
         var midi = app.Find<LedFade>("InputActivityLamp");
-        var beat = Assert.Single(app.Find<ItemsControl>("BeatSegments").GetVisualDescendants().OfType<LedBar>(), b => b.Classes.Contains("current"));
+        var beat = Assert.Single(app.Find<ItemsControl>("BeatSegments").GetVisualDescendants().OfType<LedBar>(), b => b.IsLit);
         Color Token(string key) => (Color)Avalonia.Application.Current!.FindResource(key)!;
         Assert.Equal(Token("Accent.Color"), loop.LightColor);
         Assert.Equal(Token("Transport.RecordForegroundColor"), record.LightColor);
@@ -323,6 +323,91 @@ public sealed class TransportFadeTests
         }
     });
 
+    // While the transport rolls, each beat bar flashes as its beat hits and fades out over Motion.BeatFade at once, even
+    // while its beat is still current; stopped, the current beat's bar holds lit to show the position.
+    [Fact]
+    public Task BeatBars_FlashOnTheirBeatWhileRolling_AndHoldTheCurrentBeatWhenStopped() => HeadlessApp.RunAsync(async () =>
+    {
+        using var clock = new ManualLedClock();
+        await using var app = await AppUnderTest.OpenAsync();
+        Motion(fade: true, reduce: false);
+        var transport = app.Find<Border>("TransportBar");
+        LedBar[] Bars() => [.. app.Find<ItemsControl>("BeatSegments").GetVisualDescendants().OfType<LedBar>()];
+        Assert.Equal([true, false, false, false], Bars().Select(b => b.IsLit));
+        var first = Bars()[0];
+        var second = Bars()[1];
+        Assert.Equal(TimeSpan.FromMilliseconds(450), first.FadeDuration);
+        Assert.All(Bars(), bar => Assert.False(bar.IsMomentary));
+        clock.Time = 500;
+        clock.Frame(1000);
+        Assert.Equal(1, first.Lamp.Level(0), 6);
+
+        // The rolling state is applied directly so the beat stays put while the LED clock moves.
+        clock.Time = 1000;
+        transport.Classes.Add("rolling");
+        app.Settle();
+        Assert.All(Bars(), bar => Assert.True(bar.IsMomentary));
+        Assert.True(first.IsLit);
+        Assert.Equal(1, first.Lamp.Level(0), 6);
+        clock.Frame(1225);
+        Assert.InRange(first.Lamp.Level(0), 0.05, 0.95);
+        clock.Frame(1450);
+        Assert.True(first.IsLit, "The beat is still current; its bar faded anyway.");
+        Assert.Equal(0, first.Lamp.Level(0), 6);
+
+        clock.Time = 2000;
+        app.ViewModel.SeekTo(app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote);
+        app.ViewModel.OnFrame();
+        app.Settle();
+        Assert.Equal([false, true, false, false], Bars().Select(b => b.IsLit));
+        Assert.Equal(1, second.Lamp.Level(0), 6);
+        Assert.Equal(0, first.Lamp.Level(0), 6);
+        clock.Frame(2450);
+        Assert.Equal(0, second.Lamp.Level(0), 6);
+
+        transport.Classes.Remove("rolling");
+        app.Settle();
+        clock.Frame(3000);
+        Assert.Equal(1, second.Lamp.Level(0), 6);
+
+        // With no fade to show a flash (LED fade off or Reduce motion), a rolling bar holds lit rather than never showing.
+        Motion(fade: true, reduce: true);
+        transport.Classes.Add("rolling");
+        app.Settle();
+        clock.Time = 4000;
+        app.ViewModel.SeekTo(2 * app.Session.Project.Sequence.Ppqn.TicksPerQuarterNote);
+        app.ViewModel.OnFrame();
+        app.Settle();
+        var third = Bars()[2];
+        Assert.True(third.IsMomentary);
+        Assert.Equal(1, third.Lamp.Level(0), 6);
+        clock.Frame(5000);
+        Assert.Equal(1, third.Lamp.Level(0), 6);
+        Assert.Equal(0, second.Lamp.Level(0), 6);
+        transport.Classes.Remove("rolling");
+        Motion(fade: true, reduce: false);
+        app.Settle();
+
+        // Playing really does set the rolling state, and stopping clears it.
+        app.ViewModel.PlayPauseCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Playback.Engine.Pump();
+            app.Settle();
+            return app.ViewModel.IsTransportRolling;
+        }, "playback to start");
+        Assert.Contains("rolling", transport.Classes);
+        Assert.All(Bars(), bar => Assert.True(bar.IsMomentary));
+        app.ViewModel.PlayPauseCommand.Execute(null);
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Playback.Engine.Pump();
+            app.Settle();
+            return !app.ViewModel.IsTransportRolling;
+        }, "playback to stop");
+        Assert.DoesNotContain("rolling", transport.Classes);
+        Assert.All(Bars(), bar => Assert.False(bar.IsMomentary));
+    });
     // Go to start sits just left of Play; a click lights it at once and it holds the light a moment after release.
     [Fact]
     public Task GoToStart_SitsLeftOfPlay_AndFlashesLitWhenClicked() => HeadlessApp.RunAsync(async () =>

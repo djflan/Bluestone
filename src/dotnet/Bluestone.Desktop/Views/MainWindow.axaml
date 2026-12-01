@@ -130,7 +130,7 @@
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:TransportBeatSegment">
-                      <controls:LedBar Classes="beatSegment" Classes.past="{Binding IsPast}" Classes.current="{Binding IsCurrent}" />
+                      <controls:LedBar Classes="beatSegment" IsLit="{Binding IsCurrent}" />
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>

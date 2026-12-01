@@ -204,11 +204,10 @@
   <!-- The transport's MIDI input lamp: its own amber (shipped equal to Signal.Note), so incoming MIDI never reads as a cyan mode lamp. -->
   <Color x:Key="Transport.MidiLampColor">#D7A24A</Color>
   <!-- How bright the transport lamps' LED light is (LedLight intensity; a lit key is 0.9): a line glyph lights less of its
-       lens than a solid one, and the beat trail glows less than the current beat. -->
+       lens than a solid one. -->
   <x:Double x:Key="Lamp.LineLight">0.45</x:Double>
   <x:Double x:Key="Lamp.SolidLight">0.8</x:Double>
   <x:Double x:Key="Transport.BeatLight">0.9</x:Double>
-  <x:Double x:Key="Transport.PastBeatLight">0.4</x:Double>
   <Color x:Key="Track.OfflineColor">#9A6B6D</Color>
   <Color x:Key="Track.SoloForegroundColor">#2A2300</Color>
   <Color x:Key="Track.ArmIdleColor">#A0A4AB</Color>

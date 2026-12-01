@@ -540,7 +540,8 @@ public sealed class WorkspaceShowcaseTests
         };
 
         var counterWidth = counter.Bounds.Width;
-        var barWidth = app.Find<Border>("TransportBar").Bounds.Width;
+        // Only the counter (by meter band) and the loop range (sized to its text) may change the bar's width.
+        var barWidth = app.Find<Border>("TransportBar").Bounds.Width - loopChip.Bounds.Width;
         var index = 0;
         keyboard.IsEnabled = true;
         app.ViewModel.Loop.ToggleCommand.Execute(null);
@@ -615,7 +616,7 @@ public sealed class WorkspaceShowcaseTests
                 AssertReadoutFits(time, row.Time, 9.5);
             }
 
-            Assert.Equal(barWidth - counterWidth, app.Find<Border>("TransportBar").Bounds.Width - counter.Bounds.Width, 0.5);
+            Assert.Equal(barWidth - counterWidth, app.Find<Border>("TransportBar").Bounds.Width - loopChip.Bounds.Width - counter.Bounds.Width, 0.5);
             app.SaveFrame($"transport-reference-{(int)width}-{index++}");
             app.ViewModel.PlayPauseCommand.Execute(null);
             await AppUnderTest.WaitUntilAsync(() =>

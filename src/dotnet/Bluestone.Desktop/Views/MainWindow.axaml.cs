@@ -277,6 +277,7 @@ public partial class MainWindow : Window
         TransportCounter.Width = counterWidth;
         SetClass(TransportBar, "compact", compact);
         SetClass(TransportBar, "countingIn", _viewModel.IsCountingIn);
+        SetClass(TransportBar, "rolling", _viewModel.IsTransportRolling);
     }
 
     private static void SetClass(Control control, string name, bool enabled)
@@ -543,7 +544,7 @@ public partial class MainWindow : Window
             ApplyEditorVisibility();
         }
 
-        if (e.PropertyName is nameof(MainViewModel.TransportBeatCount) or nameof(MainViewModel.IsCountingIn))
+        if (e.PropertyName is nameof(MainViewModel.TransportBeatCount) or nameof(MainViewModel.IsCountingIn) or nameof(MainViewModel.IsTransportRolling))
         {
             UpdateTransportLayout();
         }
