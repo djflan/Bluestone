@@ -6,13 +6,18 @@ using Bluestone.Desktop.Theme;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// A styled rounded bar lamp (the transport's beat segments) that throws a physical LED's light (<see cref="LedLight"/>) in
-/// <see cref="LightColor"/> around its rounded shape, as the meters' and keys' LEDs do. Transparent (the default) throws
-/// none, so a style lights it by giving it a colour. The light follows the glow setting.
+/// A styled rounded bar lamp (the transport's beat segments): a dark <see cref="Background"/> face with a lit
+/// <see cref="LitBackground"/> face over it while <see cref="IsLit"/>. The lit face throws a physical LED's light
+/// (<see cref="LedLight"/>) in <see cref="LightColor"/> around its rounded shape, as the meters' and keys' LEDs do; going
+/// dark, face and light fade out together over <see cref="FadeDuration"/> on <see cref="LedMotion"/>'s clock, as a
+/// <see cref="LedFade"/> does (instantly with LED fade off or under Reduce motion). The light follows the glow setting.
 /// </summary>
-public sealed class LedBar : Control
+public sealed class LedBar : Control, ILedAnimator
 {
     public static readonly StyledProperty<IBrush?> BackgroundProperty = Border.BackgroundProperty.AddOwner<LedBar>();
+
+    /// <summary>The lit face, shown over the dark one at the lamp's level.</summary>
+    public static readonly StyledProperty<IBrush?> LitBackgroundProperty = AvaloniaProperty.Register<LedBar, IBrush?>(nameof(LitBackground));
 
     public static readonly StyledProperty<CornerRadius> CornerRadiusProperty = Border.CornerRadiusProperty.AddOwner<LedBar>();
 
@@ -20,15 +25,33 @@ public sealed class LedBar : Control
 
     public static readonly StyledProperty<double> LightIntensityProperty = LedFade.LightIntensityProperty.AddOwner<LedBar>();
 
-    static LedBar() => AffectsRender<LedBar>(BackgroundProperty, CornerRadiusProperty, LightColorProperty, LightIntensityProperty);
+    public static readonly StyledProperty<bool> IsLitProperty = LedFade.IsLitProperty.AddOwner<LedBar>();
+
+    public static readonly StyledProperty<TimeSpan> FadeDurationProperty = LedFade.FadeDurationProperty.AddOwner<LedBar>();
+
+    private readonly LedLevels _lamp;
+    private int _shownStep = -1;
+
+    static LedBar() => AffectsRender<LedBar>(BackgroundProperty, LitBackgroundProperty, CornerRadiusProperty, LightColorProperty, LightIntensityProperty);
+
+    public LedBar() => _lamp = new LedLevels(this, SquareKey.FadeMs, count: 1);
 
     public IBrush? Background { get => GetValue(BackgroundProperty); set => SetValue(BackgroundProperty, value); }
+
+    public IBrush? LitBackground { get => GetValue(LitBackgroundProperty); set => SetValue(LitBackgroundProperty, value); }
 
     public CornerRadius CornerRadius { get => GetValue(CornerRadiusProperty); set => SetValue(CornerRadiusProperty, value); }
 
     public Color LightColor { get => GetValue(LightColorProperty); set => SetValue(LightColorProperty, value); }
 
     public double LightIntensity { get => GetValue(LightIntensityProperty); set => SetValue(LightIntensityProperty, value); }
+
+    public bool IsLit { get => GetValue(IsLitProperty); set => SetValue(IsLitProperty, value); }
+
+    public TimeSpan FadeDuration { get => GetValue(FadeDurationProperty); set => SetValue(FadeDurationProperty, value); }
+
+    /// <summary>How lit the bar is (for tests).</summary>
+    internal LedLevels Lamp => _lamp;
 
     /// <summary>The light drawn on the last render, or null if none was (for tests).</summary>
     internal LedSprite? DrawnLight { get; private set; }
@@ -47,24 +70,72 @@ public sealed class LedBar : Control
 
     private void OnGlowChanged(object? sender, EventArgs e) => InvalidateVisual();
 
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == FadeDurationProperty)
+        {
+            _lamp.FadeMs = FadeDuration.TotalMilliseconds;
+        }
+        else if (change.Property == IsLitProperty)
+        {
+            _lamp.Set(0, IsLit, LedMotion.Now);
+            if (_lamp.IsRunning)
+            {
+                LedMotion.Start(this, this);
+            }
+
+            Sync();
+        }
+    }
+
+    bool ILedAnimator.Advance(TopLevel top, double now)
+    {
+        var moving = _lamp.Advance(top, now);
+        Sync();
+        return moving;
+    }
+
+    private void Sync()
+    {
+        var step = _lamp.Step(0);
+        if (step != _shownStep)
+        {
+            _shownStep = step;
+            InvalidateVisual();
+        }
+    }
+
     public override void Render(DrawingContext context)
     {
         DrawnLight = null;
-        if (LightColor.A != 0 && Bounds.Width > 0 && Bounds.Height > 0)
+        var level = _lamp.Step(0) / (double)LedLevels.Steps;
+        if (level > 0 && LightColor.A != 0 && Bounds.Width > 0 && Bounds.Height > 0)
         {
             // Whole-pixel sizes, so a resizing counter reuses a handful of baked lights instead of one per width.
             var size = new Size(Math.Max(1, Math.Round(Bounds.Width)), Math.Max(1, Math.Round(Bounds.Height)));
             var radius = Math.Min(CornerRadius.TopLeft, Math.Min(size.Width, size.Height) / 2);
             if (LedLight.For(LightColor, size, radius, ellipse: false, LightIntensity) is { } light)
             {
-                light.Draw(context, new Rect(new Point((Bounds.Width - size.Width) / 2, (Bounds.Height - size.Height) / 2), size));
+                using (context.PushOpacity(level))
+                {
+                    light.Draw(context, new Rect(new Point((Bounds.Width - size.Width) / 2, (Bounds.Height - size.Height) / 2), size));
+                }
+
                 DrawnLight = light;
             }
         }
 
-        // Its own face rather than a Border's, so the light sits behind it (a Border's Render is sealed).
+        // Its own faces rather than a Border's, so the light sits behind them (a Border's Render is sealed).
         var bar = new Rect(Bounds.Size);
-        var corner = Math.Min(CornerRadius.TopLeft, Math.Min(bar.Width, bar.Height) / 2);
-        context.DrawRectangle(Background, null, new RoundedRect(bar, corner));
+        var shape = new RoundedRect(bar, Math.Min(CornerRadius.TopLeft, Math.Min(bar.Width, bar.Height) / 2));
+        context.DrawRectangle(Background, null, shape);
+        if (level > 0 && LitBackground is not null)
+        {
+            using (context.PushOpacity(level))
+            {
+                context.DrawRectangle(LitBackground, null, shape);
+            }
+        }
     }
 }

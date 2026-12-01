@@ -273,10 +273,8 @@ public partial class MainWindow : Window
         var application = Avalonia.Application.Current
             ?? throw new InvalidOperationException("Application resources are unavailable.");
         var counterWidth = (double)application.FindResource(widthKey)!;
-        var fixedWidth = (double)application.FindResource("Width.TransportFixed")!;
 
         TransportCounter.Width = counterWidth;
-        TransportBar.Width = counterWidth + fixedWidth;
         SetClass(TransportBar, "compact", compact);
         SetClass(TransportBar, "countingIn", _viewModel.IsCountingIn);
     }

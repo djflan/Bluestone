@@ -947,7 +947,7 @@
 
   <!--
     Adaptive top transport (issue 148): one stable lamp language, an elastic beat counter, and every control present at
-    compact and normal widths. The total width is set from Width.TransportFixed plus the meter-band counter token.
+    compact and normal widths. The counter width comes from the meter-band token; the bar fits its content, and only the loop range (sized to its text, which changes only when the loop is edited) varies it.
   -->
   <Style Selector="StackPanel.topTransportRow">
     <Setter Property="Spacing" Value="0" />
@@ -1118,30 +1118,23 @@
     <Setter Property="Margin" Value="0,1,0,0" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
+  <!-- A beat lamp flashes on its beat and fades out over Motion.BeatFade as the next one lights, a trail behind the
+       count rather than a held bar. The lit face and light keep their color while fading, so it isn't per state. -->
   <Style Selector="controls|LedBar.beatSegment">
     <Setter Property="Margin" Value="1,0" />
     <Setter Property="CornerRadius" Value="{StaticResource Radius.Round}" />
     <Setter Property="Background" Value="{StaticResource Lcd.Rule}" />
-  </Style>
-  <Style Selector="controls|LedBar.beatSegment.past">
-    <Setter Property="Background" Value="{StaticResource Transport.PlayForeground}" />
-    <Setter Property="Opacity" Value="0.55" />
-    <Setter Property="LightColor" Value="{DynamicResource Transport.PlayForegroundColor}" />
-    <Setter Property="LightIntensity" Value="{StaticResource Transport.PastBeatLight}" />
-  </Style>
-  <Style Selector="controls|LedBar.beatSegment.current">
-    <Setter Property="Background" Value="{StaticResource Transport.PlayForeground}" />
-    <Setter Property="Opacity" Value="1" />
+    <Setter Property="LitBackground" Value="{StaticResource Transport.PlayForeground}" />
     <Setter Property="LightColor" Value="{DynamicResource Transport.PlayForegroundColor}" />
     <Setter Property="LightIntensity" Value="{StaticResource Transport.BeatLight}" />
+    <Setter Property="FadeDuration" Value="{StaticResource Motion.BeatFade}" />
   </Style>
   <Style Selector="Border.transportBar.countingIn TextBlock.lcd.position,
                    Border.transportBar.countingIn TextBlock.countInText">
     <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
   </Style>
-  <Style Selector="Border.transportBar.countingIn controls|LedBar.beatSegment.past,
-                   Border.transportBar.countingIn controls|LedBar.beatSegment.current">
-    <Setter Property="Background" Value="{StaticResource Transport.RecordForeground}" />
+  <Style Selector="Border.transportBar.countingIn controls|LedBar.beatSegment">
+    <Setter Property="LitBackground" Value="{StaticResource Transport.RecordForeground}" />
     <Setter Property="LightColor" Value="{DynamicResource Transport.RecordForegroundColor}" />
   </Style>
   <Style Selector="Border.transportBar.compact Viewbox#TimeFitBox,
@@ -1201,9 +1194,9 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
+  <!-- Sized to its text, so a short range sits right by its lamp; a long one widens the transport rather than shrinking. -->
   <Style Selector="Border.loopRange">
-    <Setter Property="Width" Value="{StaticResource Width.TransportLoopRange}" />
-    <Setter Property="Padding" Value="1,0" />
+    <Setter Property="Padding" Value="1,0,3,0" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
