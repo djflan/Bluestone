@@ -230,6 +230,9 @@ Only Bluestone moves Free to Submitted, Submitted back to Free, and Done to Free
 Processing to Done. Each transition is one atomic write or compare-and-swap on the state word, with release/acquire
 ordering so the data written before it is visible after it
 (`BlockExchangeTests.OwnershipStateMachine_FreeSubmittedProcessingDoneFree`).
+Before claiming a block, the worker rechecks for earlier submissions that arrived while it scanned the slots, and
+retries if its chosen slot was withdrawn and reused
+(`BlockExchangeTests.ABlockSubmittedDuringTheScan_DoesNotJumpAheadOfAnOlderBlock`).
 
 **Faults and generations.** When a worker dies, Bluestone calls `MarkFaulted()` on the instance's exchange before
 anything else; from then on `TrySubmit` and `TryCollect` return `Faulted` without touching mapped memory. The

@@ -153,6 +153,46 @@ public sealed class BlockExchangeTests : IDisposable
     }
 
     [Fact]
+    public void ABlockSubmittedDuringTheScan_DoesNotJumpAheadOfAnOlderBlock()
+    {
+        using var worker = WorkerBlockExchange.Create(_directory.File("x"), Options, 1);
+        using var host = HostBlockExchange.Open(worker.Path, 1, Options);
+        var input = new float[32];
+        Assert.Equal(ExchangeStatus.Ok, host.TrySubmit(0, 16, Transport, input, [], []));
+        Assert.Equal(ExchangeStatus.Ok, host.TrySubmit(1, 16, Transport, input, [], []));
+
+        // The worker had already scanned slot 0 before either submission, then observed slot 1.
+        Assert.True(worker.TryClaimScannedSlot(1, out var first));
+        Assert.Equal(0, first.BlockIndex);
+        worker.CompleteBlock(ref first, BlockStatus.Ok);
+
+        Assert.True(worker.TryBeginBlock(out var second));
+        Assert.Equal(1, second.BlockIndex);
+        worker.CompleteBlock(ref second, BlockStatus.Ok);
+    }
+
+    [Fact]
+    public void AWithdrawnAndReusedCandidate_DoesNotJumpAheadOfAnOlderBlock()
+    {
+        using var worker = WorkerBlockExchange.Create(_directory.File("x"), Options, 1);
+        using var host = HostBlockExchange.Open(worker.Path, 1, Options);
+        var input = new float[32];
+        Assert.Equal(ExchangeStatus.Ok, host.TrySubmit(0, 16, Transport, input, [], []));
+        Assert.Equal(ExchangeStatus.Ok, host.TrySubmit(1, 16, Transport, input, [], []));
+        Assert.Equal(ExchangeStatus.NotReady, host.TryCollect(0, TimeSpan.Zero, new float[32], [], out _));
+        Assert.Equal(ExchangeStatus.Ok, host.TrySubmit(2, 16, Transport, input, [], []));
+
+        // The worker had selected slot 0 before its original block was withdrawn and replaced by block 2.
+        Assert.True(worker.TryClaimScannedSlot(0, out var first));
+        Assert.Equal(1, first.BlockIndex);
+        worker.CompleteBlock(ref first, BlockStatus.Ok);
+
+        Assert.True(worker.TryBeginBlock(out var second));
+        Assert.Equal(2, second.BlockIndex);
+        worker.CompleteBlock(ref second, BlockStatus.Ok);
+    }
+
+    [Fact]
     public void MarkFaulted_MakesEveryCallReturnFaulted_AndStopsTheWorkerLoop()
     {
         using var worker = WorkerBlockExchange.Create(_directory.File("x"), Options, 1);
