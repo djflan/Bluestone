@@ -376,28 +376,33 @@ public partial class App : Avalonia.Application
         window.Closed += (_, _) => audio.Dispose();
     }
 
-    /// <summary>Bluestone's local settings folder, e.g. ~/Library/Application Support/Bluestone on macOS. Workspace layouts live here, not in projects.</summary>
+    /// <summary>Bluestone's local settings folder. Set BLUESTONE_SETTINGS_DIR to isolate an application run.</summary>
     public static string SettingsDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone");
+        ResolveSettingsDirectory(Environment.GetEnvironmentVariable("BLUESTONE_SETTINGS_DIR"));
+
+    internal static string ResolveSettingsDirectory(string? configuredDirectory) =>
+        string.IsNullOrWhiteSpace(configuredDirectory)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone")
+            : Path.GetFullPath(configuredDirectory);
 
     /// <summary>Themes (ADR 0053), e.g. ~/Library/Application Support/Bluestone/themes/dark-sodalite.json on macOS.</summary>
     public static string ThemeDirectory => Path.Combine(SettingsDirectory, "themes");
 
     /// <summary>Where the audio settings are kept, e.g. ~/Library/Application Support/Bluestone/audio-settings.json on macOS.</summary>
     public static string AudioSettingsPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone", "audio-settings.json");
+        Path.Combine(SettingsDirectory, "audio-settings.json");
 
     /// <summary>Display preferences (Settings ▸ Display), e.g. ~/Library/Application Support/Bluestone/display-settings.json on macOS.</summary>
     public static string DisplaySettingsPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone", "display-settings.json");
+        Path.Combine(SettingsDirectory, "display-settings.json");
 
     /// <summary>Mixer meter preferences, kept outside project data.</summary>
     public static string MixerMeterSettingsPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone", "mixer-meter-settings.json");
+        Path.Combine(SettingsDirectory, "mixer-meter-settings.json");
 
     /// <summary>How plugins share worker processes (ADR 0034), e.g. ~/Library/Application Support/Bluestone/plugin-hosting.json on macOS.</summary>
     public static string PluginHostingSettingsPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone", "plugin-hosting.json");
+        Path.Combine(SettingsDirectory, "plugin-hosting.json");
 
     /// <summary>How long quitting waits for plugins to unload and playback to stop before giving up on an orderly end.</summary>
     private static readonly TimeSpan ShutdownLimit = TimeSpan.FromSeconds(10);
@@ -499,13 +504,13 @@ public partial class App : Avalonia.Application
 
     /// <summary>The scanner's cache and quarantine list.</summary>
     public static string PluginCacheDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone", "plugin-cache");
+        Path.Combine(SettingsDirectory, "plugin-cache");
 
     /// <summary>Where users put plugin modules, e.g. ~/Library/Application Support/Bluestone/plugins on macOS.</summary>
     public static string UserPluginDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone", "plugins");
+        Path.Combine(SettingsDirectory, "plugins");
 
     /// <summary>Where users put their own profiles, e.g. ~/Library/Application Support/Bluestone/profiles on macOS.</summary>
     public static string UserProfileDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone", "profiles");
+        Path.Combine(SettingsDirectory, "profiles");
 }

@@ -85,7 +85,7 @@ public sealed partial class WorkspaceView : ObservableObject
     public bool CanClose => Kind == WorkspaceViewKind.DeviceView;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsDocked), nameof(IsCollapsed), nameof(IsDetached), nameof(IsOnRail))]
+    [NotifyPropertyChangedFor(nameof(IsDocked), nameof(IsCollapsed), nameof(IsDetached), nameof(IsOnRail), nameof(IsOpen))]
     public partial ViewPlacement Placement { get; private set; } = ViewPlacement.Docked;
 
     public bool IsDocked => Placement == ViewPlacement.Docked;
@@ -93,6 +93,8 @@ public sealed partial class WorkspaceView : ObservableObject
     public bool IsCollapsed => Placement == ViewPlacement.Collapsed;
 
     public bool IsDetached => Placement == ViewPlacement.Detached;
+
+    public bool IsOpen => IsDocked || (IsDetached && !IsAwaitingDisplay);
 
     /// <summary>Side tools always have a rail icon; Device Views get one while they are not docked as a tab.</summary>
     public bool IsOnRail => Region != WorkspaceRegion.Detail || Placement != ViewPlacement.Docked;
@@ -108,7 +110,9 @@ public sealed partial class WorkspaceView : ObservableObject
     /// True while a detached view whose monitor is missing is shown in the main window instead (a Device View as a detail tab, a
     /// palette closed). It is still saved as detached, with its bounds, so plugging the monitor back in restores it.
     /// </summary>
-    public bool IsAwaitingDisplay { get; internal set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOpen))]
+    public partial bool IsAwaitingDisplay { get; internal set; }
 
     /// <summary>The selected docked detail view: a Device View or the Mixer.</summary>
     [ObservableProperty]

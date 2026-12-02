@@ -16,5 +16,5 @@ public class RecessedWell : Decorator
 
     public double Radius { get => GetValue(RadiusProperty); set => SetValue(RadiusProperty, value); }
 
-    public override void Render(DrawingContext context) => ConsolePaint.Well(context, new Rect(Bounds.Size), Radius);
+    public override void Render(DrawingContext context) => ConsolePaint.Well(context, new Rect(Bounds.Size), Radius, this);
 }

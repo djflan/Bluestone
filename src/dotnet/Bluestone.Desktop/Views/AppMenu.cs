@@ -145,6 +145,17 @@ internal static class AppMenu
                 Item("Panic", vm.PanicCommand, Cmd(Key.OemPeriod))),
             Submenu(Title("View"),
                 Check("Inspector    I", vm, nameof(MainViewModel.IsInspectorVisible), () => vm.IsInspectorVisible, () => vm.IsInspectorVisible = !vm.IsInspectorVisible),
+                Check("Browser    Shift+B", vm.Workspace.Browser, nameof(WorkspaceView.IsOpen), () => vm.Workspace.Browser.IsOpen, () =>
+                {
+                    if (vm.Workspace.Browser.IsOpen)
+                    {
+                        vm.Workspace.Browser.CollapseCommand.Execute(null);
+                    }
+                    else
+                    {
+                        vm.Workspace.Browser.ShowCommand.Execute(null);
+                    }
+                }),
                 Item("Piano Roll    P", () => window.ShowPane(LowerPane.PianoRoll)),
                 Item("Event List    D", () => window.ShowPane(LowerPane.EventList)),
                 Item("MIDI Monitor", () => window.ShowPane(LowerPane.Monitor)),

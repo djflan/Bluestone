@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:Bluestone.Desktop.Controls"
              xmlns:vm="using:Bluestone.Presentation"
              xmlns:theme="using:Bluestone.Desktop.Theme"
              x:Class="Bluestone.Desktop.Views.BrowserView"
@@ -16,9 +17,11 @@
         <PathIcon Classes="stroke" Data="{StaticResource Icon.Search}" Width="12" Height="12" Foreground="{StaticResource Text.Muted}" Margin="8,0,2,0" />
         <TextBox x:Name="SearchBox" Grid.Column="1" Classes="bare" Text="{Binding SearchText}" PlaceholderText="Search devices, plugins, racks…"
                  AutomationProperties.Name="Search the Browser" />
-        <Button Grid.Column="2" Classes="tool tiny" Command="{Binding ClearSearchCommand}" IsVisible="{Binding SearchText.Length}"
+        <Button Grid.Column="2" Classes="tool tiny glyph" Command="{Binding ClearSearchCommand}" IsVisible="{Binding SearchText.Length}"
                 ToolTip.Tip="Clear the search" AutomationProperties.Name="Clear search">
-          <PathIcon Classes="stroke" Data="{StaticResource Icon.Close}" />
+          <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+            <PathIcon Classes="stroke" Data="{StaticResource Icon.Close}" />
+          </controls:LedFade>
         </Button>
       </Grid>
     </Border>

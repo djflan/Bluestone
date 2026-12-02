@@ -11,12 +11,14 @@ using SkiaSharp;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// A lit glyph laid over its dark twin, for styled keys and lamps that cannot draw their own fade (the transport's glyph
-/// toggles, the input activity lamps). Its first child is the dark face and its second the lit one, both styled as they
-/// are at rest: lit shows only the lit child; dark shows the dark child with the lit one over it, fading out over
-/// <see cref="FadeDuration"/> on <see cref="LedMotion"/>'s clock (<see cref="LedLevels"/>), as a <see cref="SquareKey"/> does.
-/// Going lit is instant. With Settings ▸ Display ▸ LED fade off or under Reduce motion, going dark is instant too. The
-/// lit child's opacity changes only on a level step, so a fade sets it at most <see cref="LedLevels.Steps"/> times.
+/// A glyph lamp for styled keys and lamps that cannot draw their own fade (the transport's glyph toggles, input activity
+/// lamps, and icon-only command/toggle buttons). With two children, the first is its dark face and the second its lit
+/// twin. With one child, the glyph itself dims to <see cref="UnlitOpacity"/> while off, or blends between the configured
+/// idle and lit glyph colors. In either form, the light fades out over <see cref="FadeDuration"/> on
+/// <see cref="LedMotion"/>'s clock (<see cref="LedLevels"/>), as a
+/// <see cref="SquareKey"/> does. Going lit is instant. With Settings ▸ Display ▸ LED fade off or under Reduce motion,
+/// going dark is instant too. Opacity changes only on a level step, so a fade sets it at most
+/// <see cref="LedLevels.Steps"/> times.
 /// Given an <see cref="AutomationProperties.NameProperty"/>, a lamp is a screen-reader element of its own whose item status
 /// is "Active" while lit and "Idle" otherwise; unnamed (a key's face) it stays out of the tree, under its key.
 /// </summary>
@@ -40,7 +42,24 @@ public sealed class LedFade : Control, ILedAnimator
     public static readonly StyledProperty<double> LightIntensityProperty =
         AvaloniaProperty.Register<LedFade, double>(nameof(LightIntensity), 1);
 
+    /// <summary>The opacity of the unlit glyph; a two-glyph lamp fades its lit face over this one.</summary>
+    public static readonly StyledProperty<double> UnlitOpacityProperty =
+        AvaloniaProperty.Register<LedFade, double>(nameof(UnlitOpacity), 1);
+
+    /// <summary>Optional idle and lit colors for a single tool glyph, blended on the LED clock.</summary>
+    public static readonly StyledProperty<Color?> GlyphIdleColorProperty =
+        AvaloniaProperty.Register<LedFade, Color?>(nameof(GlyphIdleColor));
+
+    public static readonly StyledProperty<Color?> GlyphLitColorProperty =
+        AvaloniaProperty.Register<LedFade, Color?>(nameof(GlyphLitColor));
+
+    /// <summary>The current tool-glyph brush. Two-child lamps keep their idle face at the idle color.</summary>
+    public static readonly DirectProperty<LedFade, IBrush?> GlyphBrushProperty =
+        AvaloniaProperty.RegisterDirect<LedFade, IBrush?>(nameof(GlyphBrush), owner => owner.GlyphBrush);
+
     private readonly LedLevels _lamp;
+    private IBrush[]? _glyphBrushes;
+    private IBrush? _glyphBrush;
     private int _shownStep = -1;
     private LedSprite? _light;
     private (int, Color, double, Size)? _lightKey;
@@ -56,7 +75,7 @@ public sealed class LedFade : Control, ILedAnimator
         DetachedFromVisualTree += (_, _) => Sync();
     }
 
-    /// <summary>The dark face, then the lit one, laid over each other.</summary>
+    /// <summary>One dimmable glyph, or the dark face followed by its lit twin.</summary>
     [Content]
     public Avalonia.Controls.Controls Children { get; } = [];
 
@@ -67,6 +86,14 @@ public sealed class LedFade : Control, ILedAnimator
     public Color LightColor { get => GetValue(LightColorProperty); set => SetValue(LightColorProperty, value); }
 
     public double LightIntensity { get => GetValue(LightIntensityProperty); set => SetValue(LightIntensityProperty, value); }
+
+    public double UnlitOpacity { get => GetValue(UnlitOpacityProperty); set => SetValue(UnlitOpacityProperty, value); }
+
+    public Color? GlyphIdleColor { get => GetValue(GlyphIdleColorProperty); set => SetValue(GlyphIdleColorProperty, value); }
+
+    public Color? GlyphLitColor { get => GetValue(GlyphLitColorProperty); set => SetValue(GlyphLitColorProperty, value); }
+
+    public IBrush? GlyphBrush => _glyphBrush;
 
     /// <summary>How lit the lit child is (for tests).</summary>
     internal LedLevels Lamp => _lamp;
@@ -114,13 +141,13 @@ public sealed class LedFade : Control, ILedAnimator
     {
         DrawnLight = null;
         var step = _lamp.Step(0);
-        if (step <= 0 || LightColor.A == 0 || Children.Count < 2)
+        if (step <= 0 || LightColor.A == 0 || Children.Count == 0)
         {
             return;
         }
 
         // Behind the lit glyph, in its own shape: a backlit legend's light, not a disc.
-        var glyph = Children[1];
+        var glyph = Children.Count == 1 ? Children[0] : Children[1];
         if (Light(glyph) is not { } light)
         {
             return;
@@ -191,6 +218,36 @@ public sealed class LedFade : Control, ILedAnimator
 
             Sync();
         }
+        else if (change.Property == UnlitOpacityProperty)
+        {
+            _shownStep = -1;
+            Sync();
+        }
+        else if (change.Property == GlyphIdleColorProperty || change.Property == GlyphLitColorProperty)
+        {
+            PrepareGlyphBrushes();
+            _shownStep = -1;
+            Sync();
+        }
+    }
+
+    private void PrepareGlyphBrushes()
+    {
+        if (GlyphIdleColor is not { } idle || GlyphLitColor is not { } lit)
+        {
+            _glyphBrushes = null;
+            SetAndRaise(GlyphBrushProperty, ref _glyphBrush, null);
+            return;
+        }
+
+        // Prebuild the same discrete levels as LedLevels, so clock ticks don't allocate brushes.
+        _glyphBrushes = new IBrush[LedLevels.Steps + 1];
+        for (var step = 0; step <= LedLevels.Steps; step++)
+        {
+            byte Mix(byte from, byte to) => (byte)(from + ((to - from) * step / LedLevels.Steps));
+            _glyphBrushes[step] = new SolidColorBrush(Color.FromArgb(
+                Mix(idle.A, lit.A), Mix(idle.R, lit.R), Mix(idle.G, lit.G), Mix(idle.B, lit.B)));
+        }
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new LampPeer(this);
@@ -252,9 +309,23 @@ public sealed class LedFade : Control, ILedAnimator
 
         _shownStep = step;
         _shownTarget = target;
+        if (_glyphBrushes is { } brushes)
+        {
+            SetAndRaise(GlyphBrushProperty, ref _glyphBrush, brushes[Children.Count == 1 ? step : 0]);
+        }
+
+        if (Children.Count == 1)
+        {
+            // A single-glyph lamp keeps its legend visible in both states. Color and opacity follow the same LED step.
+            Children[0].IsVisible = true;
+            Children[0].Opacity = UnlitOpacity + ((1 - UnlitOpacity) * step / LedLevels.Steps);
+            return;
+        }
+
         if (Children.Count > 0)
         {
             Children[0].IsVisible = !target;
+            Children[0].Opacity = UnlitOpacity;
         }
 
         if (Children.Count > 1)

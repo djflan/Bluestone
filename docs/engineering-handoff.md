@@ -493,3 +493,8 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
     - **Not verified:** Windows (ANGLE) and Linux rendering of the shaders; non-Retina displays; re-bake when the
       splash moves between displays. The raw-color lint cannot see SkSL or `SKColor` literals, so keeping brand
       colors in `Brand/F7Art.cs` relies on review.
+20. **Linux reduced-motion preference detection:** the LED fade and warm-up application switches do not currently
+    follow the desktop's system preference on Linux. Cross-desktop support is tracked in
+    [#156](https://github.com/djflan/Bluestone/issues/156).
+21. **Design-language follow-ups:** comparing ruler numerals in `Font.Ui` and `Font.Mono` remains deferred; they
+    continue to use `Font.Ui`. This style-guide pass did not include a broader screen-reader audit.

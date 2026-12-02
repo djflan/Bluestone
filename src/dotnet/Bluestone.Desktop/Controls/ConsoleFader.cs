@@ -106,7 +106,7 @@ public sealed class ConsoleFader : MixerValueControl
 
     private void Cap(DrawingContext context, Point centre)
     {
-        var r = ConsolePaint.Snap(new Rect(centre.X - (CapWidth / 2), centre.Y - (CapHeight / 2), CapWidth, CapHeight));
+        var r = ConsolePaint.Snap(new Rect(centre.X - (CapWidth / 2), centre.Y - (CapHeight / 2), CapWidth, CapHeight), this);
         var shadow = ConsolePaint.Brush(ConsolePaint.Alpha(ConsolePaint.Black, 0.12));
         for (var k = 4; k >= 1; k--)
         {
@@ -122,7 +122,7 @@ public sealed class ConsoleFader : MixerValueControl
             for (var x = r.X + 2; x < r.Right - 2; x += 1)
             {
                 var alpha = 0.015 + (0.02 * ConsolePaint.Noise((int)(x * 7), 3));
-                ConsolePaint.VLine(context, ConsolePaint.Alpha(ConsolePaint.White, alpha), x + 0.5, r.Y + 1, r.Bottom - 1);
+                ConsolePaint.VLine(context, ConsolePaint.Alpha(ConsolePaint.White, alpha), x, r.Y + 1, r.Bottom - 1, this);
             }
 
             for (var k = 0; k < 4; k++)
@@ -131,13 +131,13 @@ public sealed class ConsoleFader : MixerValueControl
                 Ridge(context, r, r.Bottom - 3.5 - (k * 2));
             }
 
-            ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, 0.14), r.X + 2, r.Right - 2, r.Y + 0.5);
+            ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, 0.14), r.X + 2, r.Right - 2, r.Y, this);
         }
 
         var iy = Math.Round(centre.Y) + 0.5;
         Glow.Line(context, new Point(r.X + 1.5, iy), new Point(r.Right - 1.5, iy), 1.2, Palette.Accent, IndexTier);
-        ConsolePaint.HLine(context, ConsolePaint.Lighter(Palette.Accent, 0.2), r.X + 1.5, r.Right - 1.5, iy);
-        context.DrawRectangle(null, ConsolePaint.Pen(ConsolePaint.Alpha(ConsolePaint.Black, 0.7)), new RoundedRect(r.Deflate(0.5), CapRadius));
+        ConsolePaint.HLine(context, ConsolePaint.Lighter(Palette.Accent, 0.2), r.X + 1.5, r.Right - 1.5, centre.Y, this);
+        ConsolePaint.OutlineInside(context, r, CapRadius, ConsolePaint.Alpha(ConsolePaint.Black, 0.7), this);
 
         if (IsFocused)
         {
@@ -145,9 +145,9 @@ public sealed class ConsoleFader : MixerValueControl
         }
     }
 
-    private static void Ridge(DrawingContext context, Rect r, double y)
+    private void Ridge(DrawingContext context, Rect r, double y)
     {
-        ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.Black, 0.35), r.X + 2, r.Right - 2, y);
-        ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, 0.05), r.X + 2, r.Right - 2, y + 1);
+        ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.Black, 0.35), r.X + 2, r.Right - 2, y, this);
+        ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, 0.05), r.X + 2, r.Right - 2, y + 1, this);
     }
 }

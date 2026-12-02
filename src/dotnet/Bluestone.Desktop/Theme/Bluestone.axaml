@@ -92,7 +92,7 @@
     <StreamGeometry x:Key="Icon.Dot">M8,5 A3,3 0 1 1 7.99,5 Z</StreamGeometry>
     <StreamGeometry x:Key="Icon.Speaker">M2.5,6 H5 L8.5,3 V13 L5,10 H2.5 Z M10.8,5.6 Q12.4,8 10.8,10.4 M12.6,3.8 Q15.4,8 12.6,12.2</StreamGeometry>
     <StreamGeometry x:Key="Icon.Plug">M5.5,2 V5 M10.5,2 V5 M3.5,5 H12.5 V8 A4.5,4.5 0 0 1 3.5,8 Z M8,12.5 V14.5</StreamGeometry>
-    <StreamGeometry x:Key="Icon.Settings">M8,5.5 A2.5,2.5 0 1 1 7.99,5.5 Z M8,1.8 V3.6 M8,12.4 V14.2 M1.8,8 H3.6 M12.4,8 H14.2 M3.6,3.6 L4.9,4.9 M11.1,11.1 L12.4,12.4 M3.6,12.4 L4.9,11.1 M11.1,4.9 L12.4,3.6</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Settings">F1 M5.65,3.93 L6.37,3.59 L6.29,1.62 L9.71,1.62 L9.63,3.59 L10.35,3.93 L11.01,4.39 L12.67,3.33 L14.38,6.29 L12.63,7.20 L12.70,8.00 L12.63,8.80 L14.38,9.71 L12.67,12.67 L11.01,11.61 L10.35,12.07 L9.63,12.41 L9.71,14.38 L6.29,14.38 L6.37,12.41 L5.65,12.07 L4.99,11.61 L3.33,12.67 L1.62,9.71 L3.37,8.80 L3.30,8.00 L3.37,7.20 L1.62,6.29 L3.33,3.33 L4.99,4.39 Z M8,5.8 A2.2,2.2 0 1 0 8.01,5.8 Z</StreamGeometry>
     </ResourceDictionary>
   </Styles.Resources>
 
@@ -611,17 +611,17 @@
   <Style Selector="Button.tool:pressed /template/ ContentPresenter, ToggleButton.tool:pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.Pressed}" />
   </Style>
-  <Style Selector="ToggleButton.tool:checked /template/ ContentPresenter">
+  <Style Selector="ToggleButton.tool:not(.glyph):checked /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
   </Style>
-  <Style Selector="ToggleButton.tool:checked">
+  <Style Selector="ToggleButton.tool:not(.glyph):checked">
     <Setter Property="Foreground" Value="{StaticResource Control.CheckedForeground}" />
   </Style>
   <Style Selector="Button.tool:disabled /template/ ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
   </Style>
-  <Style Selector="Button.tool:disabled PathIcon">
-    <Setter Property="Opacity" Value="0.35" />
+  <Style Selector="Button.tool:not(.glyph):disabled PathIcon">
+    <Setter Property="Opacity" Value="{StaticResource Icon.DisabledOpacity}" />
   </Style>
 
   <!--
@@ -683,8 +683,10 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <!-- The top bar's tools sit on the bar itself; only the transport keeps its recessed wells. -->
+  <!-- Without a well, the well's padding would only widen the space between tool groups. -->
   <Style Selector="controls|GutterPanel.toolGutter">
     <Setter Property="ShowWell" Value="False" />
+    <Setter Property="Padding" Value="0" />
   </Style>
   <!-- A tool in a gutter keeps its full hit target. Toggle faces are narrower, leaving a visible gap between them. -->
   <Style Selector="controls|GutterPanel.toolGutter :is(Button).tool">
@@ -702,19 +704,19 @@
     <Setter Property="Width" Value="{StaticResource Height.Control}" />
     <Setter Property="HorizontalAlignment" Value="Center" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:pointerover /template/ ContentPresenter">
+  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:not(.glyph):pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.Hover}" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:checked /template/ ContentPresenter">
+  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:not(.glyph):checked /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
     <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:checked">
+  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:not(.glyph):checked">
     <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:checked:pointerover /template/ ContentPresenter">
+  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:not(.glyph):checked:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.Selected}" />
   </Style>
   <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:pressed /template/ ContentPresenter,
@@ -739,37 +741,40 @@
     <Setter Property="Margin" Value="{StaticResource Inset.HitTargetOverhang}" />
     <Setter Property="Padding" Value="0" />
   </Style>
-  <!-- Workspace glyphs share the transport's light-only state; the existing targets and centers stay fixed. -->
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph /template/ ContentPresenter,
-                   controls|GutterPanel.toolGutter ToggleButton.tool.glyph:pointerover /template/ ContentPresenter,
-                   controls|GutterPanel.toolGutter ToggleButton.tool.glyph:checked /template/ ContentPresenter,
-                   controls|GutterPanel.toolGutter ToggleButton.tool.glyph:checked:pointerover /template/ ContentPresenter">
+  <!-- Icon-only tools use the glyph itself as the lamp; their faces stay quiet even when latched. -->
+  <Style Selector="Button.tool.glyph /template/ ContentPresenter, ToggleButton.tool.glyph /template/ ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph:pressed /template/ ContentPresenter,
-                   controls|GutterPanel.toolGutter ToggleButton.tool.glyph:checked:pressed /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource State.Hover}" />
+  <Style Selector="ToggleButton.tool.glyph:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph controls|LedFade > PathIcon">
-    <Setter Property="Foreground" Value="{StaticResource Text.Secondary}" />
+  <Style Selector="Button.tool.glyph:pressed /template/ ContentPresenter, ToggleButton.tool.glyph:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource State.Pressed}" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph:pointerover controls|LedFade > PathIcon">
-    <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
-  </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph controls|LedFade > PathIcon.lit">
-    <Setter Property="Foreground" Value="{StaticResource Accent}" />
-  </Style>
-  <!-- Lit like the transport's lamps beside them: a physical LED's light in the glyph's shape (LedLight). -->
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph controls|LedFade">
+  <Style Selector="Button.tool.glyph controls|LedFade, ToggleButton.tool.glyph controls|LedFade">
+    <Setter Property="GlyphIdleColor" Value="{DynamicResource Text.SecondaryColor}" />
+    <Setter Property="GlyphLitColor" Value="{DynamicResource Accent.Color}" />
     <Setter Property="LightColor" Value="{DynamicResource Accent.Color}" />
     <Setter Property="LightIntensity" Value="{StaticResource Lamp.LineLight}" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph:disabled controls|LedFade > PathIcon">
+  <Style Selector="Button.tool.glyph:pointerover controls|LedFade, ToggleButton.tool.glyph:pointerover controls|LedFade">
+    <Setter Property="GlyphIdleColor" Value="{DynamicResource Text.PrimaryColor}" />
+  </Style>
+  <Style Selector="Button.tool.glyph controls|LedFade PathIcon:not(.lit), ToggleButton.tool.glyph controls|LedFade PathIcon:not(.lit)">
+    <Setter Property="Foreground" Value="{Binding GlyphBrush, RelativeSource={RelativeSource AncestorType=controls:LedFade}}" />
+  </Style>
+  <Style Selector="Button.tool.glyph controls|LedFade PathIcon.lit, ToggleButton.tool.glyph controls|LedFade PathIcon.lit">
+    <Setter Property="Foreground" Value="{StaticResource Accent}" />
+  </Style>
+  <Style Selector="Button.tool.glyph:disabled controls|LedFade PathIcon,
+                   ToggleButton.tool.glyph:disabled controls|LedFade PathIcon">
     <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
   </Style>
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool.glyph:disabled controls|LedFade">
+  <Style Selector="Button.tool.glyph:disabled controls|LedFade, ToggleButton.tool.glyph:disabled controls|LedFade">
     <Setter Property="LightColor" Value="Transparent" />
+    <Setter Property="UnlitOpacity" Value="1" />
   </Style>
   <Style Selector="controls|GutterPanel.transport > StackPanel > :is(Button)">
     <Setter Property="Width" Value="{StaticResource Width.TransportKey}" />
@@ -1870,10 +1875,14 @@
     <Setter Property="BorderThickness" Value="2" />
   </Style>
   <!-- Keyboard focus stays distinct from both outlined settings and light-only workspace states. -->
-  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:focus-visible /template/ ContentPresenter,
-                   controls|GutterPanel.toolGutter ToggleButton.tool:checked:focus-visible /template/ ContentPresenter,
-                   controls|GutterPanel.toolGutter ToggleButton.tool.glyph:focus-visible /template/ ContentPresenter,
-                   controls|GutterPanel.toolGutter ToggleButton.tool.glyph:checked:focus-visible /template/ ContentPresenter">
+  <Style Selector="controls|GutterPanel.toolGutter ToggleButton.tool:not(.glyph):focus-visible /template/ ContentPresenter,
+                   controls|GutterPanel.toolGutter ToggleButton.tool:not(.glyph):checked:focus-visible /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{StaticResource State.FocusOnLit}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+  <Style Selector="Button.tool.glyph:focus-visible /template/ ContentPresenter,
+                   ToggleButton.tool.glyph:focus-visible /template/ ContentPresenter,
+                   ToggleButton.tool.glyph:checked:focus-visible /template/ ContentPresenter">
     <Setter Property="BorderBrush" Value="{StaticResource State.FocusOnLit}" />
     <Setter Property="BorderThickness" Value="2" />
   </Style>
@@ -1908,7 +1917,7 @@
     <Setter Property="Width" Value="{StaticResource Icon.SizeSmall}" />
     <Setter Property="Height" Value="{StaticResource Icon.SizeSmall}" />
     <Setter Property="Foreground" Value="{StaticResource Text.Primary}" />
-    <Setter Property="Margin" Value="{StaticResource Inset.DockGlyph}" />
+    <Setter Property="Margin" Value="{StaticResource Inset.DockGlyphOptical}" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
@@ -1980,9 +1989,10 @@
     <Setter Property="Width" Value="10" />
     <Setter Property="Height" Value="10" />
   </Style>
-  <!-- An editor hidden because its track is not selected: the button stays, quieter, and brings it back. -->
-  <Style Selector="Button.tool.tiny.editorHidden PathIcon">
-    <Setter Property="Opacity" Value="0.5" />
+  <!-- Tiny glyphs keep their visual size while the interactive target stays at the shared minimum. -->
+  <Style Selector="Button.tool.tiny.glyph, ToggleButton.tool.tiny.glyph">
+    <Setter Property="MinWidth" Value="{StaticResource Size.HitTarget}" />
+    <Setter Property="MinHeight" Value="{StaticResource Size.HitTarget}" />
   </Style>
   <Style Selector="Button.compact">
     <Setter Property="MinHeight" Value="{StaticResource Height.Compact}" />
@@ -2580,8 +2590,7 @@
   <!--
     The footer's editor keys keep their tiny plates and glyphs but pad their targets out to the hit-target floor. The
     negative margin lets the taller target overhang the footer by a pixel instead of making the footer (and the card)
-    taller. The key's own background stays transparent (still hit) at every state; the hover, pressed and checked fill
-    moves to the 18 px plate inside it (Border.hitPlate), so the visible key is the size it always was.
+    taller. The 18 px hit plate stays transparent at every state; the 24 px button remains the full hit target.
   -->
   <Style Selector="Grid.deviceFooter Button.tool.tiny, Grid.deviceFooter ToggleButton.tool.tiny">
     <Setter Property="Width" Value="{StaticResource Size.HitTarget}" />
@@ -2599,15 +2608,6 @@
     <Setter Property="Height" Value="{StaticResource Size.ToolTiny}" />
     <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}" />
     <Setter Property="Background" Value="Transparent" />
-  </Style>
-  <Style Selector="Grid.deviceFooter Button.tool.tiny:pointerover Border.hitPlate, Grid.deviceFooter ToggleButton.tool.tiny:pointerover Border.hitPlate">
-    <Setter Property="Background" Value="{StaticResource State.Hover}" />
-  </Style>
-  <Style Selector="Grid.deviceFooter Button.tool.tiny:pressed Border.hitPlate, Grid.deviceFooter ToggleButton.tool.tiny:pressed Border.hitPlate">
-    <Setter Property="Background" Value="{StaticResource State.Pressed}" />
-  </Style>
-  <Style Selector="Grid.deviceFooter ToggleButton.tool.tiny:checked Border.hitPlate">
-    <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
   </Style>
   <Style Selector="Grid.deviceFooter Button.tool.tiny:disabled Border.hitPlate">
     <Setter Property="Background" Value="Transparent" />

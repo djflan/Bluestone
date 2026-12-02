@@ -34,6 +34,25 @@ public sealed class DesignSpecimenTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(2.0)]
+    public void Hairline_UsesOnePhysicalPixelAndCentersOnPixel(double scale)
+    {
+        const double coordinate = 13.27;
+        var width = ConsolePaint.PhysicalPixelDip(scale);
+        var center = ConsolePaint.SnapStrokeCenter(coordinate, scale);
+
+        Assert.Equal(1.0, width * scale, 10);
+        Assert.Equal(0.5, center * scale - Math.Floor(center * scale), 10);
+        if (scale == 1.0)
+        {
+            Assert.Equal(Math.Round(coordinate) + 0.5, center);
+        }
+    }
+
     [Fact]
     public Task TheColorRoles_Specimen() => HeadlessApp.RunAsync(() =>
     {
@@ -52,7 +71,7 @@ public sealed class DesignSpecimenTests : IDisposable
     [Fact]
     public Task TheTypeRamps_Specimen() => HeadlessApp.RunAsync(() =>
     {
-        var sheet = Sheet("Type", "Two ramps on one family: the interface ramp for panes and settings, and the console ramp for mixer strips and device panels. Numbers that change use the mono face.");
+        var sheet = Sheet("Type", "Two ramps on one family: the interface ramp for panes and settings, and the console ramp for dense technical scales wherever appropriate. Changing values use the mono face; ruler numbers currently use the interface face.");
         var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = Number("Space.XXL") };
         var ui = new StackPanel { Spacing = Number("Space.M") };
         ui.Children.Add(Overline("INTERFACE  ·  Font.Ui"));
@@ -424,12 +443,18 @@ public sealed class DesignSpecimenTests : IDisposable
     private static GutterPanel ToolGutter()
     {
         var stack = new StackPanel { Orientation = Orientation.Horizontal };
-        stack.Children.Add(new ToggleButton { Classes = { "tool" }, IsChecked = true, Content = Icon("Icon.Inspector") });
-        stack.Children.Add(new ToggleButton { Classes = { "tool" }, IsChecked = false, Content = Icon("Icon.Browser") });
-        stack.Children.Add(Hover(new ToggleButton { Classes = { "tool" }, IsChecked = false, Content = Icon("Icon.Mixer") }));
-        stack.Children.Add(new Button { Classes = { "tool" }, Content = Icon("Icon.Undo") });
+        stack.Children.Add(new ToggleButton { Classes = { "tool", "glyph" }, IsChecked = true, Content = LampGlyph("Icon.Inspector", isLit: true) });
+        stack.Children.Add(new ToggleButton { Classes = { "tool", "glyph" }, IsChecked = false, Content = LampGlyph("Icon.Browser", isLit: false) });
+        stack.Children.Add(Hover(new ToggleButton { Classes = { "tool", "glyph" }, IsChecked = false, Content = LampGlyph("Icon.Mixer", isLit: false) }));
+        stack.Children.Add(new Button { Classes = { "tool", "glyph" }, Content = LampGlyph("Icon.Undo", isLit: false) });
         return new GutterPanel { Classes = { "toolGutter" }, Child = stack };
     }
+
+    private static LedFade LampGlyph(string icon, bool isLit) => new()
+    {
+        IsLit = isLit,
+        Children = { Icon(icon) },
+    };
 
     private static PathIcon Icon(string key) => new() { Classes = { "stroke" }, Data = (Geometry)ThemeResources.Find(key)! };
 

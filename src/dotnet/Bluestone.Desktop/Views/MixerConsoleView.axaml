@@ -45,9 +45,11 @@
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{StaticResource Space.XS}">
           <ComboBox ItemsSource="{Binding Targets}" SelectedItem="{Binding Target}" HorizontalAlignment="Stretch"
                     AutomationProperties.Name="Send destination" />
-          <Button Grid.Column="1" Classes="tool tiny" Command="{Binding RemoveCommand}" AutomationProperties.Name="Remove audio send"
+          <Button Grid.Column="1" Classes="tool tiny glyph" Command="{Binding RemoveCommand}" AutomationProperties.Name="Remove audio send"
                   ToolTip.Tip="Remove this send">
-            <PathIcon Classes="stroke" Data="{StaticResource Icon.Close}" />
+            <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Close}" />
+            </controls:LedFade>
           </Button>
         </Grid>
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="{StaticResource Space.S}">
@@ -127,9 +129,11 @@
             </MenuFlyout>
           </Button.Flyout>
         </Button>
-        <Button Grid.Column="3" Classes="tool small" ToolTip.Tip="Meter reference and workspace options"
+        <Button Grid.Column="3" Classes="tool small glyph" ToolTip.Tip="Meter reference and workspace options"
                 AutomationProperties.Name="Mixer meter and workspace options">
-          <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" />
+          <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+            <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" />
+          </controls:LedFade>
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="mixerMeterSettings">
               <StackPanel Spacing="{StaticResource Space.S}">

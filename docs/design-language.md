@@ -9,7 +9,7 @@ The name says what we aim for. Every surface should look **machined and precisio
 exactly, finished to a professional standard, and built to be trusted for hours. The default theme is
 **Dark Sodalite** ([ADR 0053](adr/0053-themes.md)).
 
-![Dark Sodalite: the mixer docked below the arrangement](images/identity-r6/workspace-mixer.png)
+![Current workspace with the top-bar transport and a populated device chain](images/identity-r6/workspace-current.png)
 
 ## Quick-start checklist
 
@@ -19,8 +19,9 @@ Before you open a pull request with a visible change, check each item:
 2. You reused a control or style class from the [catalog](#9-control-catalog) before writing a new one.
 3. Color means something (selection, state, track identity, or signal kind), and it is never the only cue.
 4. Light marks real, live state only.
-5. Geometry is fixed: nothing moves, resizes, or reflows on hover, selection, or playback.
-6. Text uses the type ramp; numbers and time use `Font.Mono`.
+5. Geometry is fixed: controls and panels do not move, resize, or reflow on hover or selection; arrangement auto-scroll
+   during playback is the intentional viewport exception.
+6. Text uses the type ramp; changing values use `Font.Mono`, except ruler numbers, which currently use `Font.Ui`.
 7. Every [state](#10-states) is defined: rest, hover, pressed, focus, selected, disabled, and offline or error where
    they apply.
 8. Every focusable control shows a visible focus ring, and every icon-only control has a screen-reader name.
@@ -99,6 +100,7 @@ Rules:
 - **Never add a hue without a role.** A new color needs a token, a role in this table, and a reason.
 - **Color is never the only cue.** Mute, solo, arm, offline, error, and signal kind also carry a glyph, a letter, or a
   word.
+- **Role dots stay.** Source-role dots remain as compact cues beside named sources; they do not replace labels.
 - **Accent means the interface; signal colors mean the music.** Don't use the accent to mark a device, or a signal
   color to mark selection.
 - **The meter gradients belong to the theme**, and the musician can edit them in Settings ▸ Display. Draw levels through
@@ -108,11 +110,14 @@ Rules:
 
 Lit things behave like real light, restrained and purposeful.
 
-- **Lit versus unlit.** An LED, lamp, or cell that is off keeps `Console.UnlitAlpha` of its color, so the musician can
-  see what *could* light.
-- **Workspace toggles** (the top bar's Mixer and Editors, and the Inspector and Browser toggles at the status line's
-  ends) use the transport's accent-lit glyphs and LED fade, without selected faces or rims.
-  Their existing targets and glyph centers stay fixed; the unpainted faces leave quiet space between icons.
+- **Lit versus unlit.** An indicator LED or meter cell that is off keeps `Console.UnlitAlpha` of its color, so the
+  musician can see what *could* light. Ordinary tool-button glyphs use the readable idle treatment below instead.
+- **Icon-only buttons are glyph lamps.** Their faces stay quiet and enabled idle or off tool glyphs use `Text.Secondary`;
+  hover brightens the idle glyph to `Text.Primary`, and a pressed action or active toggle lights in `Accent` in its own
+  shape. The light follows the LED transition settings; disabled glyphs use `Text.Disabled` without additional dimming.
+  Keyboard focus keeps its
+  visible ring. Transport and other semantic indicators retain their own colors and unlit treatment. Keep the targets and
+  glyph centers fixed.
 - **Glow only through `Theme/Glow.cs` and `Theme/LedLight.cs`**, at `Console.GlowAlpha` and `Console.GlowReach`, and
   always honoring the musician's **LED glow** setting and **Glow strength**. Glow strength includes off.
 - **LED ladders** (`LedLadderMeter`, `GainLedGutter`) light cell by cell; they never draw a smooth bar.
@@ -126,15 +131,15 @@ Lit things behave like real light, restrained and purposeful.
 ## 5. Typography
 
 - **Fonts are fixed** and shipped with Bluestone: `Font.Ui` (Inter) for the interface and `Font.Mono` (JetBrains Mono)
-  for numbers, time, and hex values, both with Noto Music for musical symbols. Use the tokens, never a font name.
-  There is no font choice.
+  for changing values, time, and hex values, both with Noto Music for musical symbols. Use the tokens, never a font
+  name. Ruler numbers currently use `Font.Ui`; comparing UI and monospaced ruler numbers is deferred. There is no font
+  choice.
 - **The UI ramp:** `FontSize.Micro`, `FontSize.Caption`, `FontSize.Small`, `FontSize.Body` (the default),
   `FontSize.Title`, `FontSize.Heading`. Nothing between the steps.
 - **The console ramp** (`Console.FontSize.Caption`, `Console.FontSize.Scale`, `Console.FontSize.Route`,
-  `Console.FontSize.Value`, `Console.FontSize.Name`) is for mixer strips and device panels only.
-- **Readable floor.** `FontSize.Micro` is the smallest text a musician must read to act. Console sizes below it are
-  allowed only when the text repeats information available elsewhere (a tooltip, the inspector, or the screen-reader
-  name), meets the contrast floor, and is never a control's only label.
+  `Console.FontSize.Value`, `Console.FontSize.Name`) is for dense technical scales wherever appropriate, not just
+  mixer strips and device panels. Keep the text readable, meet the contrast floor, and do not make a small console
+  caption the only label for a control.
 - **Hierarchy by weight and color**, not by size alone: a title is `Text.Primary`; supporting text is `Text.Secondary`.
 ![The interface and console type ramps](images/design-language/design-specimen-type.png)
 
@@ -153,11 +158,12 @@ Lit things behave like real light, restrained and purposeful.
   Bar and header heights are always set by these keys, never as literals in a view.
 - **Low-profile headers.** A pane header is a flat band of the pane's own surface, `Height.Header` tall, with one
   `Line.Divider` rule under it and no other rules; groups in a header are set apart by space. Pane titles
-  ("Inspector" and "Browser" in `TextBlock.dockTitle`, and the arrangement's "Tracks") are sentence case,
-  `FontSize.Small` semibold in `Text.Secondary`, and sit level on one rule across the window. The Inspector and Browser titles lead with a small
-  identifying icon (`PathIcon.dockGlyph`: `Icon.SizeSmall` in `Text.Primary`). A Device View's header sits unruled
-  on the chain's own surface. Detail tabs are words without icons; the current tab is accent and weight, not a filled
-  cell.
+  ("Inspector", "Browser", and "Settings" in `TextBlock.dockTitle`, and the arrangement's "Tracks") are sentence
+  case, `FontSize.Small` semibold in `Text.Secondary`, and sit level on one rule across the window. Inspector,
+  Browser, and Settings lead with a small identifying icon (`PathIcon.dockGlyph`: `Icon.SizeSmall` in
+  `Text.Primary`); the icon is optically aligned with the visible letterforms, not the full text line box. A Device
+  View's header sits unruled on the chain's own surface. Detail tabs are words without icons; the current tab is
+  accent and weight, not a filled cell.
 - **Quiet labels are still read.** `TextBlock.muted` and `TextBlock.label` are `Text.Secondary`, never `Text.Muted`;
   a well's caption is sentence case at `FontSize.Caption`. Chrome that only repeats what is shown
   elsewhere is hidden by a style rather than shrunk: the track number, a ready track's status line, and the status
@@ -165,7 +171,7 @@ Lit things behave like real light, restrained and purposeful.
 - **Side panes.** The Inspector and Browser are fixed and equal, `Width.SidePane` (240) each, and run the full height
   from the top bar down to the status line. They have no resize handle; a width saved by an older
   layout is ignored. A hidden pane leaves no strip (there are no border rails); it comes back from its toggle at the
-  status line's left or right end, its shortcut (I, Shift+B), or, for the Inspector, the View menu. Only the detail
+  status line's left or right end, its shortcut (I, Shift+B), or the View menu. Only the detail
   region resizes, by its top edge.
 - **One-row transport in the top bar.** The transport has one continuous recessed frame, not separate counter or
   tempo wells. It never wraps: no **More**
@@ -234,9 +240,11 @@ Lit things behave like real light, restrained and purposeful.
   have one pitch (`Mixer.StripWidth`) and stack fixed bands so every strip's controls line up across the console. These never stretch to fill space.
 - **Dense, not cramped.** Bluestone is a professional tool and shows a lot at once, but every element keeps its scale
   spacing. Avoid airy web-style padding and large rounded cards.
-- **Two sizes to check:** compact (a laptop, about 1320×850) and normal (about 1620×1000). Both must work; the mixer
-  folds its bands by the `Mixer.RoomyStripHeight` and `Mixer.FullStripHeight` tiers rather than shrinking text.
-- **Pixel grid.** Hairlines and edges land on whole device pixels (see `Controls/ConsolePaint.cs`).
+- **Two sizes to check:** compact (1040×640) and normal (1440×900). Both must work; 1320×850 is an additional
+  stress check. The mixer folds its bands by the `Mixer.RoomyStripHeight` and `Mixer.FullStripHeight` tiers rather
+  than shrinking text.
+- **Pixel grid.** Hairlines and edges align to physical pixels after top-level scaling, not merely to whole DIPs
+  (see `Controls/ConsolePaint.cs`).
 
 ## 7. Radii, lines, and shadows
 
@@ -291,8 +299,8 @@ surfaces: the mixer, device panels, and transport. A new control needs a reason 
 | `PowerGlyph` | Enable and bypass | Ordinary on/off settings (use `CheckBox`) |
 | `Knob`, `PanKnob` | Device parameters; a strip's pan | Values that must be typed exactly (add a field) |
 | `ConsoleFader`, `GainLedGutter`, `LedLadderMeter`, `ConsoleScale` | Gain and level on the console's dB taper | Non-dB values or progress (use `ProgressBar`) |
-| `ChainJunction`, `ChainOutMeter`, `ClipLamp` | The seams between devices and the Out card; `ClipLamp` is the shared clip-lamp wording and Alt-click (clear every clip in the chain) for them and the Out strip | Anything that isn't a device seam |
-| `LedFade` | A lit glyph over its dark twin, for styled keys that can't draw their own fade | Controls that draw their own fade |
+| `ChainJunction`, `ChainOutMeter`, `ClipLamp` | Device-chain seams and the Out boundary; the seam before an audio/Master Out strip is pre-fader, while that strip and its clip lamp share the post-fader Mixer state. Without a Mixer strip, Out reports the chain output. Alt-click clears every clip in the chain. | Controls unrelated to the chain boundary or Out |
+| `LedFade` | A single glyph blending idle to lit for icon-only tools, or a lit glyph over its dark twin where a control needs two faces | Controls that draw their own fade |
 | `LedBar` | A lit rounded bar, such as a transport beat segment, that throws the same LED light as the meters and keys | Levels or progress (use `LedLadderMeter` or `ProgressBar`) |
 | `IndicatorPreview` | A still sample of an indicator family in Settings ▸ Display | Live meters |
 | `ColourPicker`, `ColourPickerPopup`, `ColourWheel`, `BrightnessFader` | Editing one theme color | Choosing among fixed options |
@@ -312,7 +320,7 @@ Painting and support types, used by the controls above and not placed directly: 
 - **Text:** `TextBlock.title`, `TextBlock.dockTitle`, `TextBlock.overline`, `TextBlock.secondary`, `TextBlock.muted`,
   `TextBlock.label`, `TextBlock.caption`, `TextBlock.micro`, `TextBlock.fieldLabel`, `TextBlock.fieldValue`.
 - **Buttons:** `Button.raised`, `Button.ghost`, `Button.link`, `Button.primary`, `Button.danger`, `Button.tool`,
-  `Button.value`, `Button.compact`, `Button.swatch`.
+  `Button.tool.glyph` (icon-only lamp), `Button.value`, `Button.compact`, `Button.swatch`.
 - **Choices and fields:** `RadioButton.tab`, `RadioButton.segment`, `Expander.section`, `ListBox.dense`,
   `TextBox.field`, `TextBox.cell`, `TextBox.inline`, `TextBox.lcd`, `PathIcon.stroke`, `StackPanel.emptyState`.
 
@@ -329,8 +337,8 @@ Every interactive control defines each state that applies to it, with tokens:
 | Hover | `State.Hover`, `Control.Hover` | Answers before it is chosen; never changes size |
 | Pressed | `State.Pressed`, `Control.Pressed` | |
 | Focus | `State.Focus`; `State.FocusOnLit` on controls whose "on" state is already an aqua rim | See [accessibility](#14-accessibility-floor) |
-| Selected | `State.Selected`, `State.SelectedSubtle`, `TrackRow.Selected` | Accent-tinted surface, never only a color change of text |
-| Latched or lit | `Key.*.Face`, `Key.*.Rim`, `Key.LitInk` | See [illumination](#4-illumination) |
+| Selected | `State.Selected`, `State.SelectedSubtle`, `TrackRow.Selected` | Use a selected face where appropriate; icon-only buttons show state in the lit glyph |
+| Latched or lit | `Key.*.Face`, `Key.*.Rim`, `Key.LitInk`, `Accent` | Square keys light their face; icon-only tools light their glyph |
 | Disabled | `Text.Disabled` | Explain why when it isn't obvious (a tooltip or a line of text) |
 | Offline or error | `State.Offline`, `State.Error`, `State.ErrorSurface`, `Track.Offline` | Always with words or a glyph |
 
@@ -342,7 +350,11 @@ Every interactive control defines each state that applies to it, with tokens:
   (`MainViewModel.TransportBeatTrailBeats` and `TransportBeatFlashFade`).
 - LEDs warm up and fade through `Controls/LedMotion.cs`, following the **LED fade** and **LED warm-up** settings.
 - When the system asks for reduced motion, every change lands at once.
-- Nothing moves during playback except the playhead, meters, and lights.
+- The arrangement may auto-scroll during playback to keep the playhead in view; this is intentional. Other than that
+  viewport movement, only the playhead, meters, and lights move.
+- **Linux limitation:** Bluestone does not currently detect a system reduced-motion preference on Linux; the
+  application LED fade and warm-up switches remain available. Cross-desktop support is tracked in
+  [issue #156](https://github.com/djflan/Bluestone/issues/156).
 - `StoneMark` animation belongs to the splash and About only.
 
 ## 12. Workspace regions
@@ -403,18 +415,19 @@ tooltip and screen-reader name say what it shows. Its LED glow stays inside the 
 | Light a key's face when it latches | Make idle panels, text, or borders glow |
 | Cut readouts into wells | Put a readout in a floating box with a shadow |
 | Keep a strip's width when its name is long; truncate with a tooltip | Let a control grow on hover or selection |
-| Use `Font.Mono` for every value that changes while you watch | Let digits jump in width during playback |
+| Use `Font.Mono` for numeric readouts that change while you watch | Let digits jump in width during playback |
 | Say "Keys: MIDI only, no hardware destination" | Show a fader that does nothing |
 | Draw a plugin, a hardware device, and a Bluestone device in the same card | Style plugins or hardware as second-class |
 | Name tokens and classes | Paste a hex value, a font name, or a pixel size |
 | Use the stock `ComboBox` on a settings page | Restyle a stock control for one view |
 
-![The device chain playing: device cards joined by Pip Foot junctions, each a narrow LED ladder over a round MIDI LED](images/identity-r6/device-chain.png)
+![Current Device View playing in the workspace, with the Browser open and signal shown at each chain junction](images/identity-r6/device-chain.png)
 
 ## 16. Themes
 
 A theme ([ADR 0053](adr/0053-themes.md)) holds values only: every color token, the three meter gradients, the MIDI
-light color, and a **variant** (Light, Midtoned, or Dark) that describes its overall scheme. It can't change roles,
+light color, the peak-marker color, the Fluent palette colors, and a **variant** (Light, Midtoned, or Dark) that
+describes its overall scheme. It can't change roles,
 geometry, type, or any rule in this guide.
 
 - **Dark Sodalite** is the default and the only theme Bluestone ships, variant Dark: cool slate surfaces divided by

@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
@@ -32,6 +33,7 @@ namespace Bluestone.Tests.Ui;
 public sealed class WorkspaceShowcaseTests
 {
     private const int Beat = 480;
+    private static readonly string[] DeviceFooterLampNames = ["Pin plugin editor", "Computer keyboard MIDI", "Open plugin editor"];
 
     private static readonly PluginIdentity Sine = new("bluestone-reference", "bluestone.reference", "reference.sine", "Reference Sine", "Bluestone", PluginKind.Instrument, "1.0.0");
 
@@ -78,6 +80,52 @@ public sealed class WorkspaceShowcaseTests
         var transport = app.Find<Border>("TransportBar");
 
         Assert.Contains(topBar, transport.GetVisualAncestors());
+    });
+
+    [Fact]
+    public Task DeviceFooterLamps_KeepTheHitPlateOutsideTheGlyphFade() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync(Song());
+        app.ViewModel.Select(app.ViewModel.Tracks[0]);
+        var view = app.ViewModel.DeviceView!;
+        view.InsertAt(0, BuiltIn("Arpeggiator"));
+        app.Settle();
+
+        var deviceView = app.Window.GetVisualDescendants().OfType<Bluestone.Desktop.Views.DeviceViewControl>()
+            .Single(control => ReferenceEquals(control.DataContext, view));
+        foreach (var name in DeviceFooterLampNames)
+        {
+            var button = deviceView.GetVisualDescendants().OfType<Button>()
+                .Single(control => control.Classes.Contains("tiny") && AutomationProperties.GetName(control) == name);
+            button.IsVisible = true;
+            button.IsEnabled = true;
+            app.Settle();
+            var lamp = Assert.Single(button.GetVisualDescendants().OfType<LedFade>());
+            Assert.IsType<PathIcon>(Assert.Single(lamp.Children));
+
+            var plate = Assert.Single(button.GetVisualDescendants().OfType<Border>(), border => border.Classes.Contains("hitPlate"));
+            Assert.Contains(lamp, plate.GetVisualDescendants());
+            void AssertPlateTransparent() =>
+                Assert.Equal(Colors.Transparent, Assert.IsAssignableFrom<ISolidColorBrush>(plate.Background).Color);
+
+            AssertPlateTransparent();
+            var at = app.InWindow(button, new Point(button.Bounds.Width / 2, button.Bounds.Height / 2));
+            app.Window.MouseMove(at);
+            app.Settle();
+            AssertPlateTransparent();
+            app.Window.MouseDown(at, MouseButton.Left);
+            app.Settle();
+            AssertPlateTransparent();
+            app.Window.MouseUp(at, MouseButton.Left);
+            app.Settle();
+            AssertPlateTransparent();
+            if (button is Avalonia.Controls.Primitives.ToggleButton toggle)
+            {
+                toggle.IsChecked = true;
+                app.Settle();
+                AssertPlateTransparent();
+            }
+        }
     });
 
     [Theory]

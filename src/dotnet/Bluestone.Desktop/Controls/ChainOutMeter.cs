@@ -197,7 +197,7 @@ public sealed class ChainOutMeter : Control
     public override void Render(DrawingContext context)
     {
         var well = new Rect(0, Bounds.Height - WellHeight, Bounds.Width, WellHeight);
-        ConsolePaint.Well(context, well, 3);
+        ConsolePaint.Well(context, well, 3, this);
         _readout ??= new FormattedText(_readoutText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, ConsolePaint.Typeface("Font.Mono", FontWeight.SemiBold), 10, ConsolePaint.Brush(Palette.Text));
         context.DrawText(_readout, new Point(well.X + Math.Round((well.Width - _readout.Width) / 2), well.Y + Math.Round((well.Height - _readout.Height) / 2)));
     }

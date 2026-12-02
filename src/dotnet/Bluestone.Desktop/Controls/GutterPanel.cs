@@ -26,7 +26,7 @@ public class GutterPanel : Decorator
     {
         if (ShowWell)
         {
-            ConsolePaint.Gutter(context, new Rect(Bounds.Size), Radius);
+            ConsolePaint.Gutter(context, new Rect(Bounds.Size), Radius, this);
         }
     }
 }
