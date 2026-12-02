@@ -199,6 +199,18 @@ public sealed class ShortcutTests
         Assert.Contains("Velocity Up    Alt+↑", Headers("_MIDI"));
         Assert.Contains("T_ransport", menu.Items.OfType<NativeMenuItem>().Select(i => i.Header));
 
+        NativeMenuItem Item(string submenu, string header) =>
+            menu.Items.OfType<NativeMenuItem>().Single(i => i.Header?.Replace("_", "", StringComparison.Ordinal) == submenu)
+                .Menu!.Items.OfType<NativeMenuItem>().Single(i => i.Header == header);
+        var browserItem = Item("View", "Browser    Shift+B");
+        Assert.True(browserItem.IsChecked);
+        app.ChooseFromMenu("View", "Browser    Shift+B");
+        Assert.False(app.ViewModel.Workspace.Browser.IsOpen);
+        Assert.False(browserItem.IsChecked);
+        app.ChooseFromMenu("View", "Browser    Shift+B");
+        Assert.True(app.ViewModel.Workspace.Browser.IsOpen);
+        Assert.True(browserItem.IsChecked);
+
         app.ChooseFromMenu("File", "Settings…");
         Assert.True(app.Window.Settings.IsOpen);
     });
