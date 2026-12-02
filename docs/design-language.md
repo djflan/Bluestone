@@ -450,6 +450,9 @@ change, and new work must not copy them:
   (3.8:1). `Track.Offline` (2.8–4.1:1) passes as an icon on panels but must not be used for text or on overlays.
 - **Focus:** the default focus ring is 1 px, and on aqua-rimmed controls it is hard to see; `Shadow.Focus` is a
   different blue from `State.Focus`.
+- **Plugin editor header:** its existing custom-drawn buttons are not keyboard- or screen-reader-accessible in the
+  editor window ([ADR 0048](adr/0048-plugin-editor-window-header.md)); the matching device-panel controls and the
+  global computer-keyboard MIDI control in the transport remain accessible.
 - **Colors outside the theme:** some custom-drawn surfaces still use fixed colors (the knob cap and face, the fader
   body, the timeline, the time grid, the piano roll, and the shortcut sheet); they don't follow a theme until they move
   to tokens. The UI test that forbids raw colors lists each one.

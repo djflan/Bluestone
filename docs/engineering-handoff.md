@@ -234,7 +234,14 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
 2. **Plugins:** editors verified on Linux, embedded (not floating) editors, second-architecture workers
    (Rosetta), SysEx to native plugins, note expressions, a protocol message for a worker-side idle-handler failure
    (today it is logged to standard error and that instance's notifications stop). The full list is in
-   [plugin-hosting.md](plugin-hosting.md#not-done).
+   [plugin-hosting.md](plugin-hosting.md#not-done). The existing custom-drawn editor-header buttons still need
+   keyboard and screen-reader access; the matching device-panel controls and global keyboard MIDI transport control
+   are accessible ([ADR 0048](adr/0048-plugin-editor-window-header.md)). Safe keyboard input and Caps Lock observation inside X11/XWayland
+   editors remain open in [#152](https://github.com/djflan/Bluestone/issues/152); native Wayland editor hosting is
+   tracked in [#151](https://github.com/djflan/Bluestone/issues/151), and safe Linux editor-close focus restoration
+   in [#153](https://github.com/djflan/Bluestone/issues/153). Linux desktop notes pressed during a pending Caps Lock
+   state read are reported and discarded rather than recorded with incorrect timing; an event-time Caps observation
+   is needed to preserve them.
 3. **Interaction polish follow-ups**
    ([deferred work](worklogs/bitwig-interaction-polish.md#deferred-work)): Windows key routing on non-US layouts,
    arranger loops shorter than one audio block, ghost repeats in the piano roll, audio repeat markers under tempo

@@ -273,29 +273,42 @@ public static class FrameCodec
             case OpenEditor m:
                 w.WriteGuid(m.InstanceId.Value);
                 w.WriteString(m.Title);
+                w.WriteInt64(m.Generation);
                 break;
             case CloseEditor m:
                 w.WriteGuid(m.InstanceId.Value);
+                w.WriteInt64(m.Generation);
                 break;
             case SetEditorVisible m:
                 w.WriteGuid(m.InstanceId.Value);
                 w.WriteBool(m.Visible);
+                w.WriteInt64(m.Generation);
                 break;
             case SetEditorKeyboard m:
                 w.WriteGuid(m.InstanceId.Value);
                 w.WriteBool(m.ToHost);
+                w.WriteInt64(m.Generation);
                 break;
             case SetEditorHeader m:
                 w.WriteGuid(m.InstanceId.Value);
                 w.WriteByte((byte)m.Bypass);
                 w.WriteByte((byte)m.Pin);
                 w.WriteByte((byte)m.Keys);
+                w.WriteUInt32(m.Theme.Background);
+                w.WriteUInt32(m.Theme.Unlit);
+                w.WriteUInt32(m.Theme.Lit);
+                w.WriteUInt32(m.Theme.Disabled);
+                w.WriteUInt16(m.Theme.GlowStrengthPercent);
+                w.WriteInt64(m.Generation);
                 break;
             case PluginNotification m:
                 w.WriteGuid(m.InstanceId.Value);
                 w.WriteByte((byte)m.Kind);
                 w.WriteUInt32(m.ParameterId);
                 w.WriteDouble(m.Value);
+                w.WriteUInt32(m.InputTime);
+                w.WriteInt64(m.EditorGeneration);
+                w.WriteInt64(m.InputSequence);
                 break;
             default:
                 throw new ProtocolException($"Cannot encode message {message.GetType().Name}.");
@@ -459,15 +472,19 @@ public static class FrameCodec
             case MessageType.RenderedEvents:
                 return new RenderedEvents(ReadTimelineEvents(ref r), r.ReadInt32InRange(0, int.MaxValue, "Dropped count"), r.ReadOptionalString());
             case MessageType.OpenEditor:
-                return new OpenEditor(ReadInstanceId(ref r), r.ReadString());
+                {
+                    var instance = ReadInstanceId(ref r);
+                    var title = r.ReadString();
+                    return new OpenEditor(instance, title, ReadEditorGeneration(ref r));
+                }
             case MessageType.CloseEditor:
-                return new CloseEditor(ReadInstanceId(ref r));
+                return new CloseEditor(ReadInstanceId(ref r), ReadEditorGeneration(ref r));
             case MessageType.SetEditorVisible:
-                return new SetEditorVisible(ReadInstanceId(ref r), r.ReadBool());
+                return new SetEditorVisible(ReadInstanceId(ref r), r.ReadBool(), ReadEditorGeneration(ref r));
             case MessageType.SetEditorKeyboard:
-                return new SetEditorKeyboard(ReadInstanceId(ref r), r.ReadBool());
+                return new SetEditorKeyboard(ReadInstanceId(ref r), r.ReadBool(), ReadEditorGeneration(ref r));
             case MessageType.SetEditorHeader:
-                return new SetEditorHeader(ReadInstanceId(ref r), ReadButtonState(ref r), ReadButtonState(ref r), ReadButtonState(ref r));
+                return new SetEditorHeader(ReadInstanceId(ref r), ReadButtonState(ref r), ReadButtonState(ref r), ReadButtonState(ref r), ReadEditorHeaderTheme(ref r), ReadEditorGeneration(ref r));
             case MessageType.PluginNotification:
                 return ReadNotification(ref r);
             default:
@@ -531,15 +548,39 @@ public static class FrameCodec
 
         var parameterId = r.ReadUInt32();
         var value = r.ReadDouble();
+        var inputTime = r.ReadUInt32();
+        var editorGeneration = r.ReadInt64();
+        var inputSequence = r.ReadInt64();
+        var input = kind is NotificationKind.EditorKey or NotificationKind.EditorButton or NotificationKind.EditorCapsLock;
+        var editor = input || kind == NotificationKind.EditorClosed;
+        var metadataValid = editor
+            ? editorGeneration > 0 && (input ? inputSequence > 0 : inputTime == 0 && inputSequence == 0)
+            : inputTime == 0 && editorGeneration == 0 && inputSequence == 0;
         var valid = kind switch
         {
             NotificationKind.ParameterEdited => NormalizedValue.IsValid(value),
             NotificationKind.LatencyChanged => parameterId == 0 && value is >= 0 and <= 1 << 24 && value == Math.Floor(value),
             NotificationKind.EditorKey => EditorKey.IsValid(parameterId, value),
             NotificationKind.EditorButton => EditorButtonClick.IsValid(parameterId, value),
+            NotificationKind.EditorCapsLock => parameterId == 0 && value is 0 or 1,
             _ => parameterId == 0 && value == 0,
         };
-        return valid ? new PluginNotification(id, kind, parameterId, value) : throw new ProtocolException($"Invalid {kind} notification.");
+        return valid && metadataValid
+            ? new PluginNotification(id, kind, parameterId, value, inputTime, editorGeneration, inputSequence)
+            : throw new ProtocolException($"Invalid {kind} notification.");
+    }
+
+    private static long ReadEditorGeneration(ref WireReader r)
+    {
+        var generation = r.ReadInt64();
+        return generation > 0 ? generation : throw new ProtocolException("Editor generation must be positive.");
+    }
+
+    private static EditorHeaderTheme ReadEditorHeaderTheme(ref WireReader r)
+    {
+        var theme = new EditorHeaderTheme(r.ReadUInt32(), r.ReadUInt32(), r.ReadUInt32(), r.ReadUInt32(), r.ReadUInt16());
+        return ((theme.Background | theme.Unlit | theme.Lit | theme.Disabled) & 0xFF000000) == 0 && theme.GlowStrengthPercent <= 200
+            ? theme : throw new ProtocolException("Invalid editor header theme.");
     }
 
     private static EditorButtonState ReadButtonState(ref WireReader r)

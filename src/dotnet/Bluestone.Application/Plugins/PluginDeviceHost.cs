@@ -62,6 +62,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
     private readonly ConcurrentDictionary<DeviceId, EventHandler<NotificationKind>> _changeHandlers = new();
     private readonly ConcurrentDictionary<DeviceId, EventHandler<EditorKey>> _keyHandlers = new();
     private readonly ConcurrentDictionary<DeviceId, EventHandler<EditorButtonClick>> _buttonHandlers = new();
+    private readonly ConcurrentDictionary<DeviceId, EventHandler<AcceptedEditorInput>> _acceptedInputHandlers = new();
     private readonly ConcurrentDictionary<DeviceId, PluginInstance> _instances = new();
     private readonly ConcurrentDictionary<DeviceId, EventHandler<PluginStatusChangedEventArgs>> _handlers = new();
     private readonly ConcurrentDictionary<DeviceDefinitionId, ImmutableArray<WorkerParameter>> _parameters = new();
@@ -235,6 +236,8 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
     /// <summary>Whether the device's plugin is running with its editor window open.</summary>
     public bool IsEditorOpen(DeviceId device) => _instances.TryGetValue(device, out var instance) && instance.IsEditorOpen;
 
+    public long EditorGenerationOf(DeviceId device) => _instances.TryGetValue(device, out var instance) ? instance.EditorGeneration : 0;
+
     /// <summary>
     /// Opens the device's plugin editor in a window of its worker. Returns null on success, else why it could not
     /// (not running, or the plugin has no editor).
@@ -255,6 +258,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
         }
         catch (Exception ex) when (ex is PluginHostException or PluginUnavailableException or TimeoutException)
         {
+            StatusChanged?.Invoke(this, device);
             return ex.Message;
         }
     }
@@ -272,10 +276,13 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
     public event EventHandler? HostingChanged;
 
     /// <summary>A key typed in a plugin editor whose keys go to Bluestone: the device, and the key. Raised on a worker's read loop.</summary>
-    public event EventHandler<(DeviceId Device, PluginEditorKey Key)>? EditorKeyPressed;
+    public event EventHandler<(DeviceId Device, PluginEditorKey Key, PluginEditorInputStamp Stamp)>? EditorKeyPressed;
 
     /// <summary>A button of a plugin editor window's header was clicked: the device, the button, and the state wanted. Raised on a worker's read loop.</summary>
-    public event EventHandler<(DeviceId Device, PluginEditorButton Button, bool On)>? EditorButtonClicked;
+    public event EventHandler<(DeviceId Device, PluginEditorButton Button, bool On, PluginEditorInputStamp Stamp)>? EditorButtonClicked;
+
+    /// <inheritdoc/>
+    public event EventHandler<AcceptedPluginEditorInput>? EditorGlobalInputAccepted;
 
     /// <summary>Shows what the header of the device's editor window offers; false when it could not (not running, no editor, or a window the plugin owns).</summary>
     public async Task<bool> SetEditorHeaderAsync(DeviceId device, PluginEditorHeader header, CancellationToken cancellationToken = default)
@@ -287,7 +294,9 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
 
         try
         {
-            return await instance.SetEditorHeaderAsync((EditorButtonState)header.Bypass, (EditorButtonState)header.Pin, (EditorButtonState)header.Keys, cancellationToken).ConfigureAwait(false);
+            var style = header.Style;
+            var theme = new EditorHeaderTheme(style.Background, style.Unlit, style.Lit, style.Disabled, style.GlowStrengthPercent);
+            return await instance.SetEditorHeaderAsync((EditorButtonState)header.Bypass, (EditorButtonState)header.Pin, (EditorButtonState)header.Keys, theme, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is PluginHostException or PluginUnavailableException or TimeoutException)
         {
@@ -337,11 +346,13 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
         {
             try
             {
-                await instance.CloseEditorAsync(cancellationToken).ConfigureAwait(false);
+                var closing = instance.CloseEditorAsync(cancellationToken);
+                StatusChanged?.Invoke(this, device);
+                await closing.ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is PluginHostException or PluginUnavailableException or TimeoutException)
             {
-                // The worker is gone; its window went with it.
+                System.Diagnostics.Trace.TraceWarning($"Could not complete the editor close request: {ex.Message}");
             }
 
             StatusChanged?.Invoke(this, device);
@@ -476,6 +487,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
                 instance.Changed -= ChangeHandler(id);
                 instance.EditorKeyPressed -= KeyHandler(id);
                 instance.EditorButtonClicked -= ButtonHandler(id);
+                instance.EditorGlobalInputAccepted -= AcceptedInputHandler(id);
                 await _manager.DestroyInstanceAsync(instance, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -581,6 +593,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
                 instance.Changed -= ChangeHandler(id);
                 instance.EditorKeyPressed -= KeyHandler(id);
                 instance.EditorButtonClicked -= ButtonHandler(id);
+                instance.EditorGlobalInputAccepted -= AcceptedInputHandler(id);
                 await _manager.DestroyInstanceAsync(instance, cancellationToken).ConfigureAwait(false);
                 StatusChanged?.Invoke(this, id);
             }
@@ -686,6 +699,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
             instance.Changed -= ChangeHandler(id);
             instance.EditorKeyPressed -= KeyHandler(id);
             instance.EditorButtonClicked -= ButtonHandler(id);
+            instance.EditorGlobalInputAccepted -= AcceptedInputHandler(id);
             await _manager.DestroyInstanceAsync(instance, cancellationToken).ConfigureAwait(false);
             StatusChanged?.Invoke(this, id);
         }
@@ -719,6 +733,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
         instance.Changed += ChangeHandler(device.Id);
         instance.EditorKeyPressed += KeyHandler(device.Id);
         instance.EditorButtonClicked += ButtonHandler(device.Id);
+        instance.EditorGlobalInputAccepted += AcceptedInputHandler(device.Id);
         if (device.State is null && captured is null && instance.Status.State == PluginInstanceState.Running)
         {
             // No saved state: the stored parameter values are the configuration to restore. Only values that differ
@@ -965,10 +980,24 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
         _editHandlers.GetOrAdd(device, id => (_, e) => ParameterEdited?.Invoke(this, new PluginParameterEdit(id, e.ParameterId, e.Value)));
 
     private EventHandler<EditorButtonClick> ButtonHandler(DeviceId device) =>
-        _buttonHandlers.GetOrAdd(device, id => (_, click) => EditorButtonClicked?.Invoke(this, (id, (PluginEditorButton)click.Button, click.On)));
+        _buttonHandlers.GetOrAdd(device, id => (_, click) => EditorButtonClicked?.Invoke(this, (id, (PluginEditorButton)click.Button, click.On, Stamp(click.Stamp))));
 
     private EventHandler<EditorKey> KeyHandler(DeviceId device) =>
-        _keyHandlers.GetOrAdd(device, id => (_, key) => EditorKeyPressed?.Invoke(this, (id, new PluginEditorKey(key.Usage, key.Modifiers, key.Down, key.Repeat))));
+        _keyHandlers.GetOrAdd(device, id => (_, key) => EditorKeyPressed?.Invoke(this, (id, new PluginEditorKey(key.Usage, key.Modifiers, key.Down, key.Repeat), Stamp(key.Stamp))));
+
+    private EventHandler<AcceptedEditorInput> AcceptedInputHandler(DeviceId device) =>
+        _acceptedInputHandlers.GetOrAdd(device, id => (_, input) =>
+        {
+            var notification = input.Notification;
+            EditorGlobalInputAccepted?.Invoke(this, new AcceptedPluginEditorInput(
+                id,
+                notification.Kind == NotificationKind.EditorCapsLock,
+                notification.Value == 1,
+                Stamp(EditorInputStamp.From(notification)),
+                input.Opened));
+        });
+
+    private static PluginEditorInputStamp Stamp(EditorInputStamp stamp) => new(stamp.Time, stamp.Generation, stamp.Sequence);
 
     private EventHandler<NotificationKind> ChangeHandler(DeviceId device) =>
         _changeHandlers.GetOrAdd(device, id => (_, kind) =>

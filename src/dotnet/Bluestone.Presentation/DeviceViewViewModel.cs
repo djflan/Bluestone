@@ -975,6 +975,8 @@ public sealed partial class DeviceViewViewModel : ObservableObject
 
     internal Task SetEditorKeysAsync(DevicePanelViewModel device, bool toBluestone) =>
         _owner.EditorWindows?.SetKeysToBluestoneAsync(device.Id, toBluestone) ?? Task.CompletedTask;
+
+    internal bool HasComputerKeyboard => _owner.Keyboard is not null;
 }
 
 /// <summary>
@@ -1054,7 +1056,7 @@ public sealed partial class DevicePanelViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsEditorPinned { get; private set; }
 
-    /// <summary>Keys typed in the open editor go to Bluestone (shortcuts, computer-keyboard MIDI), not the plugin.</summary>
+    /// <summary>The global computer-keyboard MIDI state.</summary>
     [ObservableProperty]
     public partial bool EditorKeysToBluestone { get; private set; }
 
@@ -1066,21 +1068,23 @@ public sealed partial class DevicePanelViewModel : ObservableObject
     [ObservableProperty]
     public partial bool CanPinEditor { get; private set; }
 
-    /// <summary>Whether this system can send an editor's keys to Bluestone (macOS, Windows; not Linux).</summary>
+    /// <summary>Whether the global computer-keyboard toggle is available.</summary>
     [ObservableProperty]
-    public partial bool CanRouteEditorKeys { get; private set; } = PluginEditorWindows.KeyRoutingSupported;
+    public partial bool CanRouteEditorKeys { get; private set; }
+
+    /// <summary>Whether this editor can forward keys while the computer keyboard is enabled.</summary>
+    [ObservableProperty]
+    public partial bool EditorKeyRoutingSupported { get; private set; }
 
     public string PinTip => IsEditorPinned
         ? "Pinned: the editor stays open whatever is selected. Click to let it follow the selected track again."
         : "Pin the editor so it stays open when another track is selected";
 
-    public string KeysTip => !CanRouteEditorKeys
-        ? PluginEditorWindows.KeyRoutingSupported
-            ? "This plugin's editor manages its own window, so its keys always go to the plugin."
-            : "On this system the plugin's editor always keeps its keys (X11 gives a plugin its own input)."
+    public string KeysTip => !EditorKeyRoutingSupported
+        ? "Computer-keyboard MIDI is global. This editor cannot forward its keys on this system."
         : EditorKeysToBluestone
-            ? "Keys typed in the editor go to Bluestone (shortcuts, computer-keyboard MIDI). Click to give them to the plugin."
-            : "Keys typed in the editor go to the plugin. Click to send them to Bluestone instead; the mouse still works in the editor.";
+            ? "Computer-keyboard MIDI is on. Click to turn it off and return editor keys to the plugin."
+            : "Computer-keyboard MIDI is off. Click to turn it on and send supported editor keys to Bluestone.";
 
     /// <summary>For a plugin, which worker process it runs in.</summary>
     [ObservableProperty]
@@ -1207,7 +1211,8 @@ public sealed partial class DevicePanelViewModel : ObservableObject
             EditorKeysToBluestone = status.Editor?.KeysToBluestone == true;
             IsEditorHidden = status.Editor?.Hidden == true;
             CanPinEditor = status.Editor is { FollowsSelection: true, CanHide: true };
-            CanRouteEditorKeys = status.Editor?.CanRouteKeys ?? PluginEditorWindows.KeyRoutingSupported;
+            CanRouteEditorKeys = _view.HasComputerKeyboard;
+            EditorKeyRoutingSupported = status.Editor?.CanRouteKeys ?? PluginEditorWindows.KeyRoutingSupported;
             OnPropertyChanged(nameof(PinTip));
             OnPropertyChanged(nameof(KeysTip));
             Hosting = status.Hosting;

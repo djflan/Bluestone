@@ -103,9 +103,41 @@ internal sealed class HostedInstance : IDisposable
         }
     }
 
+    public long EditorGeneration { get; private set; }
+
+    public long LastEditorGeneration { get; private set; }
+
+    public void DrainNotifications(Action<NotificationKind, uint, double, uint, long> report)
+    {
+        if (_plugin is NativePlugin native)
+        {
+            native.Idle(report);
+        }
+    }
+
     /// <summary>Opens the plugin's editor; null on success, else why not. Main thread.</summary>
-    public string? OpenEditor(string title) =>
-        _plugin is NativePlugin native ? native.OpenEditor(title) : $"{_plugin.Identity.DisplayName} has no editor.";
+    public string? OpenEditor(string title, long generation)
+    {
+        if (generation <= LastEditorGeneration)
+        {
+            return "The editor open request belongs to an older incarnation.";
+        }
+
+        LastEditorGeneration = generation;
+        EditorGeneration = generation;
+        var error = _plugin is NativePlugin native ? native.OpenEditor(title) : $"{_plugin.Identity.DisplayName} has no editor.";
+        if (error is not null)
+        {
+            if (_plugin is NativePlugin failed)
+            {
+                failed.CloseEditor();
+            }
+
+            EditorGeneration = 0;
+        }
+
+        return error;
+    }
 
     /// <summary>Hides or shows the editor window; null on success, else why not. Main thread.</summary>
     public string? SetEditorVisible(bool visible) =>
@@ -120,18 +152,29 @@ internal sealed class HostedInstance : IDisposable
         : "This platform or editor cannot send its keys to Bluestone.";
 
     /// <summary>Shows the host's state in the editor window's header; null on success, else why not. Main thread.</summary>
-    public string? SetEditorHeader(EditorButtonState bypass, EditorButtonState pin, EditorButtonState keys) =>
+    public string? SetEditorHeader(EditorButtonState bypass, EditorButtonState pin, EditorButtonState keys, EditorHeaderTheme theme) =>
         _plugin is not NativePlugin native ? $"{_plugin.Identity.DisplayName} has no editor."
-        : native.SetEditorHeader(bypass, pin, keys) ? null
+        : native.SetEditorHeader(bypass, pin, keys, theme) ? null
         : "No editor window of Bluestone's is open (the plugin may manage its editor's window itself).";
 
-    public void CloseEditor()
+    public bool CloseEditor(long generation)
     {
+        if (generation < LastEditorGeneration || (generation == LastEditorGeneration && generation != EditorGeneration))
+        {
+            return false;
+        }
+
+        LastEditorGeneration = generation;
         if (_plugin is NativePlugin native)
         {
             native.CloseEditor();
         }
+
+        EditorGeneration = 0;
+        return true;
     }
+
+    public void EditorClosed() => EditorGeneration = 0;
 
     /// <summary>Loads state; on failure the plugin is at its defaults and the message says why.</summary>
     public string? TryLoadState(PluginStateData state)

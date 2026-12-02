@@ -11,22 +11,30 @@ namespace Bluestone.PluginWorker;
 /// carried out on the worker's main thread. What native plugins do on their own (edits from their editors, latency
 /// changes, an editor closing) is sent as <see cref="PluginNotification"/> frames with request id 0.
 /// </summary>
-internal sealed class InstanceHostSession(Stream pipe, WorkerMainThread mainThread) : IDisposable
+internal sealed class InstanceHostSession(
+    Stream pipe,
+    WorkerMainThread mainThread,
+    Func<SetEditorKeyboard, ProtocolMessage>? routingForTest = null,
+    TimeSpan? routingBarrierTimeoutForTest = null) : IDisposable
 {
+    private static readonly TimeSpan RoutingBarrierTimeout = TimeSpan.FromSeconds(10);
     private readonly Dictionary<PluginInstanceId, HostedInstance> _instances = [];
     private readonly SemaphoreSlim _write = new(1, 1);
-    private readonly Channel<PluginNotification> _notifications = Channel.CreateUnbounded<PluginNotification>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly Channel<PendingNotification> _notifications = Channel.CreateUnbounded<PendingNotification>(new UnboundedChannelOptions { SingleReader = true });
+    private TaskCompletionSource? _routingBarrier;
 
     public void Dispose() => _write.Dispose();
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        var notifier = Task.Run(() => SendNotificationsAsync(cancellationToken), cancellationToken);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = lifetime.Token;
+        var notifier = Task.Run(() => SendNotificationsAsync(lifetime), CancellationToken.None);
         try
         {
             while (true)
             {
-                var frame = await FrameCodec.ReadAsync(pipe, cancellationToken).ConfigureAwait(false);
+                var frame = await FrameCodec.ReadAsync(pipe, token).ConfigureAwait(false);
                 if (frame is not { } request || request.Message is Shutdown)
                 {
                     return;
@@ -34,17 +42,46 @@ internal sealed class InstanceHostSession(Stream pipe, WorkerMainThread mainThre
 
                 if (request.Message is InduceTestFault fault)
                 {
-                    await WriteLockedAsync(() => WorkerFaults.InduceAsync(fault.Fault, pipe, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    await WriteLockedAsync(() => WorkerFaults.InduceAsync(fault.Fault, pipe, token), token).ConfigureAwait(false);
                     continue;
                 }
 
                 var reply = mainThread.Invoke(() => Handle(request.Message));
-                await WriteLockedAsync(() => FrameCodec.WriteAsync(pipe, request.RequestId, reply, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (request.Message is SetEditorKeyboard)
+                {
+                    // WithEditor drained the native queue before switching destinations. Wait for those frames to
+                    // reach the pipe before its reply, so the host observes them in the same routing generation.
+                    var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Volatile.Write(ref _routingBarrier, barrier);
+                    try
+                    {
+                        if (!_notifications.Writer.TryWrite(new PendingNotification(null, barrier)))
+                        {
+                            throw new WorkerNotificationException("The notification writer stopped before the editor routing barrier.");
+                        }
+
+                        try
+                        {
+                            await barrier.Task.WaitAsync(routingBarrierTimeoutForTest ?? RoutingBarrierTimeout, token).ConfigureAwait(false);
+                        }
+                        catch (TimeoutException ex)
+                        {
+                            throw new WorkerNotificationException("The editor routing notification barrier timed out.", ex);
+                        }
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref _routingBarrier, null);
+                    }
+                }
+
+                await WriteLockedAsync(() => FrameCodec.WriteAsync(pipe, request.RequestId, reply, token), token).ConfigureAwait(false);
             }
         }
         finally
         {
             _notifications.Writer.TryComplete();
+            await lifetime.CancelAsync().ConfigureAwait(false);
             mainThread.Invoke(() =>
             {
                 foreach (var instance in _instances.Values)
@@ -54,7 +91,13 @@ internal sealed class InstanceHostSession(Stream pipe, WorkerMainThread mainThre
 
                 _instances.Clear();
             });
-            await Task.WhenAny(notifier, Task.Delay(TimeSpan.FromSeconds(1), CancellationToken.None)).ConfigureAwait(false);
+            try
+            {
+                await notifier.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
         }
     }
 
@@ -71,20 +114,44 @@ internal sealed class InstanceHostSession(Stream pipe, WorkerMainThread mainThre
         }
     }
 
-    private async Task SendNotificationsAsync(CancellationToken cancellationToken)
+    private async Task SendNotificationsAsync(CancellationTokenSource lifetime)
     {
         try
         {
-            await foreach (var notification in _notifications.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            var token = lifetime.Token;
+            await foreach (var pending in _notifications.Reader.ReadAllAsync(token).ConfigureAwait(false))
             {
-                await WriteLockedAsync(() => FrameCodec.WriteAsync(pipe, 0, notification, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (pending.Barrier is { } barrier)
+                {
+                    barrier.TrySetResult();
+                }
+                else
+                {
+                    await WriteLockedAsync(() => FrameCodec.WriteAsync(pipe, 0, pending.Notification!, token), token).ConfigureAwait(false);
+                }
             }
         }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
-            // The host went away.
+            Volatile.Read(ref _routingBarrier)?.TrySetCanceled(lifetime.Token);
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex) when (lifetime.IsCancellationRequested && (ex is IOException or ObjectDisposedException))
+        {
+            Volatile.Read(ref _routingBarrier)?.TrySetCanceled(lifetime.Token);
+            throw new OperationCanceledException("The notification writer stopped during shutdown.", ex, lifetime.Token);
+        }
+        catch (Exception ex)
+        {
+            var failure = new WorkerNotificationException($"The plugin notification writer failed: {ex.Message}", ex);
+            Volatile.Read(ref _routingBarrier)?.TrySetException(failure);
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            throw failure;
         }
     }
+
+    internal sealed class WorkerNotificationException(string message, Exception? innerException = null) : Exception(message, innerException);
 
     private ProtocolMessage Handle(ProtocolMessage message) => message switch
     {
@@ -104,21 +171,33 @@ internal sealed class InstanceHostSession(Stream pipe, WorkerMainThread mainThre
             : new ErrorReply(ErrorCode.InvalidRequest, $"Unknown parameter {set.ParameterId}."))),
         GetParameters get => WithInstance(get.InstanceId, i => new ParameterValues(i.Id, [.. i.GetParameters()])),
         RenderEvents render => OfflineRender.Run(render),
-        OpenEditor open => WithInstance(open.InstanceId, i => i.OpenEditor(open.Title) is { } error
-            ? new ErrorReply(ErrorCode.NotSupported, error)
-            : new Ack()),
+        OpenEditor open => WithInstance(open.InstanceId, i =>
+        {
+            DrainNotifications(i);
+            if (open.Generation <= i.LastEditorGeneration)
+            {
+                return new ErrorReply(ErrorCode.InvalidRequest, "The editor open request belongs to an older incarnation.");
+            }
+
+            return i.OpenEditor(open.Title, open.Generation) is { } error
+                ? new ErrorReply(ErrorCode.NotSupported, error)
+                : new Ack();
+        }),
         CloseEditor close => WithInstance(close.InstanceId, i =>
         {
-            i.CloseEditor();
-            return new Ack();
+            DrainNotifications(i);
+            return i.CloseEditor(close.Generation)
+                ? new Ack()
+                : new ErrorReply(ErrorCode.InvalidRequest, "The editor request belongs to an older or closed incarnation.");
         }),
-        SetEditorVisible show => WithInstance(show.InstanceId, i => i.SetEditorVisible(show.Visible) is { } error
+        SetEditorVisible show => WithEditor(show.InstanceId, show.Generation, i => i.SetEditorVisible(show.Visible) is { } error
             ? new ErrorReply(ErrorCode.NotSupported, error)
             : new Ack()),
-        SetEditorKeyboard keys => WithInstance(keys.InstanceId, i => i.RouteEditorKeys(keys.ToHost) is { } error
+        SetEditorKeyboard keys when routingForTest is not null => routingForTest(keys),
+        SetEditorKeyboard keys => WithEditor(keys.InstanceId, keys.Generation, i => i.RouteEditorKeys(keys.ToHost) is { } error
             ? new ErrorReply(ErrorCode.NotSupported, error)
             : new Ack()),
-        SetEditorHeader header => WithInstance(header.InstanceId, i => i.SetEditorHeader(header.Bypass, header.Pin, header.Keys) is { } error
+        SetEditorHeader header => WithEditor(header.InstanceId, header.Generation, i => i.SetEditorHeader(header.Bypass, header.Pin, header.Keys, header.Theme) is { } error
             ? new ErrorReply(ErrorCode.NotSupported, error)
             : new Ack()),
         _ => new ErrorReply(ErrorCode.InvalidRequest, $"{message.Type} is not a request this worker serves."),
@@ -133,7 +212,7 @@ internal sealed class InstanceHostSession(Stream pipe, WorkerMainThread mainThre
         var after = instance.LatencyFrames;
         if (after != before)
         {
-            _notifications.Writer.TryWrite(new PluginNotification(instance.Id, NotificationKind.LatencyChanged, 0, after));
+            EnqueueNotification(new PluginNotification(instance.Id, NotificationKind.LatencyChanged, 0, after));
         }
 
         return reply;
@@ -191,7 +270,7 @@ internal sealed class InstanceHostSession(Stream pipe, WorkerMainThread mainThre
         var instance = new HostedInstance(request.InstanceId, plugin, exchange, request.SampleRate);
         _instances.Add(request.InstanceId, instance);
         instance.Start();
-        if (plugin is NativePlugin native)
+        if (plugin is NativePlugin)
         {
             var id = request.InstanceId;
             mainThread.AddIdleHandler(() =>
@@ -201,13 +280,38 @@ internal sealed class InstanceHostSession(Stream pipe, WorkerMainThread mainThre
                     return false;
                 }
 
-                native.Idle((kind, parameter, value) => _notifications.Writer.TryWrite(new PluginNotification(id, kind, parameter, value)));
+                DrainNotifications(live);
                 return true;
             });
         }
 
         return new InstanceCreated(request.InstanceId, plugin.LatencyFrames, plugin.Parameters, exchange.Path, request.Generation, stateError) { SidechainChannels = plugin.SidechainChannels };
     }
+
+    private void DrainNotifications(HostedInstance instance) =>
+        instance.DrainNotifications((kind, parameter, value, inputTime, sequence) =>
+        {
+            var editor = kind is NotificationKind.EditorKey or NotificationKind.EditorButton or NotificationKind.EditorCapsLock or NotificationKind.EditorClosed;
+            var generation = instance.EditorGeneration != 0 ? instance.EditorGeneration : instance.LastEditorGeneration;
+            EnqueueNotification(new PluginNotification(instance.Id, kind, parameter, value, inputTime, editor ? generation : 0, sequence));
+            if (kind == NotificationKind.EditorClosed)
+            {
+                instance.EditorClosed();
+            }
+        });
+
+    private void EnqueueNotification(PluginNotification notification) => _notifications.Writer.TryWrite(new PendingNotification(notification, null));
+
+    private readonly record struct PendingNotification(PluginNotification? Notification, TaskCompletionSource? Barrier);
+
+    private ProtocolMessage WithEditor(PluginInstanceId id, long generation, Func<HostedInstance, ProtocolMessage> action) =>
+        WithInstance(id, instance =>
+        {
+            DrainNotifications(instance);
+            return instance.EditorGeneration == generation
+                ? action(instance)
+                : new ErrorReply(ErrorCode.InvalidRequest, "The editor request belongs to an older or closed incarnation.");
+        });
 
     private ProtocolMessage Destroy(PluginInstanceId id)
     {

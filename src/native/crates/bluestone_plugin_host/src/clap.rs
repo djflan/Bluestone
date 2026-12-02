@@ -978,6 +978,7 @@ impl Instance for ClapInstance {
                 kind: notification_kind::LATENCY_CHANGED,
                 id: 0,
                 value: self.latency() as f64,
+                ..Default::default()
             });
         }
         let rescan = shared.rescan_flags.swap(0, Ordering::AcqRel);
@@ -987,6 +988,7 @@ impl Instance for ClapInstance {
                 kind: notification_kind::PARAMETERS_CHANGED,
                 id: 0,
                 value: 0.0,
+                ..Default::default()
             });
         }
         if rescan & (CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_ALL) != 0 {
@@ -1007,6 +1009,7 @@ impl Instance for ClapInstance {
                         kind: notification_kind::PARAMETER_EDITED,
                         id,
                         value,
+                        ..Default::default()
                     });
                 }
             }
@@ -1173,7 +1176,11 @@ impl Instance for ClapInstance {
             .is_some_and(|window| window.route_keys_to_host(to_host))
     }
 
-    fn set_editor_header(&self, state: gui::HeaderState) -> bool {
+    fn set_editor_header(
+        &self,
+        state: gui::HeaderState,
+        theme: crate::header::HeaderTheme,
+    ) -> bool {
         match self
             .editor
             .borrow()
@@ -1181,7 +1188,7 @@ impl Instance for ClapInstance {
             .and_then(|e| e.window.as_ref())
         {
             Some(window) => {
-                window.set_header(state);
+                window.set_header(state, theme);
                 true
             }
             None => false,

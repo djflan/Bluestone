@@ -86,7 +86,7 @@ Nothing glows for decoration, and color is never the only sign: keys carry lette
 | Zoom to project / selection / loop | Ctrl/Cmd + 0 / Shift + Ctrl/Cmd + 0 / Alt + Ctrl/Cmd + 0 |
 | Inspector / Browser / Device View / piano roll / event list | I / Shift + B / E / P / D |
 | Open / close Settings | Ctrl/Cmd + , / Escape (when no picker is open) |
-| Computer keyboard input | ` (backquote) |
+| Computer keyboard input | Caps Lock, or the keyboard lamp |
 | Shortcut reference | Ctrl/Cmd + / |
 
 ## Arrange and edit notes
@@ -141,7 +141,7 @@ Takes can merge with or replace existing material from **Recording ▸ Takes** i
 
 ### Computer keyboard
 
-Turn on computer-keyboard input with backquote or the transport's keyboard lamp; right-click the lamp (or focus it and press Shift+F10) to see and step the octave and velocity, with the channel and last note. The middle row plays white keys (`A S D F G H J K L ; '`), and the row above plays black keys (`W E T Y U O P`). Z/X change octave and C/V change velocity.
+Observed Caps Lock changes set computer-keyboard input on or off. The transport's keyboard lamp and plugin editor keyboard buttons also toggle this one global state; a manual choice lasts until the next observed Caps Lock change. When Bluestone can read Caps Lock at startup, it starts in that state. A Caps Lock cycle entirely outside Bluestone's observation cannot be detected. On Linux, input may wait for a system-state read. Notes that cannot be delivered at their original time, or input whose ordering becomes uncertain, are discarded with a warning; the keyboard lamp remains available. Right-click the transport lamp (or focus it and press Shift+F10) to see and step the octave and velocity, with the channel and last note. The middle row plays white keys (`A S D F G H J K L ; '`), and the row above plays black keys (`W E T Y U O P`). Z/X change octave and C/V change velocity.
 
 The keyboard records, plays through devices, and appears in the MIDI monitor like another input. A note always releases on the channel and route where it began, even if selection changes while it is held.
 
@@ -215,7 +215,7 @@ The strip fader remains authoritative for track gain. A hand-off from the strip 
 
 Scanned VST 3 and CLAP plugins appear in the Browser. The system and per-user scan folders are listed in [plugin-hosting.md](plugin-hosting.md#the-plugin-library-and-the-plugins-view). **Settings ▸ Plugins** rescans, reports modules that failed, retries quarantined modules, chooses how plugins share worker processes, and enables automatic restart.
 
-A plugin editor opens in a separate worker-owned window. Unpinned editors follow the selected track by hiding and showing without restarting; pinning keeps one visible. On macOS and Windows, the keyboard button can forward its keys to Bluestone. The strip across the top of the editor window has the same controls as the device panel: **Bypass**, **Pin**, and **Keys to Bluestone**. Editor windows stay above Bluestone's window while you work in Bluestone, and drop behind when you switch to another application. If a worker crashes, affected devices report it and can restart from their saved state while the main application remains open.
+A plugin editor opens in a separate worker-owned window. Unpinned editors follow the selected track by hiding and showing without restarting; pinning keeps one visible. The keyboard button reflects and toggles the global computer-keyboard MIDI state. While it is on, supported macOS and Windows editors send their keys to Bluestone; turn it off to type into the plugin. Linux plugin editor input is not forwarded, and Caps Lock changes inside those editors are not observed; see [issue 152](https://github.com/djflan/Bluestone/issues/152). Linux does not explicitly return focus to Bluestone after an editor closes; see [issue 153](https://github.com/djflan/Bluestone/issues/153). The strip across the top of the editor window has the same controls as the device panel: **Bypass**, **Pin**, and the keyboard button. Editor windows stay above Bluestone's window while you work in Bluestone, and drop behind when you switch to another application. If a worker crashes, affected devices report it and can restart from their saved state while the main application remains open.
 
 Plugins run with the user's full permissions. Worker processes isolate crashes, not file or network access; see [SECURITY.md](../SECURITY.md).
 

@@ -164,7 +164,7 @@ internal sealed class NativePlugin : IHostedPlugin, IDisposable
     }
 
     /// <summary>Does the plugin's main-thread work and reports what it did on its own. Main thread.</summary>
-    public void Idle(Action<NotificationKind, uint, double> report)
+    public void Idle(Action<NotificationKind, uint, double, uint, long> report)
     {
         ArgumentNullException.ThrowIfNull(report);
         int count;
@@ -180,16 +180,26 @@ internal sealed class NativePlugin : IHostedPlugin, IDisposable
                     Parameters = ReadParameters(_handle);
                 }
 
-                if (kind is NotificationKind.EditorKey or NotificationKind.EditorButton)
+                if (kind is NotificationKind.EditorKey or NotificationKind.EditorButton or NotificationKind.EditorCapsLock)
                 {
-                    if (kind == NotificationKind.EditorKey ? EditorKey.IsValid(n.Id, n.Value) : EditorButtonClick.IsValid(n.Id, n.Value))
+                    var valid = kind switch
                     {
-                        report(kind, n.Id, n.Value);
+                        NotificationKind.EditorKey => EditorKey.IsValid(n.Id, n.Value),
+                        NotificationKind.EditorButton => EditorButtonClick.IsValid(n.Id, n.Value),
+                        _ => n.Id == 0 && n.Value is 0 or 1,
+                    };
+                    if (valid && n.Reserved == 0 && n.InputSequence is > 0 and <= long.MaxValue)
+                    {
+                        report(kind, n.Id, n.Value, n.InputTime, (long)n.InputSequence);
+                    }
+                    else
+                    {
+                        Console.Error.WriteLine($"Ignoring invalid plugin editor notification {kind} (id {n.Id}, value {n.Value}).");
                     }
                 }
                 else if (Enum.IsDefined(kind) && (kind != NotificationKind.ParameterEdited || NormalizedValue.IsValid(n.Value)))
                 {
-                    report(kind, kind == NotificationKind.ParameterEdited ? n.Id : 0, kind is NotificationKind.ParameterEdited or NotificationKind.LatencyChanged ? n.Value : 0);
+                    report(kind, kind == NotificationKind.ParameterEdited ? n.Id : 0, kind is NotificationKind.ParameterEdited or NotificationKind.LatencyChanged ? n.Value : 0, 0, 0);
                 }
             }
         }
@@ -216,8 +226,8 @@ internal sealed class NativePlugin : IHostedPlugin, IDisposable
     public bool RouteEditorKeys(bool toHost) => NativeMethods.PluginRouteEditorKeys(_handle, toHost ? 1 : 0) == 1;
 
     /// <summary>Shows the host's state in the editor window's header; false when there is no window of Bluestone's. Main thread.</summary>
-    public bool SetEditorHeader(EditorButtonState bypass, EditorButtonState pin, EditorButtonState keys) =>
-        NativeMethods.PluginSetEditorHeader(_handle, (uint)bypass, (uint)pin, (uint)keys) == 1;
+    public bool SetEditorHeader(EditorButtonState bypass, EditorButtonState pin, EditorButtonState keys, EditorHeaderTheme theme) =>
+        NativeMethods.PluginSetEditorHeader(_handle, (uint)bypass, (uint)pin, (uint)keys, theme.Background, theme.Unlit, theme.Lit, theme.Disabled, theme.GlowStrengthPercent) == 1;
 
     public bool IsEditorOpen => NativeMethods.PluginIsEditorOpen(_handle) == 1;
 

@@ -39,7 +39,7 @@ use std::time::Duration;
 use common::Instance;
 pub use common::{BphEvent, BphNotification, BphParamChange, BphProcess};
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 pub const FORMAT_VST3: u32 = 1;
 pub const FORMAT_CLAP: u32 = 2;
@@ -588,6 +588,11 @@ pub unsafe extern "C" fn bph_plugin_set_editor_header(
     bypass: u32,
     pin: u32,
     keys: u32,
+    background: u32,
+    unlit: u32,
+    lit: u32,
+    disabled: u32,
+    glow_strength_percent: u32,
 ) -> i32 {
     let (Some(bypass), Some(pin), Some(keys)) = (
         gui::ButtonState::from_raw(bypass),
@@ -596,9 +601,24 @@ pub unsafe extern "C" fn bph_plugin_set_editor_header(
     ) else {
         return 0;
     };
+    if [background, unlit, lit, disabled]
+        .iter()
+        .any(|color| color & 0xFF00_0000 != 0)
+        || glow_strength_percent > 200
+    {
+        return 0;
+    }
     let state = gui::HeaderState { bypass, pin, keys };
+    let theme = header::HeaderTheme {
+        background,
+        unlit,
+        lit,
+        disabled,
+        glow_strength_percent: glow_strength_percent as u16,
+    };
     // SAFETY: per the contract above.
-    unsafe { self::plugin(plugin) }.is_some_and(|p| p.instance.set_editor_header(state)) as i32
+    unsafe { self::plugin(plugin) }.is_some_and(|p| p.instance.set_editor_header(state, theme))
+        as i32
 }
 
 /// 1 when this platform can send an editor's keys to the host (macOS, Windows), 0 otherwise (Linux).

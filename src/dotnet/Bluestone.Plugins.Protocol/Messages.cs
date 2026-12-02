@@ -258,13 +258,16 @@ public readonly record struct TimelineTempo(long Frame, double BeatsPerMinute);
 /// Opens the instance's editor in a top-level window owned by the worker (titled <paramref name="Title"/>). Replies
 /// <see cref="Ack"/>, or <see cref="ErrorReply"/> with <see cref="ErrorCode.NotSupported"/> when the plugin has no editor.
 /// </summary>
-public sealed record OpenEditor(PluginInstanceId InstanceId, string Title) : ProtocolMessage
+public sealed record OpenEditor(PluginInstanceId InstanceId, string Title, long Generation) : ProtocolMessage
 {
     public override MessageType Type => MessageType.OpenEditor;
 }
 
-/// <summary>Closes the instance's editor if it is open. Replies <see cref="Ack"/>.</summary>
-public sealed record CloseEditor(PluginInstanceId InstanceId) : ProtocolMessage
+/// <summary>
+/// Closes the editor and retires its generation, including when its open request has yet to arrive.
+/// Replies <see cref="Ack"/>, or <see cref="ErrorReply"/> for an older or already-closed generation.
+/// </summary>
+public sealed record CloseEditor(PluginInstanceId InstanceId, long Generation) : ProtocolMessage
 {
     public override MessageType Type => MessageType.CloseEditor;
 }
@@ -274,7 +277,7 @@ public sealed record CloseEditor(PluginInstanceId InstanceId) : ProtocolMessage
 /// focus. Replies <see cref="Ack"/>, or <see cref="ErrorReply"/> with <see cref="ErrorCode.NotSupported"/> when no editor
 /// is open or a plugin-owned editor window (a floating CLAP editor) refused.
 /// </summary>
-public sealed record SetEditorVisible(PluginInstanceId InstanceId, bool Visible) : ProtocolMessage
+public sealed record SetEditorVisible(PluginInstanceId InstanceId, bool Visible, long Generation) : ProtocolMessage
 {
     public override MessageType Type => MessageType.SetEditorVisible;
 }
@@ -285,10 +288,13 @@ public sealed record SetEditorVisible(PluginInstanceId InstanceId, bool Visible)
 /// the mouse keeps working in the editor. Replies <see cref="Ack"/>, or <see cref="ErrorReply"/> with
 /// <see cref="ErrorCode.NotSupported"/> when the platform or the editor cannot (keys then stay with the plugin).
 /// </summary>
-public sealed record SetEditorKeyboard(PluginInstanceId InstanceId, bool ToHost) : ProtocolMessage
+public sealed record SetEditorKeyboard(PluginInstanceId InstanceId, bool ToHost, long Generation) : ProtocolMessage
 {
     public override MessageType Type => MessageType.SetEditorKeyboard;
 }
+
+/// <summary>Theme-derived RGB colors and glow strength for the editor header.</summary>
+public readonly record struct EditorHeaderTheme(uint Background, uint Unlit, uint Lit, uint Disabled, ushort GlowStrengthPercent);
 
 /// <summary>
 /// Shows the host's state in the header strip Bluestone draws at the top of the instance's editor window: what each of
@@ -297,7 +303,7 @@ public sealed record SetEditorKeyboard(PluginInstanceId InstanceId, bool ToHost)
 /// <see cref="ErrorReply"/> with <see cref="ErrorCode.NotSupported"/> when no editor is open or the plugin owns its window
 /// (a floating CLAP editor has no header).
 /// </summary>
-public sealed record SetEditorHeader(PluginInstanceId InstanceId, EditorButtonState Bypass, EditorButtonState Pin, EditorButtonState Keys) : ProtocolMessage
+public sealed record SetEditorHeader(PluginInstanceId InstanceId, EditorButtonState Bypass, EditorButtonState Pin, EditorButtonState Keys, EditorHeaderTheme Theme, long Generation) : ProtocolMessage
 {
     public override MessageType Type => MessageType.SetEditorHeader;
 }
@@ -329,7 +335,8 @@ public enum EditorButton : byte
 /// <summary>A click on an editor window's header, decoded from a <see cref="NotificationKind.EditorButton"/> notification.</summary>
 /// <param name="Button">The button clicked.</param>
 /// <param name="On">The state the user wants it in.</param>
-public readonly record struct EditorButtonClick(EditorButton Button, bool On)
+/// <param name="Stamp">The source event's time, editor incarnation and worker-local order.</param>
+public readonly record struct EditorButtonClick(EditorButton Button, bool On, EditorInputStamp Stamp = default)
 {
     /// <summary>Whether a notification's fields are a click: a defined button, and 0 or 1.</summary>
     public static bool IsValid(uint button, double value) => button is >= 1 and <= 3 && value is 0 or 1;
@@ -337,7 +344,7 @@ public readonly record struct EditorButtonClick(EditorButton Button, bool On)
     public static EditorButtonClick From(PluginNotification notification)
     {
         ArgumentNullException.ThrowIfNull(notification);
-        return new EditorButtonClick((EditorButton)notification.ParameterId, notification.Value == 1);
+        return new EditorButtonClick((EditorButton)notification.ParameterId, notification.Value == 1, EditorInputStamp.From(notification));
     }
 }
 
@@ -372,6 +379,9 @@ public enum NotificationKind : byte
     /// <see cref="EditorButtonClick"/>).
     /// </summary>
     EditorButton = 7,
+
+    /// <summary>The Caps Lock state observed in an editor, independently of key routing; value is 0 or 1.</summary>
+    EditorCapsLock = 8,
 }
 
 /// <summary>A key from an editor window whose keys go to the host, decoded from a <see cref="NotificationKind.EditorKey"/> notification.</summary>
@@ -379,7 +389,8 @@ public enum NotificationKind : byte
 /// <param name="Modifiers">1 Shift, 2 Control, 4 Alt, 8 Meta.</param>
 /// <param name="Down">Pressed (true) or released.</param>
 /// <param name="Repeat">An auto-repeat of a held key.</param>
-public readonly record struct EditorKey(int Usage, int Modifiers, bool Down, bool Repeat)
+/// <param name="Stamp">The source event's time, editor incarnation and worker-local order.</param>
+public readonly record struct EditorKey(int Usage, int Modifiers, bool Down, bool Repeat, EditorInputStamp Stamp = default)
 {
     public const int Shift = 1;
     public const int Control = 2;
@@ -394,16 +405,30 @@ public readonly record struct EditorKey(int Usage, int Modifiers, bool Down, boo
     {
         ArgumentNullException.ThrowIfNull(notification);
         var bits = (int)notification.Value;
-        return new EditorKey((int)notification.ParameterId, bits & 15, (bits & 256) != 0, (bits & 512) != 0);
+        return new EditorKey((int)notification.ParameterId, bits & 15, (bits & 256) != 0, (bits & 512) != 0, EditorInputStamp.From(notification));
     }
+}
+
+/// <summary>Source event time, editor incarnation and worker-local event order.</summary>
+public readonly record struct EditorInputStamp(uint Time, long Generation, long Sequence)
+{
+    public static EditorInputStamp From(PluginNotification notification) =>
+        new(notification.InputTime, notification.EditorGeneration, notification.InputSequence);
 }
 
 /// <summary>
 /// Sent by the worker with request id 0, never as a reply. <paramref name="Value"/> is a normalized parameter value
 /// for <see cref="NotificationKind.ParameterEdited"/>, a frame count for <see cref="NotificationKind.LatencyChanged"/>,
-/// and 0 otherwise.
+/// a boolean for <see cref="NotificationKind.EditorCapsLock"/>, and 0 otherwise unless the notification documents a value.
 /// </summary>
-public sealed record PluginNotification(PluginInstanceId InstanceId, NotificationKind Kind, uint ParameterId, double Value) : ProtocolMessage
+public sealed record PluginNotification(
+    PluginInstanceId InstanceId,
+    NotificationKind Kind,
+    uint ParameterId,
+    double Value,
+    uint InputTime = 0,
+    long EditorGeneration = 0,
+    long InputSequence = 0) : ProtocolMessage
 {
     public override MessageType Type => MessageType.PluginNotification;
 }

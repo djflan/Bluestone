@@ -2224,6 +2224,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>Reports a computer-keyboard input ordering warning in the bounded messages list.</summary>
+    public void ReportKeyboardOrderingWarning(string text) => AddMessage(MessageSeverity.Warning, "Computer keyboard", text);
+
     internal void AddMessage(MessageSeverity severity, string source, string text)
     {
         Messages.Add(new MessageItem(severity, source, text));

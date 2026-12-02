@@ -13,6 +13,9 @@ public interface IPluginEditorHost
 
     bool IsEditorOpen(DeviceId device);
 
+    /// <summary>Editor incarnation while opening or open; zero when no current incarnation exists.</summary>
+    long EditorGenerationOf(DeviceId device);
+
     /// <summary>Opens (or brings back) the device's editor; null on success, else why not.</summary>
     Task<string?> OpenEditorAsync(DeviceId device, CancellationToken cancellationToken = default);
 
@@ -29,10 +32,13 @@ public interface IPluginEditorHost
     Task<bool> SetEditorHeaderAsync(DeviceId device, PluginEditorHeader header, CancellationToken cancellationToken = default);
 
     /// <summary>A key typed in an editor whose keys go to Bluestone. Any thread.</summary>
-    event EventHandler<(DeviceId Device, PluginEditorKey Key)>? EditorKeyPressed;
+    event EventHandler<(DeviceId Device, PluginEditorKey Key, PluginEditorInputStamp Stamp)>? EditorKeyPressed;
 
     /// <summary>A button of an editor window's header was clicked: the device, the button, and the state wanted. Any thread.</summary>
-    event EventHandler<(DeviceId Device, PluginEditorButton Button, bool On)>? EditorButtonClicked;
+    event EventHandler<(DeviceId Device, PluginEditorButton Button, bool On, PluginEditorInputStamp Stamp)>? EditorButtonClicked;
+
+    /// <summary>Global keyboard input accepted before its editor incarnation was retired. Any thread.</summary>
+    event EventHandler<AcceptedPluginEditorInput>? EditorGlobalInputAccepted;
 
     /// <summary>A device's runtime status changed (an editor opened or closed, a worker stopped). Any thread.</summary>
     event EventHandler<DeviceId>? StatusChanged;
@@ -40,6 +46,12 @@ public interface IPluginEditorHost
     /// <summary>The hosting settings changed (for example, whether editors follow the selection). Any thread.</summary>
     event EventHandler? HostingChanged;
 }
+
+/// <summary>Global keyboard input validated by the instance, with its editor-open outcome.</summary>
+public readonly record struct AcceptedPluginEditorInput(DeviceId Device, bool IsCaps, bool IsOn, PluginEditorInputStamp Stamp, Task<bool> Opened);
+
+/// <summary>OS event time, editor incarnation and worker-local event order.</summary>
+public readonly record struct PluginEditorInputStamp(uint Time, long Generation, long Sequence);
 
 /// <summary>A key from a plugin editor whose keys go to Bluestone (see <c>EditorKey</c> in the protocol).</summary>
 /// <param name="Usage">The USB HID keyboard usage ID.</param>
@@ -79,4 +91,7 @@ public enum PluginEditorButtonState
 }
 
 /// <summary>What the header of a plugin editor window shows.</summary>
-public readonly record struct PluginEditorHeader(PluginEditorButtonState Bypass, PluginEditorButtonState Pin, PluginEditorButtonState Keys);
+public readonly record struct PluginEditorHeader(PluginEditorButtonState Bypass, PluginEditorButtonState Pin, PluginEditorButtonState Keys, PluginEditorHeaderStyle Style = default);
+
+/// <summary>Theme-derived RGB colors and LED glow strength for a native editor header.</summary>
+public readonly record struct PluginEditorHeaderStyle(uint Background, uint Unlit, uint Lit, uint Disabled, ushort GlowStrengthPercent);

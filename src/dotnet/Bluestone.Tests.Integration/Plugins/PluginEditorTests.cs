@@ -1,3 +1,4 @@
+using System.Reflection;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Scanning;
@@ -48,6 +49,59 @@ public sealed class PluginEditorTests
 
         await instance.OpenEditorAsync(name, Ct);
         Assert.True(instance.IsEditorOpen);
+        var oldGeneration = instance.EditorGeneration;
+        using (var canceled = new CancellationTokenSource())
+        {
+            canceled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => instance.OpenEditorAsync(name, canceled.Token));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => instance.CloseEditorAsync(canceled.Token));
+        }
+
+        Assert.True(instance.IsEditorOpen);
+        Assert.Equal(oldGeneration, instance.EditorGeneration);
+
+        var worker = instance.Link!.Worker;
+        // Hold the writer so cancellation lands after generation assignment but before the request is sent.
+        var writeGate = Assert.IsType<SemaphoreSlim>(worker.GetType()
+            .GetField("_writeLock", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(worker));
+        using (var canceled = new CancellationTokenSource())
+        {
+            await writeGate.WaitAsync(Ct);
+            Task opening;
+            try
+            {
+                opening = instance.OpenEditorAsync(name, canceled.Token);
+                canceled.Cancel();
+            }
+            finally
+            {
+                writeGate.Release();
+            }
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening);
+        }
+
+        Assert.False(instance.IsEditorOpen);
+        var oldEditor = await host.Manager.RequestAsync(worker, new SetEditorVisible(instance.Id, true, oldGeneration), Ct);
+        Assert.Equal(ErrorCode.InvalidRequest, Assert.IsType<ErrorReply>(oldEditor).Code);
+        await instance.OpenEditorAsync(name, Ct);
+        oldGeneration = instance.EditorGeneration;
+        await instance.OpenEditorAsync(name, Ct);
+        Assert.True(instance.EditorGeneration > oldGeneration);
+        ProtocolMessage[] stale =
+        [
+            new OpenEditor(instance.Id, name, oldGeneration),
+            new CloseEditor(instance.Id, oldGeneration),
+            new SetEditorVisible(instance.Id, false, oldGeneration),
+            new SetEditorKeyboard(instance.Id, true, oldGeneration),
+            new SetEditorHeader(instance.Id, EditorButtonState.On, EditorButtonState.On, EditorButtonState.On, default, oldGeneration),
+        ];
+        foreach (var request in stale)
+        {
+            var reply = await host.Manager.RequestAsync(worker, request, Ct);
+            Assert.Equal(ErrorCode.InvalidRequest, Assert.IsType<ErrorReply>(reply).Code);
+        }
+
         await instance.CloseEditorAsync(Ct);
         Assert.False(instance.IsEditorOpen);
         await instance.OpenEditorAsync(name, Ct);
@@ -113,24 +167,25 @@ public sealed class PluginEditorTests
         using var scanner = new PluginScanner(new PluginScannerOptions(Path.Combine(host.Directory, "scan")) { ScanTimeout = TimeSpan.FromSeconds(60) });
         var plugin = (await scanner.RescanAsync(modulePath, ignoreQuarantine: true, Ct)).Plugins.Single(p => p.DisplayName == name);
         var instance = await host.CreateRunningAsync(new PluginInstanceRequest(plugin, 48_000, 256, 2, 2) { ModulePath = modulePath });
+        var theme = new EditorHeaderTheme(0x19191B, 0x6E6E75, 0x4C8DDB, 0x4E4E54, 100);
 
-        Assert.False(await instance.SetEditorHeaderAsync(EditorButtonState.Off, EditorButtonState.Off, EditorButtonState.Off, Ct), "No editor is open yet.");
+        Assert.False(await instance.SetEditorHeaderAsync(EditorButtonState.Off, EditorButtonState.Off, EditorButtonState.Off, theme, Ct), "No editor is open yet.");
 
         await instance.OpenEditorAsync(name, Ct);
-        var shown = await instance.SetEditorHeaderAsync(EditorButtonState.On, EditorButtonState.Off, EditorButtonState.Unavailable, Ct);
+        var shown = await instance.SetEditorHeaderAsync(EditorButtonState.On, EditorButtonState.Off, EditorButtonState.Unavailable, theme, Ct);
         Assert.True(shown || format == "clap", "A VST3 editor is in a worker window, which has a header.");
-        Assert.Equal(shown, await instance.SetEditorHeaderAsync(EditorButtonState.Off, EditorButtonState.Hidden, EditorButtonState.On, Ct));
+        Assert.Equal(shown, await instance.SetEditorHeaderAsync(EditorButtonState.Off, EditorButtonState.Hidden, EditorButtonState.On, theme, Ct));
         await instance.SetEditorVisibleAsync(false, Ct);
-        Assert.Equal(shown, await instance.SetEditorHeaderAsync(EditorButtonState.On, EditorButtonState.On, EditorButtonState.Off, Ct));
+        Assert.Equal(shown, await instance.SetEditorHeaderAsync(EditorButtonState.On, EditorButtonState.On, EditorButtonState.Off, theme, Ct));
         await instance.SetEditorVisibleAsync(true, Ct);
 
         KillProcess(instance.WorkerProcessId!.Value);
         await WaitForStateAsync(instance, PluginInstanceState.Unavailable);
-        Assert.False(await instance.SetEditorHeaderAsync(EditorButtonState.Off, EditorButtonState.Off, EditorButtonState.Off, Ct));
+        Assert.False(await instance.SetEditorHeaderAsync(EditorButtonState.Off, EditorButtonState.Off, EditorButtonState.Off, theme, Ct));
         Assert.Equal(PluginInstanceState.Running, (await instance.RestartAsync(Ct)).State);
         host.Track(instance);
         await instance.OpenEditorAsync(name, Ct);
-        Assert.Equal(shown, await instance.SetEditorHeaderAsync(EditorButtonState.Off, EditorButtonState.On, EditorButtonState.Off, Ct));
+        Assert.Equal(shown, await instance.SetEditorHeaderAsync(EditorButtonState.Off, EditorButtonState.On, EditorButtonState.Off, theme, Ct));
         await instance.CloseEditorAsync(Ct);
     }
 }

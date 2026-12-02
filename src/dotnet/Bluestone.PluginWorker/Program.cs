@@ -17,6 +17,7 @@ internal static class Program
     public const int ExitUsage = 2;
     public const int ExitProtocolError = 3;
     public const int ExitConnectFailed = 4;
+    public const int ExitWorkerFailure = 5;
 
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
@@ -58,7 +59,7 @@ internal static class Program
             return ExitConnectFailed;
         }
 
-        try
+        return await RunConnectedAsync(async () =>
         {
             using (var handshake = new CancellationTokenSource(ConnectTimeout))
             {
@@ -78,11 +79,24 @@ internal static class Program
                 await RunScannerAsync(pipe).ConfigureAwait(false);
             }
 
+        }, Console.Error).ConfigureAwait(false);
+    }
+
+    internal static async Task<int> RunConnectedAsync(Func<Task> run, TextWriter errors)
+    {
+        try
+        {
+            await run().ConfigureAwait(false);
             return ExitOk;
+        }
+        catch (InstanceHostSession.WorkerNotificationException ex)
+        {
+            await errors.WriteLineAsync($"Worker notification error: {ex.Message}").ConfigureAwait(false);
+            return ExitWorkerFailure;
         }
         catch (ProtocolException ex)
         {
-            await Console.Error.WriteLineAsync($"Protocol error: {ex.Message}").ConfigureAwait(false);
+            await errors.WriteLineAsync($"Protocol error: {ex.Message}").ConfigureAwait(false);
             return ExitProtocolError;
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)

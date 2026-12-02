@@ -5,10 +5,14 @@ using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
 using Bluestone.Application.Sessions;
+using Bluestone.Desktop.Theme;
 using Bluestone.Desktop.Views;
+using Bluestone.Midi.Endpoints;
+using Bluestone.Midi.Timing;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Scanning;
+using Bluestone.Presentation;
 
 namespace Bluestone.Tests.Ui;
 
@@ -18,6 +22,31 @@ namespace Bluestone.Tests.Ui;
 /// </summary>
 public sealed class PluginEditorWindowUiTests
 {
+    [Fact]
+    public Task EditorHeaderStyle_FollowsTokensAndGlowSettings() => HeadlessApp.RunAsync(async () =>
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "Bluestone-header-test", Guid.NewGuid().ToString("N"));
+        await using var manager = new PluginHostManager(new PluginHostOptions { DataDirectory = directory });
+        await using var app = await AppUnderTest.OpenAsync(plugins: session => new PluginDeviceHost(manager, session, []));
+        var windows = app.ViewModel.EditorWindows!;
+        var oldOn = Glow.IsOn;
+        var oldStrength = Glow.Strength;
+        try
+        {
+            Glow.Use(true, 1.5);
+            Assert.Equal(Palette.PanelHeader.ToUInt32() & 0xFFFFFF, windows.HeaderStyle.Background);
+            Assert.Equal(Palette.TextMuted.ToUInt32() & 0xFFFFFF, windows.HeaderStyle.Unlit);
+            Assert.Equal(Palette.Accent.ToUInt32() & 0xFFFFFF, windows.HeaderStyle.Lit);
+            Assert.Equal((ushort)150, windows.HeaderStyle.GlowStrengthPercent);
+            Glow.Use(false, 1.5);
+            Assert.Equal((ushort)0, windows.HeaderStyle.GlowStrengthPercent);
+        }
+        finally
+        {
+            Glow.Use(oldOn, oldStrength);
+        }
+    });
+
     private static (string ModulePath, string Name) InstalledPlugin()
     {
         if (OperatingSystem.IsWindows())
@@ -43,12 +72,14 @@ public sealed class PluginEditorWindowUiTests
         session.Execute(ProjectCommands.AddTrack(Bluestone.Domain.Sequencing.Track.Create("Vocal", Bluestone.Domain.Sequencing.TrackRole.Hybrid)));
         session.Execute(ProjectCommands.AddTrack(Bluestone.Domain.Sequencing.Track.Create("Drums", Bluestone.Domain.Sequencing.TrackRole.Hybrid)));
         PluginDeviceHost? host = null;
+        using var keyboardProvider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(keyboardProvider);
         await using var app = await AppUnderTest.OpenAsync(session, s =>
         {
             host = new PluginDeviceHost(manager, s, [plugin]);
             host.SetAvailable([plugin], ImmutableDictionary<PluginIdentity, string>.Empty.Add(plugin, modulePath));
             return host;
-        });
+        }, keyboard: keyboard);
         app.Window.Width = 1440;
         app.Window.Height = 900;
         app.ViewModel.Select(app.ViewModel.Tracks[0]);

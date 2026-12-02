@@ -1,6 +1,6 @@
 # 0040. Floating plugin editors: follow the selection, pin, and send keys to Bluestone
 
-- Status: Accepted; amends 0025 and 0033; amended by 0048
+- Status: Accepted; amends 0025 and 0033; amended by 0048 and the global keyboard MIDI decision below
 - Date: 2026-10-12
 
 ## Context
@@ -28,6 +28,16 @@ Editors must stay out of Bluestone's process.
   reported unsupported (`SetEditorKeyboard` answers `NotSupported`; the toggle is disabled with an explanation). A
   floating CLAP editor (the plugin's own window) can be hidden through the plugin but cannot route keys.
 - Protocol version 4.
+
+### Global keyboard MIDI amendment
+
+The keyboard choice is now one session-wide computer-keyboard MIDI state, not a per-editor setting. Caps Lock
+transitions set it; the transport and editor controls can override it until the next observed transition. Supported
+editors route keys while it is on, and return keys to the plugin when it is off. A separate `EditorCapsLock`
+notification reports Caps changes even while routing is off (protocol version 8). The controls still reflect and
+toggle the global state when a particular editor cannot route keys; Linux editor input and native Wayland hosting
+remain deferred in [#152](https://github.com/djflan/Bluestone/issues/152) and
+[#151](https://github.com/djflan/Bluestone/issues/151).
 
 ## Consequences
 

@@ -40,7 +40,7 @@ verified is listed under [Not done](#not-done).
 | `Bluestone.Application/Plugins` | Bluestone | Plugins | `PluginLibrary`, `PluginDeviceHost`, `PluginEventRenderer`, `PluginHostingSettings`: the bridge to the project |
 | `Bluestone.Engine` | engine | Plugins, Protocol | With the engine process (ADR 0044), drives the data plane through its own handle on each exchange; Bluestone keeps the control plane ([Data plane](#data-plane)) |
 | `Bluestone.PluginWorker` | worker | Protocol, `bluestone_plugin_host` | Instance-host mode and scan mode; the reference plugins; `NativePlugin` over the Rust host |
-| `src/native/crates/bluestone_plugin_host` | worker | (Rust) `vst3`, `clap-sys` | Loads VST 3 and CLAP modules: instances, parameters, state, processing (with a sidechain), host callbacks, editor windows and their header; C ABI version 3 |
+| `src/native/crates/bluestone_plugin_host` | worker | (Rust) `vst3`, `clap-sys` | Loads VST 3 and CLAP modules: instances, parameters, state, processing (with a sidechain), host callbacks, editor windows and their header; C ABI version 4 |
 | `src/native/crates/bluestone_test_plugins` | tests only | (Rust) `vst3`, `clap-sys` | Test Gain, Test Sine, Test Transpose as a `.vst3` bundle and a `.clap` module, packaged by `src/dotnet/NativeTestPlugins.targets` |
 
 Everything is C# except the plugin host, which is Rust because it loads native plugin binaries (ADR 0026's
@@ -189,7 +189,7 @@ path to `CreateInstance` and `RenderEvents`, units and traits to parameter descr
 | `ScanModule`, `ScanResult` | Scan mode |
 | `SetEditorVisible`, `SetEditorKeyboard` | Hide or show an editor window; send its keys to the host (protocol version 4) |
 | `SetEditorHeader` | What the buttons of an editor window's header show (protocol version 5) |
-| `PluginNotification` | The only frame a worker sends unasked (request id 0): `ParameterEdited`, `LatencyChanged`, `StateDirty`, `EditorClosed`, `ParametersChanged`, `EditorKey`, `EditorButton` |
+| `PluginNotification` | The only frame a worker sends unasked (request id 0): `ParameterEdited`, `LatencyChanged`, `StateDirty`, `EditorClosed`, `ParametersChanged`, `EditorKey`, `EditorButton`, `EditorCapsLock` (protocol version 8) |
 | `Ack`, `Error`, `Shutdown` | Generic replies; ask the worker to exit |
 | `InduceTestFault` | Tests only ([Test hooks](#test-hooks)) |
 
@@ -497,34 +497,48 @@ file descriptors served by the worker's run loop). A CLAP plugin that can only f
 follows the plugin's resize requests and passes user resizes to the plugin; content scale is given on Windows and
 Linux (macOS sizes are points). Closing the window or `CloseEditorAsync` destroys the view; a window the user closes
 is reported (`EditorClosed`). A worker that dies takes its window with it: the device shows Crashed, and after a
-restart the editor opens again. Keyboard focus is whatever the operating system gives the worker's window. Edits made
+restart the editor opens again. On macOS and Windows, when an active host-owned editor is closed by the user, the worker
+can request focus back for Bluestone; the operating system ultimately decides whether to grant it. Linux editor-close
+focus restoration is deferred to [#153](https://github.com/djflan/Bluestone/issues/153). Edits made
 in the editor reach the project as described in [The application bridge](#the-application-bridge).
 
 ### Following the selection, pinning, and keyboard routing (ADR 0040)
 
-`PluginEditorWindows` (Presentation) keeps, per device and for the session only (never in the project or the
-plugin's state), whether its editor is pinned and where its keys go. With **Floating plugin windows follow the
+`PluginEditorWindows` (Presentation) keeps per-device pinning for the session only (never in the project or the
+plugin's state). Keyboard MIDI is one global state shared by the transport, device panels, and editor headers.
+Caps Lock changes set that state, while a button can override it until the next observed Caps change. With **Floating plugin windows follow the
 selected track** on (Settings ▸ Plugins; the default), an unpinned editor is hidden while its track (or the chain the
 Device View shows) is not selected and shown again, without taking focus, when it is: `SetEditorVisible` hides only the
 window, so the instance, its editor, and its state stay. A pinned editor stays visible. With the setting off, editors
 stay until closed and the pin is not shown. Visibility requests are serialized per device and coalesced, so rapid
 selection changes cannot pile up worker requests. Opening an editor that is hidden brings it back.
 
-`SetEditorKeyboard` sends an editor window's keys to Bluestone instead of the plugin; the mouse keeps working in the
+While keyboard MIDI is enabled, `SetEditorKeyboard` sends a supported editor window's keys to Bluestone instead of the plugin; the mouse keeps working in the
 editor. The worker takes key events for that window out of its own event pump before the plugin sees them and sends
 them as `EditorKey` notifications (USB HID usage plus modifier and down/repeat bits), which the main window raises as
 ordinary key events, so shortcuts and computer-keyboard MIDI work as if Bluestone had focus. Forwarded keys that are
-held are released when keys go back to the plugin, when the editor is hidden or closed, and when its worker stops, so a
-computer-keyboard note never hangs. The device panel shows a pin (while editors follow the selection) and a keyboard
-toggle beside **Open editor**.
+held are released when keys go back to the plugin, when the editor is hidden or closed, and when its worker stops, to
+avoid stuck computer-keyboard notes. Before acknowledging a routing change, the worker sends the notifications it
+already drained; if that cannot complete within the bounded wait, it reports an error and stops. The device panel
+shows a pin (while editors follow the selection) and a keyboard
+toggle beside **Open editor**. On macOS and Windows the worker separately reports Caps Lock changes even when key
+routing is off. Linux editors cannot forward keys or report Caps changes from the plugin view; their keyboard button
+still controls and reflects the global state for Bluestone's own window. Plugin-owned floating CLAP editors cannot
+route keys or expose the host header.
+
+Input from different editors is reconciled using OS event timestamps and editor incarnations. The oldest history is
+checkpointed as new input arrives; input older than that checkpoint cannot be replayed. Equal, stale, or otherwise
+ambiguous timestamps are reported; the affected input is not applied and the timeline is reset from the available
+current Caps state. Inputs older than the reset may also be discarded. A Caps cycle that happens entirely outside
+Bluestone's observation cannot be recovered.
 
 ### The editor window's header, and floating above Bluestone (ADR 0048)
 
 Every editor window Bluestone owns has a 28-point strip across its top, above the plugin's view, with three buttons:
-**Bypass** (the power icon, lit while the device runs), **Pin** (shown while editors follow the selection), and **Keys
-to Bluestone** (dimmed where keys cannot be routed). The window is never narrower than the buttons. The native host
-draws the strip with one renderer on every platform; `SetEditorHeader` tells a window what each button shows, and a
-click comes back as an `EditorButton` notification. The window flips the button at once; `PluginEditorWindows` applies
+**Bypass** (the power icon, lit while the device runs), **Pin** (shown while editors follow the selection), and the
+global computer-keyboard MIDI toggle. The window is never narrower than the buttons. The native host
+draws the strip with one renderer on every platform; `SetEditorHeader` supplies the button states, theme-derived colors,
+and LED glow strength. A click comes back as an `EditorButton` notification. The window flips the button at once; `PluginEditorWindows` applies
 the click as the device panel would (a bypass is an undoable project change) and sends back the state it settled on,
 so a refused click is undone. Header updates are serialized and coalesced per device, and follow the project, so a
 bypass from the device panel or an undo shows in the window too.
@@ -545,12 +559,13 @@ in the editor window; the device panel's matching controls remain accessible.
 
 | Platform | Hide and show | Keys to Bluestone |
 | -------- | ------------- | ----------------- |
-| macOS | `orderOut` / `orderFrontRegardless`; a window whose screen is gone is centred on the main screen | Yes: key events for the window are taken in the worker's pump (verified with REVERSIDE and an embedded CLAP editor) |
-| Windows | `SW_HIDE` / `SW_SHOWNOACTIVATE`; a window on a missing monitor moves near the primary monitor's corner | Yes: `WM_KEY*`/`WM_SYSKEY*` for the window and its children are taken in the worker's pump (tested with Pro-Q 3 and Surge XT on native Windows) |
-| Linux (X11) | Unmap / map (the window manager places it) | No: a plugin's view usually reads input on its own X connection, which the worker cannot intercept. The toggle is disabled and says so |
+| macOS | `orderOut` / `orderFrontRegardless`; a window whose screen is gone is centred on the main screen | Yes: key events for the window are taken in the worker's pump (the earlier per-editor routing was verified with REVERSIDE and an embedded CLAP editor) |
+| Windows | `SW_HIDE` / `SW_SHOWNOACTIVATE`; a window on a missing monitor moves near the primary monitor's corner | Yes: `WM_KEY*`/`WM_SYSKEY*` for the window and its children are taken in the worker's pump (the earlier per-editor routing was tested with Pro-Q 3 and Surge XT on native Windows) |
+| Linux (X11) | Unmap / map (the window manager places it) | No: a plugin's view usually reads input on its own X connection, which the worker cannot intercept. The global toggle remains available but does not enable forwarding here |
 
 A CLAP editor that floats in its own window is hidden and shown through the plugin (`show`/`hide`) and cannot route
-its keys. Wayland is not supported for editors at all (as before).
+its keys. Native Wayland is not supported for editors; see [#151](https://github.com/djflan/Bluestone/issues/151).
+Safe X11/XWayland editor input remains open in [#152](https://github.com/djflan/Bluestone/issues/152).
 
 ## Plugin MIDI effects
 
