@@ -63,7 +63,7 @@ public sealed class InstanceHostSessionOrderingTests
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         limit.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = limit.Token;
-        var name = $"bluestone-order-{Guid.NewGuid():N}";
+        var name = Guid.NewGuid().ToString("N");
         await using var host = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         await using var worker = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
         var connecting = host.WaitForConnectionAsync(ct);
@@ -127,7 +127,7 @@ public sealed class InstanceHostSessionOrderingTests
         limit.CancelAfter(TimeSpan.FromSeconds(15));
         using var sessionCancellation = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         var ct = limit.Token;
-        var name = $"bluestone-order-{Guid.NewGuid():N}";
+        var name = Guid.NewGuid().ToString("N");
         await using var host = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         await using var worker = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
         var connecting = host.WaitForConnectionAsync(ct);
@@ -197,7 +197,7 @@ public sealed class InstanceHostSessionOrderingTests
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         limit.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = limit.Token;
-        var name = $"bluestone-order-{Guid.NewGuid():N}";
+        var name = Guid.NewGuid().ToString("N");
         await using var host = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         await using var worker = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
         var connecting = host.WaitForConnectionAsync(ct);
@@ -226,7 +226,7 @@ public sealed class InstanceHostSessionOrderingTests
         Directory.CreateDirectory(directory);
         try
         {
-            var name = $"bluestone-order-{Guid.NewGuid():N}";
+            var name = Guid.NewGuid().ToString("N");
             await using var host = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
             await using var worker = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
             var connecting = host.WaitForConnectionAsync(ct);
