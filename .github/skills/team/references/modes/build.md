@@ -12,7 +12,9 @@ applied at the depth the option sets. Canonical policy: `.github/skills/team/ref
    check says how a user reaches the new behavior in the running app (the setting, menu item, or control that turns
    it on); when the old behavior must stay, it stays as the default (Lucas's charter, "Ship it reachable"). For UI
    work, quote the user's reference and hint language as acceptance checks and classify the work as directional,
-   material, or routine (`governance.md`).
+   material, or routine (`governance.md`). For platform work, assign the support tier and classify gaps under
+   [`docs/platform-support.md`](../../../../../docs/platform-support.md); missing Tier 2 parity alone is not a Tier 1
+   acceptance failure.
 2. Read only enough to find the owning code: the nearest owner, its caller, and its test. A few reads, a few minutes.
 3. If Direct fits, state the outcome and elapsed estimate in one line and proceed alone with focused validation. Do
    not write a formal plan, dispatch specialists, generate alternatives, or investigate unrelated work.

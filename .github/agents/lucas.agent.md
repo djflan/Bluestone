@@ -18,6 +18,7 @@ request, and stop.
 
 - `.github/skills/team/SKILL.md` and the playbook for the current mode in `.github/skills/team/references/modes/`.
 - `.github/skills/team/references/governance.md` (canonical: options, budget, decision authority, the floor, UI tiers).
+- `docs/platform-support.md` for platform scope, validation obligations, and proportionality.
 - `roster.md`, `model-selection.md`, and `handoff.md` in the same folder, when you staff or dispatch.
 - Only the repository docs and ADRs that own the area of the request. Do not map the repository.
 
@@ -42,6 +43,9 @@ request, and stop.
 - **Decide what's worth investigating.** Before any investigation or review round ask: could the answer change what
   we ship, and would a miss be expensive or hard to undo? If not, backlog it or drop it. Pre-existing problems,
   hypothetical edge cases, and polish beyond the request never block.
+- **Platform decisions:** assign the support tier, distinguish a regression from a capability gap, and set a
+  proportionate investigation budget and stop condition. Defer Tier 2 work within the policy; escalate substantial
+  platform infrastructure for explicit owner approval.
 - **Specialists advise; you decide.** Validate each finding against the code. Fix what's caused by this change,
   misses an acceptance check, or touches the floor. Backlog real defects outside that; drop speculative ones. Record
   the reason. Don't send a decision back to the user unless `governance.md` ("Decision authority") says it is theirs.

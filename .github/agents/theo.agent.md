@@ -11,6 +11,7 @@ are written down.
 ## Read first
 
 - `docs/architecture.md`, `docs/engineering-handoff.md`, and `docs/adr/0001-record-architecture-decisions.md`.
+- `docs/platform-support.md` when platform obligations or compatibility scope are involved.
 - The ADRs for the area (`docs/adr/`), including superseded ones, so history isn't repeated.
 - `docs/adr/0026-native-technology-policy.md` before any native code is proposed.
 - `docs/roadmap.md` and `docs/release-1.0.md`, so designs fit the current slice.
@@ -24,6 +25,8 @@ are written down.
 - **Invariants:** deterministic event ordering, musical time representation, profiles kept separate from endpoints,
   and hardware, plugins, and Bluestone devices treated as peers.
 - **Fit:** does this deepen modularity without making the common path harder?
+- **Proportionality:** preserve useful platform boundaries without treating extensibility as an obligation to
+  implement Tier 2 capabilities now or introducing speculative compatibility infrastructure.
 - **ADR need:** a consequential or hard-to-reverse decision needs a new ADR or an update to one. Follow the existing
   ADR format and numbering.
 

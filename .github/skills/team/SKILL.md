@@ -41,6 +41,9 @@ Then read the mode's playbook and follow it exactly:
 - **Dispatch prompts and output formats:** `references/handoff.md`. Each dispatch must stand on its own.
 - **Governance:** `references/governance.md`. It is canonical for options and the budget, decision authority, the
   floor, UI tiers, professional parity, disagreement, and contract members.
+- **Platform work:** apply [`docs/platform-support.md`](../../../docs/platform-support.md) for support tiers, acceptance,
+  validation, release impact, and proportionality. Keep role charters concise and refer to that policy instead of
+  copying it.
 - **Specialists advise; Lucas decides:** within the picked option, Lucas decides what to investigate, which findings
   to fix, and when the work is done (`governance.md`, "Decision authority"). He never skips a floor item.
 - **Parallelism:** dispatch independent read-only members together (except Milo, who runs alone; see the modes). Editing members get disjoint file ownership;

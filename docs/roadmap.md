@@ -2,6 +2,8 @@
 
 This roadmap describes where Bluestone is going. It is intentionally about musician-visible outcomes rather than implementation tasks. The [product vision](product-vision.md) defines the destination, the [Release 1.0 plan](release-1.0.md) turns the next phase into agent-ready slices, and the [engineering handoff](engineering-handoff.md) records current implementation details, regression constraints, and unfinished verification.
 
+Platform commitments and the Linux reference environment are defined in the [platform support policy](platform-support.md).
+
 ## Today: usable alpha
 
 Bluestone is usable alpha software for musicians who enjoy adopting new creative tools early. It already provides:
@@ -24,7 +26,7 @@ The next phase makes one complete workflow dependable:
 
 ### 1. Core audio production
 
-- Measure MIDI arrival, immediate output, and thru through the engine process, and measure the engine on Windows and Linux hardware so it can be the default there, as it is on macOS ([ADR 0044](adr/0044-engine-process.md)). Windows x64 software-loopback probes now exist; the live-input result misses the target, so Windows remains opt-in pending physical-interface measurements (ADR 0047). A Linux container diagnostic found timing misses but did not exercise devices ([ADR 0043](adr/0043-timing-targets-and-measurement.md#linux-container-diagnostic-2026-11-23)).
+- Measure MIDI arrival, immediate output, and thru through the engine process, and continue Windows hardware measurements before making the engine the default there, as it is on macOS ([ADR 0044](adr/0044-engine-process.md)). Windows x64 software-loopback probes now exist; the live-input result misses the target, so Windows remains opt-in pending physical-interface measurements (ADR 0047). Linux is experimental best effort: assess it on the Ubuntu 24.04 LTS GNOME Wayland + XWayland reference environment, with native hardware evidence required before timing, performance, or default-engine claims. The Linux container diagnostic found timing misses but did not exercise devices ([ADR 0043](adr/0043-timing-targets-and-measurement.md#linux-container-diagnostic-2026-11-23)); the default PipeWire route is not yet qualified.
 - Select and use audio inputs without disrupting the existing output path.
 - Record audio with accurate placement, input monitoring, punch, loop takes, and failure-safe file handling.
 - Import common audio files from the Browser and operating system.
@@ -88,7 +90,7 @@ These capabilities follow after the current focus unless a dependency requires g
 
 ## Release 1.0 outcome
 
-Release 1.0 is not defined by feature count. It is reached when a musician can dependably complete a production in Bluestone on the supported platforms.
+Release 1.0 is not defined by feature count. It is reached when a musician can dependably complete a production in Bluestone on Tier 1 platforms. Tier 2 Linux remains experimental and best effort; its actual evidence and limitations are tracked separately in the [platform support policy](platform-support.md).
 
 At minimum:
 

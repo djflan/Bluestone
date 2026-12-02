@@ -1,6 +1,6 @@
 # Using the Bluestone alpha
 
-This guide describes the application as it works today. Bluestone is alpha software; see the [README](../README.md) for current limitations and [roadmap](roadmap.md) for planned work.
+This guide describes the application as it works today. Bluestone is alpha software; see the [README](../README.md) for current limitations, the [platform support policy](platform-support.md) for platform commitments, and the [roadmap](roadmap.md) for planned work.
 
 ## Start Bluestone
 
@@ -12,7 +12,7 @@ To run from source:
 dotnet run --project src/dotnet/Bluestone.Desktop
 ```
 
-On macOS, MIDI playback, MIDI input and thru, and audio run in a separate Bluestone engine process so that editing cannot delay them. On Windows and Linux they run inside the application unless you set `BLUESTONE_ENGINE=1`; `BLUESTONE_ENGINE=0` keeps them inside the application on macOS too. See the [README](../README.md) for why Windows and Linux are opt-in.
+On macOS, MIDI playback, MIDI input and thru, and audio run in a separate Bluestone engine process so that editing cannot delay them. On Windows and Linux they run inside the application unless you set `BLUESTONE_ENGINE=1`; `BLUESTONE_ENGINE=0` keeps them inside the application on macOS too. This setting controls the engine process, not the platform support tier; see the [platform support policy](platform-support.md).
 
 Without hardware, route tracks to **Bluestone Monitor** and open the MIDI monitor, or route them to **Bluestone Out** on macOS and Linux and select that virtual port in a software instrument. Drag a `.mid` file or a `.bluestone` project onto the window to open it.
 
@@ -235,7 +235,7 @@ The **LED fade** and **LED warm-up** check boxes are both on by default and can 
 
 **Beat lamps** sets how the bars under the transport's position follow the count. **Trail**, the default, holds the current beat's bar lit and fades each passed bar over three beats at the current tempo, leaving a trail behind the count. **Flash** lights each bar as its beat hits and fades it over 0.45 seconds while the transport rolls; when stopped, the current beat's bar stays lit. With LED fade off or Reduce motion on, the bars switch instantly and the current beat's bar stays lit. The trail length is fixed at three beats. Flash retriggers when playback crosses a beat boundary, including a loop wrap to the same beat number.
 
-LED fade and LED warm-up behave as off when the operating system requests reduced motion: macOS uses Reduce motion, and Windows uses its client-area animation preference, read at startup and when the main window becomes active. After changing that system preference, return to Bluestone to refresh it. Linux's system preference is not currently detected, so the two check boxes decide alone; cross-desktop support is tracked in [issue #156](https://github.com/djflan/Bluestone/issues/156). If Bluestone can't read a supported system preference, it reduces motion. Under **Device View**, **Levels show** chooses whether the meters between devices and on the Out card follow the peak alone (the default) or the average level with the peak held above it. A previously saved choice is preserved. These settings, like the theme, are saved on this computer, not in the project. If they can't be saved (for example, a read-only settings folder), they still apply until you quit, and a warning appears in Messages.
+LED fade and LED warm-up behave as off when the operating system requests reduced motion: macOS uses Reduce motion, and Windows uses its client-area animation preference, read at startup and when the main window becomes active. After changing that system preference, return to Bluestone to refresh it. Linux's system preference is not currently detected, so the two check boxes decide alone; Linux desktop preference detection is tracked in [issue #156](https://github.com/djflan/Bluestone/issues/156). If Bluestone can't read a supported system preference, it reduces motion. Under **Device View**, **Levels show** chooses whether the meters between devices and on the Out card follow the peak alone (the default) or the average level with the peak held above it. A previously saved choice is preserved. These settings, like the theme, are saved on this computer, not in the project. If they can't be saved (for example, a read-only settings folder), they still apply until you quit, and a warning appears in Messages.
 
 ## Status line and messages
 

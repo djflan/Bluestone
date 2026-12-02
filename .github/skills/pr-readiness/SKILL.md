@@ -88,9 +88,14 @@ For every number or guarantee in the README, docs, ADRs, PR body, and user-facin
 
 ### 7. Risk-appropriate repository gates
 
-Choose the smallest gate set that proves the changed surface and record each command with its result. Once selected by
-these rules, a gate is mandatory. A failure blocks shipping unless it qualifies for the maintainer-approved
-[pre-existing local test exception](../team/references/governance.md#pre-existing-local-test-failure).
+Choose the smallest gate set that proves the changed surface and record each command with its result. A selected
+gate is mandatory evidence for the platform or claim it validates. A Tier 1 failure blocks affected Tier 1 shipping;
+a shared quality failure or engineering-floor issue blocks any affected artifact or capability on every tier. A
+Tier 2 Linux failure stays visible and actionable and ordinarily blocks
+only the affected Linux artifact or claim, not unrelated Tier 1 shipping. Apply the maintainer-approved
+[pre-existing local test exception](../team/references/governance.md#pre-existing-local-test-failure) only to
+qualifying pre-existing local test failures. Tier 3 checks are optional unless needed to assess a shared defect or
+an engineering-floor concern.
 
 - **Docs-only:** no build or test gate.
 - **Appearance-only, localized UI** (no behavior, binding, build graph, native, dependency, or generated-code change):

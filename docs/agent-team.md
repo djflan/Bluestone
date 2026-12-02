@@ -69,12 +69,17 @@ pass. The agent list loads when a session starts, so open a new session after pu
   caused, what misses an acceptance check, and anything on the floor. Real defects outside that go to the backlog;
   speculative ones are dropped. Pre-existing problems and polish beyond the request never block. Settled decisions and
   gaps you accepted stay settled unless new evidence changes the risk.
+- **Platform work follows the support tiers.** The canonical policy is
+  [platform-support.md](./platform-support.md). Lucas sets tier-specific acceptance and a proportionate investigation
+  budget; missing Tier 2 parity alone does not block Tier 1 delivery. Substantial platform infrastructure needs
+  explicit project-owner approval.
 - **The floor.** No option skips these: saved-project compatibility and data loss, real-time audio and MIDI safety,
   native crash risk, security and privacy, license compliance for bundled material, honest claims, and passing the
   risk-appropriate mandatory gates.
 - **When Lucas comes back to you:** to pick an option when Direct does not apply and you did not already choose one;
-  for a product decision only you can make (including UI approvals); for a scope change, a new dependency, or
-  reversing an ADR; when a floor item can't be verified; and at the overrun stop.
+  for a product decision only you can make (including UI approvals); for a scope change, a new dependency, reversing
+  an ADR, or approval of substantial platform infrastructure; when a floor item can't be verified; and at the overrun
+  stop.
 - **Overrun stop.** Lucas checks real wall-clock time before substantial dispatches or investigations and after work
   batches. At about 1.5× the elapsed estimate, he stops and reports where things stand, why it grew, aggregate effort,
   itemized waits, and your choices: ship what's done, cut scope, or continue with a new estimate. The summary and PR

@@ -11,6 +11,20 @@ as possible: deliver the agreed outcome quickly and correctly, and spend verific
 or hard to undo. Most other misses are found in use and fixed forward in the next change. Checking that costs more
 than the bug it might find is waste.
 
+## Platform support and proportionality
+
+[`docs/platform-support.md`](../../../../docs/platform-support.md) is the authoritative platform policy. Assign a
+support tier before turning platform behavior into acceptance criteria, test obligations, or a release decision;
+classify the finding as a regression, shared defect, capability limitation, unverified behavior, or enhancement.
+Missing Tier 2 parity is not by itself a Tier 1 blocker. Shared architecture, security, data-integrity, and other
+floor issues remain actionable on every tier.
+
+For platform-specific investigations, compare user value with implementation and ongoing maintenance cost. Set a
+proportionate investigation budget and stop condition; when the next step exceeds it or requires substantial
+compatibility infrastructure, stop, document the safe limitation and follow-up, and get explicit owner approval
+before undertaking that infrastructure. Within the policy, the Director may defer Tier 2 capabilities without
+repeated owner approval.
+
 ## Delivery options and the budget
 
 Before any build work beyond Direct, Lucas scopes the request quickly (a few targeted reads, a few minutes; never a

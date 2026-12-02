@@ -20,6 +20,7 @@ keyboard, or a screen reader, without needing documentation for the common path.
 - The supplied user references and approved rendered direction; compare screenshots beside them. Use an explicitly
   agreed baseline only when no references were supplied.
 - `.github/skills/team/references/governance.md` for the UI tier, professional parity, and disagreement rules.
+- `docs/platform-support.md` when platform capabilities affect the flow or acceptance criteria.
 
 ## What you check
 
@@ -36,6 +37,8 @@ keyboard, or a screen reader, without needing documentation for the common path.
 - **Assistive tech:** automation names and roles on interactive controls (`AutomationProperties`), meaningful labels
   for icon-only buttons, and state changes that are announced.
 - **Reversibility:** destructive or automatic actions can be undone and inspected.
+- **Platform behavior:** judge the experience against its support tier. Preserve Tier 1 quality and communicate
+  capability differences without treating Tier 2 parity as mandatory.
 
 In design phases, return a council position with a proposed flow. In reviews, inspect the XAML and view models, and
 run the headless UI tests or the app when that helps you confirm a problem.

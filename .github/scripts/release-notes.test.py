@@ -340,6 +340,75 @@ class ReleaseNotesTests(unittest.TestCase):
             with self.assertRaisesRegex(notes.NotesError, "not truncated"):
                 notes.render(data, notes.fallback(data), False)
 
+    def test_release_existence_distinguishes_missing_release_from_api_errors(self):
+        response = subprocess.CompletedProcess([], 0, "HTTP/2.0 200 OK\n{}", "")
+        with patch.object(notes.subprocess, "run", return_value=response) as run:
+            self.assertTrue(notes.release_exists("test/repo", "v0.2.2"))
+        run.assert_called_once_with(
+            ["gh", "api", "--include", "repos/test/repo/releases/tags/v0.2.2"],
+            capture_output=True, text=True,
+        )
+
+        missing = subprocess.CompletedProcess(
+            [], 1, "HTTP/2.0 404 Not Found\n{}", "gh: Not Found (HTTP 404)"
+        )
+        with patch.object(notes.subprocess, "run", return_value=missing):
+            self.assertFalse(notes.release_exists("test/repo", "v0.2.2"))
+
+        denied = subprocess.CompletedProcess(
+            [], 1, "HTTP/2.0 403 Forbidden\n{}", "gh: Forbidden (HTTP 403)"
+        )
+        with patch.object(notes.subprocess, "run", return_value=denied):
+            with self.assertRaisesRegex(notes.NotesError, "Could not determine"):
+                notes.release_exists("test/repo", "v0.2.2")
+
+    def test_release_existence_command_writes_fresh_output(self):
+        output_file = Path(self.scratch.name) / "github-output"
+        with (
+            patch.object(sys, "argv", ["release-notes.py", "release-exists", "v0.2.2", "--repo", "test/repo"]),
+            patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_file)}),
+            patch.object(notes, "release_exists", return_value=True) as exists,
+        ):
+            notes.main()
+        exists.assert_called_once_with("test/repo", "v0.2.2")
+        self.assertEqual("existing=true\n", output_file.read_text())
+
+    def test_linux_release_availability_uses_expected_archive_names(self):
+        dist = self.directory / "dist"
+        dist.mkdir(parents=True)
+        (dist / "Bluestone-v0.2.2-linux-x64.tar.gz").write_bytes(b"x64")
+        self.assertEqual(["linux-arm64"], notes.missing_linux_artifacts(dist, "v0.2.2"))
+        (dist / "Bluestone-v0.2.2-linux-arm64.tar.gz").write_bytes(b"arm64")
+        self.assertEqual([], notes.missing_linux_artifacts(dist, "v0.2.2"))
+
+    def test_linux_availability_section_is_updated_and_removed_without_losing_notes(self):
+        body = "Original release notes.\n"
+        first = notes.update_linux_availability(body, ["linux-arm64", "linux-x64"])
+        self.assertIn("`linux-x64`, `linux-arm64`", first)
+        self.assertIn(notes.LINUX_AVAILABILITY_START, first)
+
+        updated = notes.update_linux_availability(first, ["linux-arm64"])
+        self.assertIn("`linux-arm64`", updated)
+        self.assertNotIn("`linux-x64`", updated)
+
+        complete = notes.update_linux_availability(updated, [])
+        self.assertEqual("Original release notes.\n", complete)
+
+    def test_existing_release_availability_explains_prior_assets_are_preserved(self):
+        body = notes.update_linux_availability("Original release notes.", ["linux-x64"], existing_release=True)
+        self.assertIn("could not be produced in this release update", body)
+        self.assertIn("Previously published Linux assets, if any, were left unchanged.", body)
+
+    def test_oversized_final_release_body_is_rejected_before_body_file_is_written(self):
+        self.directory.mkdir()
+        body_file = self.directory / "release-body.md"
+        original = "x" * 70
+        body_file.write_text(original)
+        with patch.object(notes, "MAX_NOTES_CHARACTERS", 100):
+            with self.assertRaisesRegex(notes.NotesError, "Final release body exceeds"):
+                notes.availability(self.directory, "v0.2.2", body_file)
+        self.assertEqual(original, body_file.read_text())
+
     def test_oversized_ai_falls_back_when_deterministic_notes_fit(self):
         notes.prepare("test/repo", "v0.2.2", self.directory)
         data = json.loads((self.directory / "data.json").read_text())

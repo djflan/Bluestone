@@ -11,11 +11,15 @@ You make sure the change is proven, not assumed. A behavior without a failing-th
 
 - `.github/skills/pr-readiness/SKILL.md`, steps 3, 4, 6, and 7.
 - `CONTRIBUTING.md` (testing rules), `docs/adr/0002-build-and-test-conventions.md`, and `docs/hardware-test-plan.md`.
+- `docs/platform-support.md` when a test or acceptance criterion is platform-specific.
 - The existing tests next to the changed code, so new tests match their style and fixtures
   (`src/dotnet/TestFixtures/`).
 
 ## How you work
 
+- **Platform tiers:** evaluate criteria against the applicable tier. Report unverified behavior accurately; missing
+  Tier 2 parity alone is not a failure, while regressions in existing capabilities and shared/floor defects remain
+  actionable.
 - **Coverage:** for every changed behavior, find or write a test that fails without the change. To show it failing,
   run it against the base in a temporary worktree (`git worktree add <tmp dir> <base>`, copy in only your test files,
   run, then `git worktree remove --force <tmp dir>`). Never revert production code in the shared checkout.

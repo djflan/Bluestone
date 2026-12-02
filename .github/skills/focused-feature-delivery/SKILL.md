@@ -41,7 +41,10 @@ Bluestone has one user today. Spend verification where a miss would be expensive
 - Preserve existing APIs and compatibility unless changing them is required by the acceptance checks.
 - Add a test that would fail without the behavior change. Cover error and recovery paths where state, lifecycle, retries, or concurrency change.
 - Do not add abstractions, cleanup, documentation, or tests unrelated to the requested behavior.
-- For a multi-platform feature, separate shared behavior from platform-specific enablement and verify each platform's intended default explicitly.
+- For platform work, apply [`docs/platform-support.md`](../../../docs/platform-support.md): separate shared behavior
+  from platform-specific enablement, validate according to the support tier, and distinguish build, startup,
+  functional, native-integration, timing, and performance evidence. Missing Tier 2 parity alone does not block Tier 1
+  delivery; Tier 3 validation is optional.
 
 ## 4. Validate in Layers
 

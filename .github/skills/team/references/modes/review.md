@@ -52,6 +52,9 @@ Keep rejected findings out of the report, but count them.
 
 Rate each confirmed finding by whether this change caused it, and whether a miss is expensive or hard to undo
 (`governance.md`, "Decision authority"). Pre-existing and low-cost findings are reported as backlog, not blockers.
+For platform findings, apply [`docs/platform-support.md`](../../../../../docs/platform-support.md): missing Tier 2
+parity is not by itself a defect, but real regressions, shared architectural defects, and floor issues remain
+actionable on every tier.
 
 UI evidence and approvals required by the recorded tier are BLOCKING gates. Directional UI needs its alternatives,
 user pick, comparisons, and final approval; material UI needs its proposal, comparisons, and final approval; routine
