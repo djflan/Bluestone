@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
@@ -97,12 +98,33 @@ public sealed class WorkspaceShowcaseTests
             var button = deviceView.GetVisualDescendants().OfType<Button>()
                 .Single(control => control.Classes.Contains("tiny") && AutomationProperties.GetName(control) == name);
             button.IsVisible = true;
+            button.IsEnabled = true;
             app.Settle();
             var lamp = Assert.Single(button.GetVisualDescendants().OfType<LedFade>());
             Assert.IsType<PathIcon>(Assert.Single(lamp.Children));
 
             var plate = Assert.Single(button.GetVisualDescendants().OfType<Border>(), border => border.Classes.Contains("hitPlate"));
             Assert.Contains(lamp, plate.GetVisualDescendants());
+            void AssertPlateTransparent() =>
+                Assert.Equal(Colors.Transparent, Assert.IsAssignableFrom<ISolidColorBrush>(plate.Background).Color);
+
+            AssertPlateTransparent();
+            var at = app.InWindow(button, new Point(button.Bounds.Width / 2, button.Bounds.Height / 2));
+            app.Window.MouseMove(at);
+            app.Settle();
+            AssertPlateTransparent();
+            app.Window.MouseDown(at, MouseButton.Left);
+            app.Settle();
+            AssertPlateTransparent();
+            app.Window.MouseUp(at, MouseButton.Left);
+            app.Settle();
+            AssertPlateTransparent();
+            if (button is Avalonia.Controls.Primitives.ToggleButton toggle)
+            {
+                toggle.IsChecked = true;
+                app.Settle();
+                AssertPlateTransparent();
+            }
         }
     });
 

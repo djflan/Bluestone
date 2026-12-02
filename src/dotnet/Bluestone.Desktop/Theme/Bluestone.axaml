@@ -2590,8 +2590,7 @@
   <!--
     The footer's editor keys keep their tiny plates and glyphs but pad their targets out to the hit-target floor. The
     negative margin lets the taller target overhang the footer by a pixel instead of making the footer (and the card)
-    taller. The key's own background stays transparent (still hit) at every state; the hover, pressed and checked fill
-    moves to the 18 px plate inside it (Border.hitPlate), so the visible key is the size it always was.
+    taller. The 18 px hit plate stays transparent at every state; the 24 px button remains the full hit target.
   -->
   <Style Selector="Grid.deviceFooter Button.tool.tiny, Grid.deviceFooter ToggleButton.tool.tiny">
     <Setter Property="Width" Value="{StaticResource Size.HitTarget}" />
@@ -2609,15 +2608,6 @@
     <Setter Property="Height" Value="{StaticResource Size.ToolTiny}" />
     <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}" />
     <Setter Property="Background" Value="Transparent" />
-  </Style>
-  <Style Selector="Grid.deviceFooter Button.tool.tiny:pointerover Border.hitPlate, Grid.deviceFooter ToggleButton.tool.tiny:pointerover Border.hitPlate">
-    <Setter Property="Background" Value="{StaticResource State.Hover}" />
-  </Style>
-  <Style Selector="Grid.deviceFooter Button.tool.tiny:pressed Border.hitPlate, Grid.deviceFooter ToggleButton.tool.tiny:pressed Border.hitPlate">
-    <Setter Property="Background" Value="{StaticResource State.Pressed}" />
-  </Style>
-  <Style Selector="Grid.deviceFooter ToggleButton.tool.tiny:checked Border.hitPlate">
-    <Setter Property="Background" Value="{StaticResource State.SelectedSubtle}" />
   </Style>
   <Style Selector="Grid.deviceFooter Button.tool.tiny:disabled Border.hitPlate">
     <Setter Property="Background" Value="Transparent" />
