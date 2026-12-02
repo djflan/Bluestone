@@ -411,9 +411,11 @@
                             <!-- The open editor window: pinned (when editors follow the selection), and global keyboard MIDI. -->
                             <ToggleButton Classes="tool tiny glyph" IsChecked="{Binding IsEditorPinned, Mode=OneWay}" Command="{Binding ToggleEditorPinnedCommand}"
                                           IsVisible="{Binding CanPinEditor}" ToolTip.Tip="{Binding PinTip}" AutomationProperties.Name="Pin plugin editor">
-                              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
-                                <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Pin}" /></Border>
-                              </controls:LedFade>
+                              <Border Classes="hitPlate">
+                                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Pin}" />
+                                </controls:LedFade>
+                              </Border>
                             </ToggleButton>
                             <ToggleButton Classes="tool tiny glyph" IsChecked="{Binding EditorKeysToBluestone, Mode=OneWay}" Command="{Binding ToggleEditorKeysCommand}"
                                           IsVisible="{Binding IsEditorOpen}" IsEnabled="{Binding CanRouteEditorKeys}"
@@ -425,15 +427,19 @@
                                   <TextBlock Text="Caps Lock on/off sets MIDI on/off. Click to toggle until the next observed Caps Lock change." TextWrapping="Wrap" />
                                 </StackPanel>
                               </ToolTip.Tip>
-                              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
-                                <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" /></Border>
-                              </controls:LedFade>
+                              <Border Classes="hitPlate">
+                                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" />
+                                </controls:LedFade>
+                              </Border>
                             </ToggleButton>
                             <Button Classes="tool tiny glyph" Classes.editorHidden="{Binding IsEditorHidden}" Command="{Binding OpenEditorCommand}" IsVisible="{Binding CanOpenEditor}"
                                     ToolTip.Tip="Open the plugin's editor (or bring it forward)" AutomationProperties.Name="Open plugin editor">
-                              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
-                                <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Editor}" /></Border>
-                              </controls:LedFade>
+                              <Border Classes="hitPlate">
+                                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Editor}" />
+                                </controls:LedFade>
+                              </Border>
                             </Button>
                           </StackPanel>
                         </Grid>
