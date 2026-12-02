@@ -356,6 +356,24 @@ def missing_linux_artifacts(directory: Path, tag: str) -> list[str]:
     ]
 
 
+def release_exists(repo: str, tag: str) -> bool:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise NotesError("Repository must be in owner/name format.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag) or tag in (".", ".."):
+        raise NotesError("Release tag contains unsupported path characters.")
+
+    result = subprocess.run(
+        ["gh", "api", "--include", f"repos/{repo}/releases/tags/{tag}"],
+        capture_output=True, text=True,
+    )
+    if result.returncode == 0:
+        return True
+    if re.search(r"^HTTP/[0-9.]+ 404 Not Found$", result.stdout, re.MULTILINE):
+        return False
+    detail = result.stderr.strip() or result.stdout.strip()
+    raise NotesError(f"Could not determine whether release {tag} exists: {detail}")
+
+
 def update_linux_availability(body: str, missing: list[str], existing_release: bool = False) -> str:
     if set(missing) - set(LINUX_RIDS):
         raise NotesError("Unknown Linux release artifact architecture.")
@@ -452,14 +470,17 @@ def compose(directory: Path, repair: bool = False) -> None:
 def availability(directory: Path, tag: str, body_file: Path, existing_release: bool = False) -> None:
     body = body_file.read_text(encoding="utf-8")
     missing = missing_linux_artifacts(directory, tag)
-    body_file.write_text(update_linux_availability(body, missing, existing_release), encoding="utf-8")
+    updated_body = update_linux_availability(body, missing, existing_release)
+    if len(updated_body) > MAX_NOTES_CHARACTERS:
+        raise NotesError("Final release body exceeds GitHub's 125,000-character limit.")
+    body_file.write_text(updated_body, encoding="utf-8")
     status = ", ".join(missing) if missing else "all expected Linux artifacts are available"
     print(f"Linux release availability for {tag}: {status}.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare", "compose", "availability"))
+    parser.add_argument("mode", choices=("prepare", "compose", "availability", "release-exists"))
     parser.add_argument("tag", nargs="?")
     parser.add_argument("--repo", default=os.environ.get("GH_REPO"))
     parser.add_argument("--directory", type=Path, default=Path("."))
@@ -469,7 +490,14 @@ def main() -> None:
     parser.add_argument("--regenerate", action="store_true", help="Explicitly prepare new notes for an already released tag.")
     args = parser.parse_args()
     try:
-        if args.mode == "prepare":
+        if args.mode == "release-exists":
+            if args.repair or args.body_file or args.existing_release or args.regenerate:
+                parser.error("release-exists accepts only a tag and optional --repo")
+            if not args.tag:
+                parser.error("release-exists requires a tag")
+            repo = args.repo or command("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+            output("existing", str(release_exists(repo, args.tag)).lower())
+        elif args.mode == "prepare":
             if args.repair or args.body_file or args.existing_release:
                 parser.error("--repair is only valid with compose; body availability options are only valid with availability")
             if not args.tag:

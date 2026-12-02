@@ -316,12 +316,15 @@ jobs:
       KIND: ${{ needs.tag.outputs.release }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      EXISTING: ${{ needs.notes.outputs.existing }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
+
+      - name: Refresh release existence
+        id: release
+        run: python3 .github/scripts/release-notes.py release-exists "$TAG"
 
       - uses: actions/download-artifact@v8
         with:
@@ -330,12 +333,14 @@ jobs:
           path: dist
 
       - uses: actions/download-artifact@v8
-        if: needs.notes.outputs.existing == 'false'
+        if: steps.release.outputs.existing == 'false'
         with:
           name: release-notes-${{ needs.tag.outputs.tag }}
           path: notes
 
       - name: Prepare release body with Linux artifact availability
+        env:
+          EXISTING: ${{ steps.release.outputs.existing }}
         run: |
           set -euo pipefail
           body="$RUNNER_TEMP/release-body.md"
@@ -352,6 +357,8 @@ jobs:
           python3 .github/scripts/release-notes.py "${args[@]}"
 
       - name: Create or update the release
+        env:
+          EXISTING: ${{ steps.release.outputs.existing }}
         run: |
           set -euo pipefail
           ls -l dist
