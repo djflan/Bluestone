@@ -9,7 +9,8 @@ with `git worktree remove --force <tmp dir>`.
 
 1. Fetch the issue if one is given (`gh issue view <n> --comments`).
 2. Pull out: the expected behavior, the actual behavior, the platform, the devices or plugins involved, the version,
-   and the steps.
+   and the steps. Identify the support tier and distinguish a regression in an existing capability from an
+   unimplemented or unverified capability, using [`docs/platform-support.md`](../../../../../docs/platform-support.md).
 3. Name what's missing. If the report can't be acted on without it, list the exact questions to ask the reporter and
    still produce the best plan the evidence allows.
 
@@ -32,7 +33,7 @@ Root cause: <confirmed | likely | unknown> — <evidence with path:line>
 Outcome: <observable fix>
 Acceptance checks: <2–5, including the test that fails today>
 Scope: <files and areas> · Out of scope: <list>
-Risks: <lifecycle, timing, platform, compatibility>
+Risks: <lifecycle, timing, platform tier and capability classification, compatibility>
 Options: <2–3 options per governance.md: includes, skips and risk, team, elapsed delivery estimate, aggregate effort,
 and user/CI waits>
 Recommended: <option and why>

@@ -228,9 +228,11 @@ Ordering that must be preserved: plan events sort by `(tick, EventPhase, source 
 
 This is the backlog captured before ADR 0041 redefined the product direction. It remains useful as an inventory of
 known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) for execution order and acceptance gates.
+The [platform support policy](platform-support.md) is authoritative for Tier 2 Linux commitments and its linked
+follow-ups.
 
 1. **Audio engine:** importing audio files as clips (today they come only from project files), audio input and recording, compressed formats (FLAC, MP3, Ogg), send and fader automation,
-   real-device timing and recovery verification on Windows and Linux. Native Linux ALSA, engine and plugin-worker timing checks remain open in [issue 117](https://github.com/djflan/Bluestone/issues/117); WSL2 results are not hardware evidence.
+   real-device timing and recovery verification on Windows.
    The Windows reference-plugin pipeline has missed the zero-miss target at 64 frames even without app pressure, and
    intermittently at 128 frames under simulated app pressure; investigate on a controlled machine in
    [#155](https://github.com/djflan/Bluestone/issues/155). The 64-frame gap was already recorded in the
@@ -240,19 +242,26 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
    (today it is logged to standard error and that instance's notifications stop). The full list is in
    [plugin-hosting.md](plugin-hosting.md#not-done). The existing custom-drawn editor-header buttons still need
    keyboard and screen-reader access; the matching device-panel controls and global keyboard MIDI transport control
-   are accessible ([ADR 0048](adr/0048-plugin-editor-window-header.md)). Safe keyboard input and Caps Lock observation inside X11/XWayland
-   editors remain open in [#152](https://github.com/djflan/Bluestone/issues/152); native Wayland editor hosting is
-   tracked in [#151](https://github.com/djflan/Bluestone/issues/151), and safe Linux editor-close focus restoration
-   in [#153](https://github.com/djflan/Bluestone/issues/153). Linux desktop notes pressed during a pending Caps Lock
-   state read are reported and discarded rather than recorded with incorrect timing; an event-time Caps observation
-   is needed to preserve them.
-3. **Interaction polish follow-ups**
+   are accessible ([ADR 0048](adr/0048-plugin-editor-window-header.md)). Linux editor hosting, focus, and keyboard
+   input limitations remain deferred; see the [platform support policy](platform-support.md#current-linux-follow-ups)
+   for the tracked follow-ups and technical details.
+3. **Tier 2 Linux validation:** proportionate compatibility checks on Ubuntu 24.04 LTS with GNOME Wayland and
+   XWayland, including native ALSA device, MIDI, and timing evidence on x86-64 and AArch64 where available. The
+   default PipeWire route is not yet qualified; editor, input, and reduced-motion follow-ups remain listed in the
+   [platform support policy](platform-support.md#current-linux-follow-ups). These are best-effort and are not routine
+   Tier 1 release gates.
+4. **Linux release packaging:** release-job decoupling is delivered: a Linux artifact build failure does not block
+   release publishing, and omitted Linux artifacts are reported. A bounded startup smoke check of a Linux package
+   on the Ubuntu 24.04 GNOME Wayland + XWayland reference environment remains a possible follow-up; it is not
+   implemented here and would establish startup only, not native hardware, default PipeWire, timing, or performance
+   compatibility.
+5. **Interaction polish follow-ups**
    ([deferred work](worklogs/bitwig-interaction-polish.md#deferred-work)): Windows key routing on non-US layouts,
    arranger loops shorter than one audio block, ghost repeats in the piano roll, audio repeat markers under tempo
    changes, per-clip loop crossfades, and remembered editor geometry.
-4. **Groups:** drag and drop into a group; a folded group's lane summarizing its members' clips.
-5. **Out of scope by decision 27:** MIDI 2.0/UMP, MPE, visual node-graph editing, feedback routing.
-6. **Device-centric workspace (ADR 0036, 0037), next steps:** live input fanning out to every instrument of a
+6. **Groups:** drag and drop into a group; a folded group's lane summarizing its members' clips.
+7. **Out of scope by decision 27:** MIDI 2.0/UMP, MPE, visual node-graph editing, feedback routing.
+8. **Device-centric workspace (ADR 0036, 0037), next steps:** live input fanning out to every instrument of a
    layered chain; plugin preset browsing and remote-parameter pages in the compact plugin panel (the host protocol
    exposes neither yet); a stable per-note ID in the domain for expressive notes; container devices with child-chain
    slots shown inline in the Device View; declarative third-party panel layouts and optional custom Avalonia editors;
@@ -493,8 +502,5 @@ known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) f
     - **Not verified:** Windows (ANGLE) and Linux rendering of the shaders; non-Retina displays; re-bake when the
       splash moves between displays. The raw-color lint cannot see SkSL or `SKColor` literals, so keeping brand
       colors in `Brand/F7Art.cs` relies on review.
-20. **Linux reduced-motion preference detection:** the LED fade and warm-up application switches do not currently
-    follow the desktop's system preference on Linux. Cross-desktop support is tracked in
-    [#156](https://github.com/djflan/Bluestone/issues/156).
-21. **Design-language follow-ups:** comparing ruler numerals in `Font.Ui` and `Font.Mono` remains deferred; they
+20. **Design-language follow-ups:** comparing ruler numerals in `Font.Ui` and `Font.Mono` remains deferred; they
     continue to use `Font.Ui`. This style-guide pass did not include a broader screen-reader audit.

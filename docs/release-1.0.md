@@ -8,7 +8,7 @@ It is not a promise that every detail is already designed. Where a slice identif
 
 A musician can add a hardware or software instrument, record MIDI and audio, edit the performance, monitor it with correct latency, mix it, and export the finished result without constructing a signal graph or leaving Bluestone.
 
-Release 1.0 is ready when this workflow is dependable, understandable, recoverable, and verified on every platform Bluestone claims to support.
+Release 1.0 is ready when this workflow is dependable, understandable, recoverable, and verified on Tier 1 platforms. Tier 2 Linux behavior and limitations are documented in proportion to the [platform support policy](platform-support.md); that policy does not require feature parity or make every Linux path a release gate.
 
 ## Read before starting a slice
 
@@ -106,7 +106,7 @@ to a branch, pull request, or worklog; “Complete” must link to the final han
 
 Some work that predates this plan feeds the slices below. None of it meets a slice's acceptance scenarios, so the statuses above are unchanged. Start from this work rather than rebuilding it.
 
-- **Slice 0:** [ADR 0043](adr/0043-timing-targets-and-measurement.md) sets timing targets for MIDI, live input, and the audio stream, with macOS measurements. [ADR 0044](adr/0044-engine-process.md) and [ADR 0047](adr/0047-windows-precise-wait-and-measurements.md) record engine and Windows software-loopback results. The probes are in [Bluestone.Benchmarks](../src/dotnet/Bluestone.Benchmarks/). The [README](../README.md#platform-status) platform table is the starting point for the support matrix. There is no acceptance project, visual-review matrix, or project-format policy yet.
+- **Slice 0:** [ADR 0043](adr/0043-timing-targets-and-measurement.md) sets timing targets for MIDI, live input, and the audio stream, with macOS measurements. [ADR 0044](adr/0044-engine-process.md) and [ADR 0047](adr/0047-windows-precise-wait-and-measurements.md) record engine and Windows software-loopback results. The probes are in [Bluestone.Benchmarks](../src/dotnet/Bluestone.Benchmarks/). The [platform support policy](platform-support.md) defines commitments; the [README](../README.md#platform-status) summarizes current evidence. The feature-path matrix in this plan records release evidence without redefining platform tiers. There is no acceptance project, visual-review matrix, or project-format policy yet.
 - **Slice 1:** Track roles, mixer channels, sends, groups, and default master routing exist ([ADRs 0021](adr/0021-track-roles.md), [0023](adr/0023-signal-routing-model.md), [0030](adr/0030-group-tracks.md), [0038](adr/0038-daw-first-tracks-and-settings.md)); the slice's ownership ADR consolidates and amends them rather than starting from nothing.
 - **Slice 2:** The native audio crate can capture from an input device, but only the loopback probes and device tests use it. Nothing in the application selects or monitors an audio input.
 - **Slice 3:** MIDI recording, punch, and loop takes exist ([ADR 0017](adr/0017-recording-and-note-editing.md)). Audio recording does not.
@@ -124,7 +124,7 @@ Contributors know exactly what 1.0 supports and how timing, latency, reliability
 
 ### Deliver
 
-- A support matrix for macOS, Windows, and Linux covering audio input/output, MIDI input/output, plugin formats and editors, hardware timing, and release packaging. Mark each path **supported**, **experimental**, or **not in 1.0**.
+- A feature-evidence matrix for macOS, Windows, and Linux covering audio input/output, MIDI input/output, plugin formats and editors, hardware timing, and release packaging. Mark each path **supported**, **experimental**, or **not in 1.0**; these labels describe individual feature paths and evidence, not the environment's platform support tier.
 - Measured baseline reports for currently implemented playback jitter, audio callback stability, live-input latency, and plugin-delay-compensation paths. Record an unavailable path as unsupported or not yet implemented instead of adding production behavior in this slice.
 - Measurement protocols and proposed tolerances for recording placement and offline export equivalence. State the fixture, device, buffer, rate, run length, load, sample count, percentile, and expected report format; Slices 3 and 6 respectively must supply the first executable evidence before they can complete.
 - Approved tolerances for each currently measurable path. Do not reduce timing to one unexplained average. Approve the recording-placement and export tolerances no later than the decision gate of their owning slice. [ADR 0043](adr/0043-timing-targets-and-measurement.md) sets the starting targets for MIDI, live input, and the audio stream, and the probes that judge them.
@@ -493,19 +493,19 @@ An early adopter can become a 1.0 user without losing work, relearning the produ
 
 ### Deliver
 
-- End-to-end runs of the canonical acceptance project on every supported platform.
+- End-to-end runs of the canonical acceptance project on Tier 1 platforms; document Tier 2 Linux behavior and limits according to the [platform support policy](platform-support.md), without treating them as Tier 1 coverage.
 - Long-session soak tests, repeated device loss/recovery, plugin crash loops, save/reopen cycles, and low-disk simulations.
 - Project migration from every supported format with frozen playback/export equivalence where possible.
 - Installer/archive, signing or clearly documented unsigned behavior, first-run defaults, crash reporting policy, and release notes.
 - A complete audit of user-visible terminology, empty states, warnings, errors, keyboard behavior, accessibility, scaling, and visual cohesion.
-- A public support matrix listing verified hardware, experimental paths, and known limitations.
+- A public feature-evidence matrix listing verified hardware, experimental paths, and known limitations, distinct from the canonical platform tiers in [platform-support.md](platform-support.md).
 - A documentation pass that makes the README, user workflows, roadmap, architecture, and troubleshooting agree.
 
 ### Release gates
 
 Release 1.0 does not ship until:
 
-- every supported path has named automated and physical evidence;
+- every Tier 1 release-blocking path has named evidence; Tier 2 Linux claims are backed by the stated evidence or qualified by documented limitations, with native hardware evidence required for Linux timing and performance claims;
 - all release-blocking timing and placement thresholds pass;
 - no known issue can silently lose or misplace project media or musical events;
 - mix and stem export are repeatable and qualified hardware paths have a complete capture workflow;

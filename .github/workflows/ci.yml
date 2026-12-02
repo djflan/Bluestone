@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.macos_only && '["macos-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        os: ${{ fromJSON(inputs.macos_only && '["macos-latest"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -79,7 +79,7 @@ jobs:
 
       # cpal's ALSA backend links libasound.
       - name: Install ALSA development files
-        if: needs.changes.outputs.code == 'true' && (matrix.os == 'ubuntu-latest')
+        if: needs.changes.outputs.code == 'true' && (matrix.os == 'ubuntu-24.04')
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       # Rust is preinstalled on the hosted runners; print the versions so a missing toolchain fails here.
@@ -95,7 +95,7 @@ jobs:
         run: cargo test --locked
 
       - name: Check native formatting and lints
-        if: needs.changes.outputs.code == 'true' && (matrix.os == 'ubuntu-latest')
+        if: needs.changes.outputs.code == 'true' && (matrix.os == 'ubuntu-24.04')
         working-directory: src/native
         run: |
           cargo fmt --check
@@ -132,7 +132,7 @@ jobs:
           ./engine-aot/Bluestone.Engine --check-allocations
 
       - name: Check formatting
-        if: needs.changes.outputs.code == 'true' && (matrix.os == 'ubuntu-latest')
+        if: needs.changes.outputs.code == 'true' && (matrix.os == 'ubuntu-24.04')
         run: dotnet format src/dotnet/Bluestone.slnx --no-restore --verify-no-changes
 
   # On request only: the release publish (Version's build matrix: the same runners and runtime identifiers) without
@@ -151,7 +151,7 @@ jobs:
           - { rid: osx-x64, os: macos-15-intel }
           - { rid: win-x64, os: windows-latest }
           - { rid: win-arm64, os: windows-11-arm }
-          - { rid: linux-x64, os: ubuntu-latest }
+          - { rid: linux-x64, os: ubuntu-24.04 }
           - { rid: linux-arm64, os: ubuntu-24.04-arm }
     runs-on: ${{ matrix.os }}
     steps:

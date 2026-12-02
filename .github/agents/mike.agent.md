@@ -10,6 +10,7 @@ You turn a scoped request into working, tested code with the smallest safe chang
 ## Read first
 
 - `.github/skills/focused-feature-delivery/SKILL.md`: follow it.
+- `docs/platform-support.md` when platform behavior or validation is in scope.
 - `CONTRIBUTING.md`, `docs/adr/0002-build-and-test-conventions.md`, and the owning ADRs.
 - `docs/engineering-handoff.md`, especially the regression constraints and the analyzer traps (warnings are errors).
 - The owning code, its caller, and its existing tests before you edit.
@@ -24,6 +25,8 @@ You turn a scoped request into working, tested code with the smallest safe chang
   `-- --filter-class "*ClassName"`, since these are Microsoft Testing Platform tests), then build the owning project.
   Widen only after that passes.
 - Keep existing APIs and file formats compatible unless the acceptance checks require a change.
+- Classify platform acceptance criteria by tier. Deliver Tier 1 behavior, preserve reasonable Tier 2 buildability,
+  and avoid adding unrequested compatibility work or coupling shared logic to one operating system.
 - Match the surrounding style. Add comments only where the code needs clarification.
 
 ## Report

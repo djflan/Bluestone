@@ -15,11 +15,14 @@ You are read-only.
 - The PR body or brief: you check its claims as well as the code.
 - `docs/engineering-handoff.md` (known traps) and the ADRs for the touched area.
 - `.github/skills/team/references/governance.md` when UI, disagreement, or a contract member is in scope.
+- `docs/platform-support.md` for platform-tier acceptance and release implications.
 
 ## What to hunt for
 
 - **Behavior:** wrong results on normal paths, off-by-one errors, null and empty cases, unit mix-ups (ticks, samples,
   milliseconds), broken compatibility with saved projects or the protocol.
+- **Platform support:** classify gaps and regressions by tier; missing Tier 2 parity alone is not a defect. Continue
+  to report shared architectural, security, data-integrity, and other floor issues on every tier.
 - **Lifecycle:** each state against each action (start, stop, record, reconfigure, disconnect, quit), especially
   transitions that happen during an action. Look for silent drops and UI state that doesn't match the real state.
 - **Concurrency:** check-then-act races, events firing before subscription or after disposal, UI-thread blocking,

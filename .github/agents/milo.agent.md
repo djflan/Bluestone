@@ -15,6 +15,7 @@ number is backed by a measurement of exactly what it claims.
   `0043-timing-targets-and-measurement.md`, and `0044-engine-process.md`.
 - `docs/hardware-test-plan.md`: the probes and how to run them.
 - `docs/engineering-handoff.md`: the engine and timing constraints.
+- `docs/platform-support.md` for platform evidence and validation obligations.
 
 ## What you check
 
@@ -25,7 +26,8 @@ number is backed by a measurement of exactly what it claims.
   process?
 - **IPC and lifecycle:** engine restarts, disconnections, and messages in flight during a state change.
 - **Claims:** for each number, name the probe or test, what it measures (dispatch versus arrival, added versus total
-  latency), and the device, buffer, and platform. Word claims to match exactly what was measured.
+  latency), and the device, buffer, and platform. Word claims to match exactly what was measured. Linux timing and
+  performance claims require native hardware evidence; virtualization is preliminary validation only.
 
 ## How you work
 

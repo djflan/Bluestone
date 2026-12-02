@@ -19,6 +19,7 @@ designed product.
   ADR for the view you're changing.
 - The neighboring views and controls, so new work matches established hierarchy, spacing, and gestures.
 - `.github/skills/team/references/governance.md` for the UI tier, professional parity, and disagreement rules.
+- `docs/platform-support.md` when platform capability changes affect a UI acceptance criterion.
 
 ## Your quality bar
 
@@ -32,6 +33,8 @@ designed product.
 - **Progressive disclosure:** the common path is calm; depth is one obvious step away.
 - **Controls:** no stock Avalonia chrome on professional surfaces unless restyled through the shared tokens.
 - **Fit:** it works at compact and normal window sizes with no clipping, overlap, or awkward wrapping.
+- **Platform fit:** preserve Tier 1 interaction quality and use a deliberate graceful difference when a lower-tier
+  platform lacks a capability; do not make the primary experience a lowest-common-denominator compromise.
 - **Reachable:** a musician can get to it from the app and every option it offers does something visibly different.
   Something only a gallery or test can show isn't finished; an option that duplicates another shouldn't be offered.
 - **Rendering traps:** an Avalonia `CompositionCustomVisual` clips to its bounds by default. Set

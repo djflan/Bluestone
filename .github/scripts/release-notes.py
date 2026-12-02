@@ -20,6 +20,9 @@ SECTIONS = {
     "limitations": "Known limitations",
     "maintenance": "Maintenance",
 }
+LINUX_RIDS = ("linux-x64", "linux-arm64")
+LINUX_AVAILABILITY_START = "<!-- bluestone-linux-availability:start -->"
+LINUX_AVAILABILITY_END = "<!-- bluestone-linux-availability:end -->"
 MAX_PROMPT_BYTES = 150_000
 MAX_NOTES_CHARACTERS = 125_000
 PROMPT = """Write release notes for Bluestone using only the evidence below.
@@ -344,6 +347,56 @@ def render(data: dict, prose: dict[str, list[Bullet]], generated: bool) -> str:
     return notes
 
 
+def missing_linux_artifacts(directory: Path, tag: str) -> list[str]:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag) or tag in (".", ".."):
+        raise NotesError("Release tag contains unsupported path characters.")
+    return [
+        rid for rid in LINUX_RIDS
+        if not (directory / f"Bluestone-{tag}-{rid}.tar.gz").is_file()
+    ]
+
+
+def update_linux_availability(body: str, missing: list[str], existing_release: bool = False) -> str:
+    if set(missing) - set(LINUX_RIDS):
+        raise NotesError("Unknown Linux release artifact architecture.")
+    if len(missing) != len(set(missing)):
+        raise NotesError("Duplicate Linux release artifact architecture.")
+
+    start = body.find(LINUX_AVAILABILITY_START)
+    end = body.find(LINUX_AVAILABILITY_END)
+    if (start == -1) != (end == -1) or (start != -1 and end < start):
+        raise NotesError("Existing Linux availability section is malformed.")
+    if start != -1:
+        if body.find(LINUX_AVAILABILITY_START, start + 1) != -1 or body.find(
+            LINUX_AVAILABILITY_END, end + 1
+        ) != -1:
+            raise NotesError("Existing Linux availability section is duplicated.")
+        before = body[:start].rstrip()
+        after = body[end + len(LINUX_AVAILABILITY_END):].strip()
+        body = "\n\n".join(part for part in (before, after) if part)
+
+    if not missing:
+        return body.rstrip() + ("\n" if body.strip() else "")
+
+    missing = [rid for rid in LINUX_RIDS if rid in missing]
+    archives = ", ".join(f"`{rid}`" for rid in missing)
+    noun = "archive" if len(missing) == 1 else "archives"
+    timing = "in this release update" if existing_release else "for this release"
+    lines = [
+        LINUX_AVAILABILITY_START,
+        "## Experimental Linux artifacts",
+        "",
+        f"The following experimental Linux {noun} could not be produced {timing}: {archives}.",
+        "",
+        "Linux builds remain best effort; this does not block the Tier 1 Windows and macOS release.",
+    ]
+    if existing_release:
+        lines.append("Previously published Linux assets, if any, were left unchanged.")
+    lines.append(LINUX_AVAILABILITY_END)
+    section = "\n".join(lines)
+    return f"{body.rstrip()}\n\n{section}\n" if body.strip() else f"{section}\n"
+
+
 def repair_response(directory: Path, response: str, error: Exception) -> str:
     prompt = (directory / "prompt.txt").read_text(encoding="utf-8")
     prompt += (
@@ -396,27 +449,47 @@ def compose(directory: Path, repair: bool = False) -> None:
     output("narrative", "copilot" if generated else "deterministic")
 
 
+def availability(directory: Path, tag: str, body_file: Path, existing_release: bool = False) -> None:
+    body = body_file.read_text(encoding="utf-8")
+    missing = missing_linux_artifacts(directory, tag)
+    body_file.write_text(update_linux_availability(body, missing, existing_release), encoding="utf-8")
+    status = ", ".join(missing) if missing else "all expected Linux artifacts are available"
+    print(f"Linux release availability for {tag}: {status}.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare", "compose"))
+    parser.add_argument("mode", choices=("prepare", "compose", "availability"))
     parser.add_argument("tag", nargs="?")
     parser.add_argument("--repo", default=os.environ.get("GH_REPO"))
     parser.add_argument("--directory", type=Path, default=Path("."))
+    parser.add_argument("--body-file", type=Path)
+    parser.add_argument("--existing-release", action="store_true")
     parser.add_argument("--repair", action="store_true", help="Allow one bounded Copilot correction during composition.")
     parser.add_argument("--regenerate", action="store_true", help="Explicitly prepare new notes for an already released tag.")
     args = parser.parse_args()
     try:
         if args.mode == "prepare":
-            if args.repair:
-                parser.error("--repair is only valid with compose")
+            if args.repair or args.body_file or args.existing_release:
+                parser.error("--repair is only valid with compose; body availability options are only valid with availability")
             if not args.tag:
                 parser.error("prepare requires a tag")
             repo = args.repo or command("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
             prepare(repo, args.tag, args.directory, args.regenerate)
-        else:
+        elif args.mode == "compose":
             if args.regenerate:
                 parser.error("--regenerate is only valid with prepare")
+            if args.body_file or args.existing_release:
+                parser.error("--body-file and --existing-release are only valid with availability")
             compose(args.directory, args.repair)
+        else:
+            if args.regenerate or args.repair:
+                parser.error("--regenerate and --repair are not valid with availability")
+            if not args.tag:
+                parser.error("availability requires a tag")
+            if not args.body_file:
+                parser.error("availability requires --body-file")
+            availability(args.directory, args.tag, args.body_file, args.existing_release)
     except (NotesError, json.JSONDecodeError, OSError) as error:
         print(f"::error::Release notes: {error}", file=sys.stderr)
         sys.exit(1)

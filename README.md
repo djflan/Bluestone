@@ -8,7 +8,7 @@
   <a href="https://github.com/djflan/Bluestone/releases"><img src="https://img.shields.io/github/v/tag/djflan/Bluestone?sort=semver&label=version&color=4C8DDB" alt="Latest version"></a>
   <a href="https://github.com/djflan/Bluestone/actions/workflows/ci.yml"><img src="https://github.com/djflan/Bluestone/actions/workflows/ci.yml/badge.svg?event=pull_request" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3A4A5E" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-3A4A5E" alt="macOS, Windows, and Linux">
+  <a href="docs/platform-support.md"><img src="https://img.shields.io/badge/platform%20support-tiered-3A4A5E" alt="Platform support policy"></a>
 </h1>
 
 <p align="center"><b>A device-centric digital audio workstation built for tight timing and accuracy.</b></p>
@@ -136,17 +136,19 @@ The clip/scene launcher, full modulation system, large first-party device catalo
 
 ## Platform status
 
+See the [platform support policy](docs/platform-support.md) for the canonical tiers and reference environment. In brief, Windows and macOS are Tier 1; Linux is experimental best effort against Ubuntu 24.04 LTS with GNOME Wayland and XWayland. Its current audio and MIDI integration is ALSA-based; the default PipeWire route is not yet qualified. The evidence below describes only the paths actually exercised, not general platform compatibility.
+
 macOS is the current development platform. Windows x64 has also been built and tested on a native desktop, including software MIDI loopback, WASAPI output, installed plugins, and plugin editors. ASIO was tested only in an explicitly enabled local build and is excluded from standard Windows CI and releases pending licensing. No physical MIDI instrument or external audio interface was connected for those checks. Hosted Windows and Linux CI runners have no audio devices or installed third-party plugins.
 
 | Platform | MIDI | Audio output | Plugins |
 | -------- | ---- | ------------ | ------- |
 | macOS, Apple silicon | Core MIDI output and timestamped input; hardware, IAC, network, and Bluestone virtual ports | Core Audio heard and measured | Installed VST 3 and CLAP plugins tested, including editors |
 | Windows x64, native and CI; ARM64 build | WinMM output and input with SysEx; Windows MIDI Services loopback; computer keyboard input | WASAPI is built in standard Windows builds; ASIO was tested locally at its 960-frame/20 ms driver default but is excluded from standard builds pending licensing; audio not listened to, external RME not connected | Surge XT and Airwindows CLAP processing pass; Pro-Q 3 and Surge XT editors pass lifecycle and workspace tests; no physical MIDI instrument |
-| Linux, x64 in CI | ALSA sequencer output with SysEx and a virtual port; computer keyboard input | ALSA built and automatically tested; not yet heard as part of the current verification record | Bluestone test plugins in CI; third-party editors not physically verified |
+| Linux x64, CI evidence only | ALSA sequencer output with SysEx and a virtual port; computer-keyboard MIDI input in the DAW, not forwarded to X11/XWayland plugin editors | ALSA built and automatically tested; not yet heard as part of the current verification record | Bluestone test plugins in CI; third-party editors not physically verified |
 
-The Release 1.0 work begins by converting this into an explicit supported, experimental, and deferred matrix with measurable timing and latency gates.
+CI, container, and build results do not establish native hardware behavior on the Ubuntu reference environment or on AArch64. Release 1.0 will add feature-path evidence and timing gates without redefining the platform tiers.
 
-Bluestone runs on .NET 11. On x64 (Intel Macs, Windows, Linux) it needs an x86-64-v2 CPU (SSE4.2 and POPCNT). On Windows on Arm, Bluestone requires Armv8.0-A with LSE; Microsoft's own pages disagree on that minimum. Apple silicon and Linux Arm64 requirements are unchanged. See the [.NET 11 migration report](docs/dotnet11-feasibility.md#hardware-requirements-on-net-11).
+Bluestone runs on .NET 11. On x64 (Intel Macs, Windows, Linux) it needs an x86-64-v2 CPU (SSE4.2 and POPCNT). On Windows on Arm, Bluestone requires Armv8.0-A with LSE; Microsoft's own pages disagree on that minimum. For Linux, the .NET 11 `linux-arm64` minimum is Armv8.0-A and its ReadyToRun target is Armv8.0-A + LSE; see the [.NET 11 migration report](docs/dotnet11-feasibility.md#hardware-requirements-on-net-11) for exact runtime and startup requirements. Linux AArch64 remains Tier 2 experimental and has no native hardware validation. These CPU requirements do not imply platform validation; see the [platform support policy](docs/platform-support.md).
 
 Timing targets, the probes that judge them, and current measurements are in [ADR 0043](docs/adr/0043-timing-targets-and-measurement.md). On macOS the real-time work (audio rendered in the device callback, MIDI playback and thru, live input, and the plugin data plane) runs in a separate C# engine process compiled ahead of time with NativeAOT ([ADR 0044](docs/adr/0044-engine-process.md)). Measured on .NET 10 on an Apple silicon Mac at 128 frames (2.7 ms) (see the [ADR 0043 runtime note](docs/adr/0043-timing-targets-and-measurement.md#runtime-note-net-11-2026-11-24)), with the application process collecting garbage hundreds of times a minute, the engine:
 - had no xruns;

@@ -8,6 +8,12 @@ repeat the timing and recovery checks with a second manufacturer and interface. 
 more specific equipment. Record the date, operating system and version, interface, audio device, instrument, firmware,
 connection path, plugins, and results for each run.
 
+Follow the [platform support policy](platform-support.md) when interpreting results. Routine platform validation
+focuses on Tier 1 Windows and macOS. Linux checks are experimental, best effort, and use Ubuntu 24.04 LTS with
+GNOME Wayland and XWayland as the reference environment. The Linux integration is ALSA-based; the default PipeWire
+route is not yet qualified. Record the actual architecture, display session, audio route, and devices used; a build,
+CI run, or container result is not native hardware validation.
+
 > Bluestone is independent and is not affiliated with, authorized, sponsored, or endorsed by the manufacturers or
 > standards owners named in this plan. Names identify what was tested; see [TRADEMARKS.md](../TRADEMARKS.md).
 
@@ -57,7 +63,7 @@ system default output and leave Master audible.
 
 ## Audio output
 
-Run these on each operating system: macOS (Core Audio), Windows (WASAPI), and Linux (ALSA). On a clean profile, verify that audio starts on the system default output; saved host/device selections and a saved audio-off choice remain authoritative on later launches. ASIO probes below are historical results from an explicitly enabled local build; standard Windows builds are WASAPI-only pending licensing. Windows output has been exercised by silent callback probes but not listened to. Audio settings are in
+Run the Tier 1 checks on macOS (Core Audio) and Windows (WASAPI). For Linux, use the Tier 2 Ubuntu reference environment; identify the ALSA PCM device and sequencer setup used. Ubuntu's default PipeWire route is not yet qualified, so a PipeWire run is exploratory and is not evidence that the route is supported. On a clean profile, verify that audio starts on the system default output; saved host/device selections and a saved audio-off choice remain authoritative on later launches. ASIO probes below are historical results from an explicitly enabled local build; standard Windows builds are WASAPI-only pending licensing. Windows output has been exercised by silent callback probes but not listened to. Audio settings are in
 **Settings ▸ Audio** (⌘/Ctrl + ,; also **Window ▸ Audio Settings…** on macOS and **File ▸ Audio Settings…** on Windows and Linux).
 
 | # | Step | Expected |

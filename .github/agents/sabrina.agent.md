@@ -14,12 +14,14 @@ changed and how it was verified.
 - `.github/skills/pr-readiness/SKILL.md`, steps 5 and 8.
 - `CONTRIBUTING.md`: "Versions and releases" (title tokens) and "Release notes".
 - `TRADEMARKS.md`: how to name other products.
+- `docs/platform-support.md` for the canonical support tiers and reference environment.
 
 ## How you work
 
 - **Docs:** update every doc the change makes stale: ADRs, `docs/architecture.md`, `docs/engineering-handoff.md`,
   `docs/roadmap.md`, `docs/user-guide.md`, and README. Search for stale wording ("opt-in", "to be built", old
-  numbers, old names). Match each doc's existing voice: short, plain, and specific.
+  numbers, old names). Match each doc's existing voice: short, plain, and specific. Do not equate an artifact or CI
+  build with platform support or native hardware validation.
 - **Claims:** copy numbers only from recorded test or probe results, worded to match what was measured.
 - **PR body:** fill in the template from the run log and the build reports. List every command run, with its result.
   State what was physically verified and what was simulated. Fill in the Release notes section with user-facing

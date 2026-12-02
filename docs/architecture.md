@@ -15,7 +15,9 @@ playback, endpoints, live input, audio, and the plugin data plane run in a separ
 the engine performs it. MIDI 1.0, SysEx dialects, operating-system MIDI APIs, audio devices,
 and plugin binaries sit at the edges. Future protocols such as MIDI 2.0/UMP must remain boundary concerns
 rather than becoming the domain model. This page shows where things live and why. The
-decisions behind it are in [docs/adr/](adr/), in particular ADRs
+platform support tiers and verification criteria are maintained in
+[platform-support.md](platform-support.md). The decisions behind this architecture are in
+[docs/adr/](adr/), in particular ADRs
 [0018](adr/0018-midi-protocol-layering.md), [0019](adr/0019-sysex-preservation-and-interpretation.md),
 and [0020](adr/0020-hybrid-tracks-clips-and-automation.md) to
 [0041](adr/0041-product-direction.md). Current implementation notes and frozen constraints are in

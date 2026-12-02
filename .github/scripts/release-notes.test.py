@@ -340,6 +340,32 @@ class ReleaseNotesTests(unittest.TestCase):
             with self.assertRaisesRegex(notes.NotesError, "not truncated"):
                 notes.render(data, notes.fallback(data), False)
 
+    def test_linux_release_availability_uses_expected_archive_names(self):
+        dist = self.directory / "dist"
+        dist.mkdir(parents=True)
+        (dist / "Bluestone-v0.2.2-linux-x64.tar.gz").write_bytes(b"x64")
+        self.assertEqual(["linux-arm64"], notes.missing_linux_artifacts(dist, "v0.2.2"))
+        (dist / "Bluestone-v0.2.2-linux-arm64.tar.gz").write_bytes(b"arm64")
+        self.assertEqual([], notes.missing_linux_artifacts(dist, "v0.2.2"))
+
+    def test_linux_availability_section_is_updated_and_removed_without_losing_notes(self):
+        body = "Original release notes.\n"
+        first = notes.update_linux_availability(body, ["linux-arm64", "linux-x64"])
+        self.assertIn("`linux-x64`, `linux-arm64`", first)
+        self.assertIn(notes.LINUX_AVAILABILITY_START, first)
+
+        updated = notes.update_linux_availability(first, ["linux-arm64"])
+        self.assertIn("`linux-arm64`", updated)
+        self.assertNotIn("`linux-x64`", updated)
+
+        complete = notes.update_linux_availability(updated, [])
+        self.assertEqual("Original release notes.\n", complete)
+
+    def test_existing_release_availability_explains_prior_assets_are_preserved(self):
+        body = notes.update_linux_availability("Original release notes.", ["linux-x64"], existing_release=True)
+        self.assertIn("could not be produced in this release update", body)
+        self.assertIn("Previously published Linux assets, if any, were left unchanged.", body)
+
     def test_oversized_ai_falls_back_when_deterministic_notes_fit(self):
         notes.prepare("test/repo", "v0.2.2", self.directory)
         data = json.loads((self.directory / "data.json").read_text())
