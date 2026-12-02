@@ -63,7 +63,7 @@ internal static class Shortcuts
         ("View", "Zoom with the pointer", "⌘-scroll, pinch, or scroll over the ruler"),
         ("View", "Zoom to fit the project / the selected clips / the loop", "⌘ 0  /  ⇧ ⌘ 0  /  ⌥ ⌘ 0"),
         ("View", "Settings / back to the workspace", "⌘ ,  /  Esc"),
-        ("Input", "Computer keyboard as MIDI input on / off", "`"),
+        ("Input", "Computer keyboard MIDI on / off (lamp also toggles)", "Caps Lock on / off"),
         ("File", "New / open project", "⌘ N  /  ⌘ O"),
         ("File", "Save / save as", "⌘ S  /  ⇧ ⌘ S"),
         ("File", "Import / export MIDI", "⌘ I  /  ⌘ E"),

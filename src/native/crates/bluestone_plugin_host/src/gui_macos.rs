@@ -14,11 +14,12 @@ use objc2::{
     AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType,
-    NSBitmapImageRep, NSColorSpace, NSDeviceRGBColorSpace, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSFloatingWindowLevel, NSNormalWindowLevel, NSResponder,
-    NSRunningApplication, NSView, NSWindow, NSWindowDelegate, NSWindowLevel, NSWindowStyleMask,
-    NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSBitmapImageRep, NSColorSpace,
+    NSDeviceRGBColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
+    NSFloatingWindowLevel, NSNormalWindowLevel, NSResponder, NSRunningApplication, NSView,
+    NSWindow, NSWindowButton, NSWindowDelegate, NSWindowLevel, NSWindowStyleMask, NSWorkspace,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
     NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
@@ -76,6 +77,20 @@ fn take_key(event: &NSEvent, kind: NSEventType) -> bool {
     {
         return false;
     }
+    if kind == NSEventType::FlagsChanged && event.keyCode() == 0x39 {
+        if let Some(queue) = super::caps_queue(event.windowNumber() as usize) {
+            queue.borrow_mut().push((
+                super::input_stamp((event.timestamp() * 1000.0) as u64 as u32),
+                event
+                    .modifierFlags()
+                    .contains(NSEventModifierFlags::CapsLock),
+            ));
+        }
+        return false;
+    }
+    if kind == NSEventType::KeyDown && is_close_shortcut(event) {
+        return false;
+    }
     let Some(queue) = super::routed_queue(event.windowNumber() as usize) else {
         return false;
     };
@@ -99,14 +114,28 @@ fn take_key(event: &NSEvent, kind: NSEventType) -> bool {
     }
     let usage = crate::keys::from_macos(event.keyCode());
     if usage != 0 {
-        queue.borrow_mut().push(super::KeyEvent {
-            usage,
-            modifiers,
-            down: kind == NSEventType::KeyDown,
-            repeat: kind == NSEventType::KeyDown && event.isARepeat(),
-        });
+        queue.borrow_mut().push((
+            super::input_stamp((event.timestamp() * 1000.0) as u64 as u32),
+            super::KeyEvent {
+                usage,
+                modifiers,
+                down: kind == NSEventType::KeyDown,
+                repeat: kind == NSEventType::KeyDown && event.isARepeat(),
+            },
+        ));
     }
     true
+}
+
+fn is_close_shortcut(event: &NSEvent) -> bool {
+    let relevant = NSEventModifierFlags::Command
+        | NSEventModifierFlags::Control
+        | NSEventModifierFlags::Option
+        | NSEventModifierFlags::Shift;
+    event.modifierFlags() & relevant == NSEventModifierFlags::Command
+        && event
+            .charactersIgnoringModifiers()
+            .is_some_and(|characters| characters.to_string().eq_ignore_ascii_case("w"))
 }
 
 pub fn wake() {
@@ -148,7 +177,44 @@ define_class!(
 
     unsafe impl NSWindowDelegate for WindowDelegate {
         #[unsafe(method(windowShouldClose:))]
-        fn window_should_close(&self, _sender: &NSWindow) -> bool {
+        fn window_should_close(&self, sender: &NSWindow) -> bool {
+            if let Some(mtm) = MainThreadMarker::new() {
+                let app = NSApplication::sharedApplication(mtm);
+                let user_close = app.currentEvent().is_some_and(|event| {
+                    if event.windowNumber() != sender.windowNumber() {
+                        return false;
+                    }
+                    match event.r#type() {
+                        NSEventType::KeyDown => is_close_shortcut(&event),
+                        NSEventType::LeftMouseUp => sender
+                            .standardWindowButton(NSWindowButton::CloseButton)
+                            .is_some_and(|button| {
+                                let point =
+                                    button.convertPoint_fromView(event.locationInWindow(), None);
+                                let bounds = button.bounds();
+                                point.x >= bounds.origin.x
+                                    && point.y >= bounds.origin.y
+                                    && point.x < bounds.origin.x + bounds.size.width
+                                    && point.y < bounds.origin.y + bounds.size.height
+                            }),
+                        _ => false,
+                    }
+                });
+                if user_close && app.isActive() && sender.isKeyWindow() {
+                    let pid = super::host_process();
+                    if pid != 0
+                        && let Some(host) =
+                            NSRunningApplication::runningApplicationWithProcessIdentifier(
+                                pid as i32,
+                            )
+                        && !host.activateWithOptions(NSApplicationActivationOptions::empty())
+                    {
+                        eprintln!(
+                            "Could not return focus to Bluestone after closing the plugin editor."
+                        );
+                    }
+                }
+            }
             (self.ivars().callback)(WindowEvent::CloseRequested);
             false
         }
@@ -221,7 +287,7 @@ define_class!(
         fn mouse_down(&self, event: &NSEvent) {
             let point = self.convertPoint_fromView(event.locationInWindow(), None);
             let height = self.bounds().size.height;
-            if self.ivars().header.click(point.x, height - point.y) {
+            if self.ivars().header.click(point.x, height - point.y, (event.timestamp() * 1000.0) as u64 as u32) {
                 self.refresh();
             }
         }
@@ -270,10 +336,14 @@ impl HeaderView {
         let scale = self.window().map_or(1.0, |w| w.backingScaleFactor());
         let width = (bounds.size.width * scale).round() as usize;
         let height = (bounds.size.height * scale).round() as usize;
+        let Some(theme) = self.ivars().header.theme() else {
+            return;
+        };
         if width == 0 || height == 0 {
             return;
         }
-        let pixels = header::render(&self.ivars().header.state(), width, height, scale);
+        let pixels =
+            header::render_with_theme(&self.ivars().header.state(), width, height, scale, &theme);
         // SAFETY: AppKit allocates the planes (null) for an 8-bit RGBA bitmap of this size.
         let rep = unsafe {
             NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(

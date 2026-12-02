@@ -28,6 +28,9 @@ public enum ProcessOutcome
 /// <summary>Result of <see cref="PluginInstance.ProcessBlock"/>. <see cref="Bypassed"/> is set when the failure policy passed the dry input through.</summary>
 public readonly record struct BlockOutcome(ProcessOutcome Outcome, int OutputEventCount, bool Bypassed);
 
+/// <summary>A generation-validated global editor input and the eventual outcome of its open request.</summary>
+public readonly record struct AcceptedEditorInput(PluginNotification Notification, Task<bool> Opened);
+
 /// <summary>
 /// A plugin instance hosted in a worker process. One audio thread calls <see cref="ProcessBlock"/> and
 /// <see cref="QueueParameterChange"/>; those never lock, allocate, do I/O, log, or throw for a plugin failure. Control
@@ -92,10 +95,19 @@ public sealed class PluginInstance : IPluginProcessor
     /// </summary>
     public event EventHandler<EditorButtonClick>? EditorButtonClicked;
 
+    /// <summary>Global keyboard input accepted before an editor incarnation was retired.</summary>
+    public event EventHandler<AcceptedEditorInput>? EditorGlobalInputAccepted;
+
     private volatile bool _editorOpen;
+    private long _editorGeneration;
+    private Task<bool>? _editorOpenOutcome;
+    private static long _nextEditorGeneration;
 
     /// <summary>Whether the plugin's editor window is open in its worker, as far as the host knows.</summary>
     public bool IsEditorOpen => _editorOpen && _link is not null;
+
+    /// <summary>The current editor incarnation, including while its open request is pending; zero when absent.</summary>
+    public long EditorGeneration => Interlocked.Read(ref _editorGeneration);
 
     public PluginInstanceId Id { get; }
 
@@ -353,9 +365,62 @@ public sealed class PluginInstance : IPluginProcessor
     public async Task OpenEditorAsync(string title, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(title);
+        cancellationToken.ThrowIfCancellationRequested();
         var link = RequireLink();
-        Expect<Ack>(await _manager.RequestAsync(link.Worker, new OpenEditor(Id, title), cancellationToken).ConfigureAwait(false));
-        _editorOpen = true;
+        long generation;
+        var outcome = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_statusGate)
+        {
+            if (_link != link)
+            {
+                throw new InvalidOperationException("The plugin worker changed while opening its editor.");
+            }
+
+            generation = Interlocked.Increment(ref _nextEditorGeneration);
+            Interlocked.Exchange(ref _editorGeneration, generation);
+            _editorOpenOutcome = outcome.Task;
+            _editorOpen = false;
+        }
+        var completed = false;
+        try
+        {
+            // Once sent, the open must settle before cancellation can retire its generation.
+            var reply = await _manager.RequestAsync(link.Worker, new OpenEditor(Id, title, generation), CancellationToken.None).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                var close = await _manager.RequestAsync(link.Worker, new CloseEditor(Id, generation), CancellationToken.None).ConfigureAwait(false);
+                if (close is not ErrorReply { Code: ErrorCode.InvalidRequest })
+                {
+                    Expect<Ack>(close);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            Expect<Ack>(reply);
+            lock (_statusGate)
+            {
+                if (_editorGeneration == generation && _link == link)
+                {
+                    _editorOpen = true;
+                }
+            }
+
+            outcome.TrySetResult(true);
+            completed = true;
+        }
+        finally
+        {
+            lock (_statusGate)
+            {
+                if (!completed && _editorGeneration == generation)
+                {
+                    Interlocked.Exchange(ref _editorGeneration, 0);
+                }
+            }
+
+            outcome.TrySetResult(false);
+        }
     }
 
     /// <summary>
@@ -364,12 +429,19 @@ public sealed class PluginInstance : IPluginProcessor
     /// </summary>
     public async Task<bool> SetEditorVisibleAsync(bool visible, CancellationToken cancellationToken = default)
     {
-        if (_link is not { } link || !_editorOpen)
+        ActiveLink? link;
+        long generation;
+        lock (_statusGate)
         {
-            return false;
+            link = _link;
+            generation = _editorGeneration;
+            if (link is null || !_editorOpen || generation == 0)
+            {
+                return false;
+            }
         }
 
-        return await _manager.RequestAsync(link.Worker, new SetEditorVisible(Id, visible), cancellationToken).ConfigureAwait(false) switch
+        return await _manager.RequestAsync(link.Worker, new SetEditorVisible(Id, visible, generation), cancellationToken).ConfigureAwait(false) switch
         {
             Ack => true,
             ErrorReply { Code: ErrorCode.NotSupported } => false,
@@ -383,12 +455,19 @@ public sealed class PluginInstance : IPluginProcessor
     /// </summary>
     public async Task<bool> SetEditorKeyboardAsync(bool toHost, CancellationToken cancellationToken = default)
     {
-        if (_link is not { } link || !_editorOpen)
+        ActiveLink? link;
+        long generation;
+        lock (_statusGate)
         {
-            return false;
+            link = _link;
+            generation = _editorGeneration;
+            if (link is null || !_editorOpen || generation == 0)
+            {
+                return false;
+            }
         }
 
-        return await _manager.RequestAsync(link.Worker, new SetEditorKeyboard(Id, toHost), cancellationToken).ConfigureAwait(false) switch
+        return await _manager.RequestAsync(link.Worker, new SetEditorKeyboard(Id, toHost, generation), cancellationToken).ConfigureAwait(false) switch
         {
             Ack => true,
             ErrorReply { Code: ErrorCode.NotSupported } => false,
@@ -400,14 +479,21 @@ public sealed class PluginInstance : IPluginProcessor
     /// Shows what the header Bluestone draws on the editor window offers: each button hidden, off, on, or unavailable.
     /// Returns false when that could not be done (not running, no editor open, or a window the plugin owns).
     /// </summary>
-    public async Task<bool> SetEditorHeaderAsync(EditorButtonState bypass, EditorButtonState pin, EditorButtonState keys, CancellationToken cancellationToken = default)
+    public async Task<bool> SetEditorHeaderAsync(EditorButtonState bypass, EditorButtonState pin, EditorButtonState keys, EditorHeaderTheme theme, CancellationToken cancellationToken = default)
     {
-        if (_link is not { } link || !_editorOpen)
+        ActiveLink? link;
+        long generation;
+        lock (_statusGate)
         {
-            return false;
+            link = _link;
+            generation = _editorGeneration;
+            if (link is null || !_editorOpen || generation == 0)
+            {
+                return false;
+            }
         }
 
-        return await _manager.RequestAsync(link.Worker, new SetEditorHeader(Id, bypass, pin, keys), cancellationToken).ConfigureAwait(false) switch
+        return await _manager.RequestAsync(link.Worker, new SetEditorHeader(Id, bypass, pin, keys, theme, generation), cancellationToken).ConfigureAwait(false) switch
         {
             Ack => true,
             ErrorReply { Code: ErrorCode.NotSupported } => false,
@@ -418,15 +504,58 @@ public sealed class PluginInstance : IPluginProcessor
     /// <summary>Closes the plugin's editor if it is open. Does nothing when the instance is not running.</summary>
     public async Task CloseEditorAsync(CancellationToken cancellationToken = default)
     {
-        _editorOpen = false;
-        if (_link is { } link)
+        cancellationToken.ThrowIfCancellationRequested();
+        ActiveLink? link;
+        long generation;
+        lock (_statusGate)
         {
-            Expect<Ack>(await _manager.RequestAsync(link.Worker, new CloseEditor(Id), cancellationToken).ConfigureAwait(false));
+            generation = _editorGeneration;
+            _editorOpen = false;
+            Interlocked.Exchange(ref _editorGeneration, 0);
+            link = _link;
+        }
+
+        if (link is not null && generation != 0)
+        {
+            var reply = await _manager.RequestAsync(link.Worker, new CloseEditor(Id, generation), CancellationToken.None).ConfigureAwait(false);
+            Expect<Ack>(reply);
+            cancellationToken.ThrowIfCancellationRequested();
         }
     }
 
     internal void OnNotification(PluginNotification notification)
     {
+        Task<bool>? acceptedOpen = null;
+        EventHandler<AcceptedEditorInput>? acceptedPublisher = null;
+        if (notification.Kind is NotificationKind.EditorClosed or NotificationKind.EditorKey or NotificationKind.EditorButton or NotificationKind.EditorCapsLock)
+        {
+            lock (_statusGate)
+            {
+                if (notification.EditorGeneration == 0 || notification.EditorGeneration != _editorGeneration)
+                {
+                    return;
+                }
+
+                if (notification.Kind == NotificationKind.EditorCapsLock
+                    || (notification.Kind == NotificationKind.EditorButton && notification.ParameterId == (uint)EditorButton.Keys))
+                {
+                    acceptedOpen = _editorOpenOutcome;
+                    acceptedPublisher = EditorGlobalInputAccepted;
+                }
+
+                if (notification.Kind == NotificationKind.EditorClosed)
+                {
+                    _editorOpen = false;
+                    Interlocked.Exchange(ref _editorGeneration, 0);
+                }
+            }
+        }
+
+        if (acceptedOpen is not null)
+        {
+            acceptedPublisher?.Invoke(this, new AcceptedEditorInput(notification, acceptedOpen));
+        }
+
         switch (notification.Kind)
         {
             case NotificationKind.ParameterEdited:
@@ -440,14 +569,13 @@ public sealed class PluginInstance : IPluginProcessor
             case NotificationKind.LatencyChanged:
                 PluginLatencyFrames = (int)notification.Value;
                 break;
-            case NotificationKind.EditorClosed:
-                _editorOpen = false;
-                break;
             case NotificationKind.EditorKey:
                 EditorKeyPressed?.Invoke(this, EditorKey.From(notification));
                 return;
             case NotificationKind.EditorButton:
                 EditorButtonClicked?.Invoke(this, EditorButtonClick.From(notification));
+                return;
+            case NotificationKind.EditorCapsLock:
                 return;
         }
 
@@ -495,6 +623,7 @@ public sealed class PluginInstance : IPluginProcessor
             PluginSidechainChannels = sidechainChannels;
             LastStateRestoreError = stateRestoreError;
             _editorOpen = false;
+            Interlocked.Exchange(ref _editorGeneration, 0);
             _lastWorkerLoss = null;
             _link = link;
             SetStatusLocked(PluginInstanceStatus.Running);
@@ -522,6 +651,8 @@ public sealed class PluginInstance : IPluginProcessor
 
             link.Exchange.MarkFaulted();
             _link = null;
+            _editorOpen = false;
+            Interlocked.Exchange(ref _editorGeneration, 0);
             _lastWorkerLoss = loss;
             NextGeneration();
             SetStatusLocked(unavailable);
@@ -550,6 +681,7 @@ public sealed class PluginInstance : IPluginProcessor
             link.Exchange.MarkFaulted();
             _link = null;
             _editorOpen = false;
+            Interlocked.Exchange(ref _editorGeneration, 0);
             NextGeneration();
             SetStatusLocked(PluginInstanceStatus.Restarting);
         }
@@ -589,6 +721,8 @@ public sealed class PluginInstance : IPluginProcessor
             link = _link;
             link?.Exchange.MarkFaulted();
             _link = null;
+            _editorOpen = false;
+            Interlocked.Exchange(ref _editorGeneration, 0);
             SetStatusLocked(PluginInstanceStatus.Unloaded);
         }
 

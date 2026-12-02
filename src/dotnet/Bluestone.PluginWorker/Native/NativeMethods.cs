@@ -11,7 +11,7 @@ namespace Bluestone.PluginWorker.Native;
 internal static unsafe partial class NativeMethods
 {
     public const string Library = "bluestone_plugin_host";
-    public const uint AbiVersion = 3;
+    public const uint AbiVersion = 4;
     public const uint FormatVst3 = 1;
     public const uint FormatClap = 2;
 
@@ -94,7 +94,7 @@ internal static unsafe partial class NativeMethods
     public static partial int PluginRouteEditorKeys(nint plugin, int toHost);
 
     [LibraryImport(Library, EntryPoint = "bph_plugin_set_editor_header")]
-    public static partial int PluginSetEditorHeader(nint plugin, uint bypass, uint pin, uint keys);
+    public static partial int PluginSetEditorHeader(nint plugin, uint bypass, uint pin, uint keys, uint background, uint unlit, uint lit, uint disabled, uint glowStrengthPercent);
 
     [LibraryImport(Library, EntryPoint = "bph_editor_key_routing_supported")]
     public static partial int EditorKeyRoutingSupported();
@@ -201,6 +201,9 @@ internal struct NativeNotification
     public uint Kind;
     public uint Id;
     public double Value;
+    public uint InputTime;
+    public uint Reserved;
+    public ulong InputSequence;
 }
 
 /// <summary>Mirrors <c>BphProcess</c> (104 bytes on 64-bit platforms). The pointers are set by <see cref="NativeMethods.Process"/>.</summary>

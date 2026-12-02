@@ -299,7 +299,7 @@ public sealed class WorkspaceShowcaseTests
         app.Settle();
 
         var keysGroup = app.Find<StackPanel>("KeysGroup");
-        var toggle = AppUnderTest.Within<Avalonia.Controls.Primitives.ToggleButton>(keysGroup, button => AutomationProperties.GetName(button) == "Computer keyboard");
+        var toggle = AppUnderTest.Within<Avalonia.Controls.Primitives.ToggleButton>(keysGroup, button => AutomationProperties.GetName(button) == "Computer keyboard MIDI");
         var readout = app.Find<StackPanel>("KeysReadout");
         var row = app.Find<StackPanel>("TransportControls");
         var rowChildren = row.Children.ToList();
@@ -760,7 +760,7 @@ public sealed class WorkspaceShowcaseTests
         Assert.Equal(width >= 1280, countInText.IsEffectivelyVisible);
         Assert.False(timeFitBox.IsEffectivelyVisible);
 
-        Assert.Equal("Computer keyboard", AutomationProperties.GetName(keyboardButton));
+        Assert.Equal("Computer keyboard MIDI", AutomationProperties.GetName(keyboardButton));
         app.RightClick(keyboardButton);
         Assert.True(keysReadout.IsEffectivelyVisible);
         Assert.Equal("Computer keyboard octave and velocity", AutomationProperties.GetName(keysReadout));

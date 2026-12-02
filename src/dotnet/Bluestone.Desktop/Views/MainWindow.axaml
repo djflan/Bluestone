@@ -253,9 +253,9 @@
                           DataContext="{Binding Keyboard}" x:DataType="vm:ComputerKeyboardViewModel"
                           IsEnabled="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <ToggleButton x:Name="ComputerKeyboardButton" Classes="transportLamp mode compactLamp keys" IsChecked="{Binding IsEnabled, Mode=OneWay}" Command="{Binding ToggleCommand}"
-                              ToolTip.Tip="Computer keyboard (`): play notes from the keyboard. Z/X change octave; C/V change velocity. Right-click for octave and velocity."
-                              AutomationProperties.Name="Computer keyboard"
-                              AutomationProperties.HelpText="Right-click or press Shift+F10 to set the octave and velocity.">
+                              ToolTip.Tip="Computer keyboard MIDI. Caps Lock on/off sets MIDI on/off. Click to toggle until the next observed Caps Lock change. Z/X change octave; C/V change velocity. Right-click for octave and velocity."
+                              AutomationProperties.Name="Computer keyboard MIDI"
+                              AutomationProperties.HelpText="Caps Lock on/off sets MIDI on/off. Click to toggle until the next observed Caps Lock change. Right-click or press Shift+F10 to set the octave and velocity.">
                   <FlyoutBase.AttachedFlyout>
                     <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="transportPopover">
                       <StackPanel x:Name="KeysReadout" Classes="keysEditor" Spacing="{StaticResource Space.S}" AutomationProperties.Name="Computer keyboard octave and velocity">

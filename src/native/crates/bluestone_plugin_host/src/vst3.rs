@@ -1158,6 +1158,7 @@ impl Instance for Vst3Instance {
                 kind: notification_kind::LATENCY_CHANGED,
                 id: 0,
                 value: self.latency() as f64,
+                ..Default::default()
             });
         }
         if flags & RestartFlags_::kMidiCCAssignmentChanged as i32 != 0 {
@@ -1173,6 +1174,7 @@ impl Instance for Vst3Instance {
                 kind: notification_kind::PARAMETERS_CHANGED,
                 id: 0,
                 value: 0.0,
+                ..Default::default()
             });
         }
         if flags & RestartFlags_::kParamValuesChanged as i32 != 0 {
@@ -1188,6 +1190,7 @@ impl Instance for Vst3Instance {
                         kind: notification_kind::PARAMETER_EDITED,
                         id: parameter.id,
                         value,
+                        ..Default::default()
                     });
                 }
             }
@@ -1195,6 +1198,7 @@ impl Instance for Vst3Instance {
                 kind: notification_kind::STATE_DIRTY,
                 id: 0,
                 value: 0.0,
+                ..Default::default()
             });
         }
         let close = self
@@ -1361,10 +1365,14 @@ impl Instance for Vst3Instance {
             .is_some_and(|editor| editor.window.route_keys_to_host(to_host))
     }
 
-    fn set_editor_header(&self, state: gui::HeaderState) -> bool {
+    fn set_editor_header(
+        &self,
+        state: gui::HeaderState,
+        theme: crate::header::HeaderTheme,
+    ) -> bool {
         match self.editor.borrow().as_ref() {
             Some(editor) => {
-                editor.window.set_header(state);
+                editor.window.set_header(state, theme);
                 true
             }
             None => false,

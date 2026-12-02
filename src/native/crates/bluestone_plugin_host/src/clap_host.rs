@@ -68,7 +68,12 @@ pub struct HostShared {
 impl HostShared {
     pub fn notify(&self, kind: u32, id: u32, value: f64) {
         if let Ok(mut list) = self.notifications.lock() {
-            list.push(BphNotification { kind, id, value });
+            list.push(BphNotification {
+                kind,
+                id,
+                value,
+                ..Default::default()
+            });
         }
     }
 

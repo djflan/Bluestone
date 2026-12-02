@@ -291,6 +291,23 @@ public sealed class NativePluginTests
         Assert.False(gain.IsEditorOpen);
     }
 
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task ClosingAnOpeningEditor_RetiresTheGenerationEvenIfOpenArrivesLater(string format)
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await ScanAsync(host, format);
+        var gain = await host.CreateRunningAsync(Request(plugins["Test Gain"], format, 2, 2));
+        var worker = gain.Link!.Worker;
+        const long generation = 1;
+
+        var close = await host.Manager.RequestAsync(worker, new CloseEditor(gain.Id, generation), Ct);
+        var lateOpen = await host.Manager.RequestAsync(worker, new OpenEditor(gain.Id, "Test Gain", generation), Ct);
+
+        Assert.IsType<Ack>(close);
+        Assert.Equal(ErrorCode.InvalidRequest, Assert.IsType<ErrorReply>(lateOpen).Code);
+    }
+
     [Fact]
     public async Task AModuleThatIsNotAPlugin_IsReportedAsAFailure_NotQuarantined()
     {

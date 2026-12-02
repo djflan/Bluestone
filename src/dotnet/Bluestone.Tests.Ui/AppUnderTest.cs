@@ -89,7 +89,10 @@ internal sealed class AppUnderTest : IAsyncDisposable
         IUserInteraction? dialogs = null,
         WorkspaceStore? layoutStore = null,
         ComputerKeyboardViewModel? keyboard = null,
-        IMonotonicClock? clock = null)
+        IMonotonicClock? clock = null,
+        Func<bool?>? capsLockReader = null,
+        bool capsLockReaderMayBlock = false,
+        Func<uint>? inputTimestampReader = null)
     {
         session ??= new ProjectSession();
         clock ??= SystemMonotonicClock.Instance;
@@ -97,7 +100,15 @@ internal sealed class AppUnderTest : IAsyncDisposable
         var port = provider.CreatePort("Synth", "synth");
         var endpoints = new EndpointDirectory([provider]);
         var playback = new PlaybackController(session, endpoints, profiles ?? ProfileCatalog.Empty, clock, startThread: false);
-        var window = new MainWindow { Width = 1440, Height = 1600, UseNativeMenuBar = nativeMenuBar };
+        var window = new MainWindow
+        {
+            Width = 1440,
+            Height = 1600,
+            UseNativeMenuBar = nativeMenuBar,
+            CapsLockReader = capsLockReader ?? (() => null),
+            CapsLockReaderMayBlock = capsLockReaderMayBlock,
+            InputTimestampReader = inputTimestampReader,
+        };
         var viewModel = new MainViewModel(session, playback, endpoints, dialogs ?? new NoDialogs(), new AvaloniaDispatcher(), keyboard: keyboard, plugins: plugins?.Invoke(session))
         {
             Plugins = pluginLibrary,

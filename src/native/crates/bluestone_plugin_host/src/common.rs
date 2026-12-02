@@ -114,6 +114,9 @@ pub struct BphNotification {
     pub kind: u32,
     pub id: u32,
     pub value: f64,
+    pub input_time: u32,
+    pub reserved: u32,
+    pub input_sequence: u64,
 }
 
 pub mod notification_kind {
@@ -133,6 +136,8 @@ pub mod notification_kind {
     /// A button in the editor window's header was clicked: `id` is the button (1 Bypass, 2 Pin, 3 Keys), `value` the
     /// state the user wants (1 on, 0 off).
     pub const EDITOR_BUTTON: u32 = 7;
+    /// The observed Caps Lock state in a host-owned editor, even when its keys go to the plugin.
+    pub const EDITOR_CAPS_LOCK: u32 = 8;
 }
 
 pub mod param_flags {
@@ -203,25 +208,71 @@ pub trait Instance {
     fn route_editor_keys_to_host(&self, to_host: bool) -> bool;
     /// Shows what the host decided in the editor window's header; false when there is no window of Bluestone's (no
     /// editor, or a window the plugin owns).
-    fn set_editor_header(&self, state: crate::gui::HeaderState) -> bool;
+    fn set_editor_header(
+        &self,
+        state: crate::gui::HeaderState,
+        theme: crate::header::HeaderTheme,
+    ) -> bool;
 }
 
-/// Queues what the user did in an editor window for the host: the keys it took, then its header's clicks.
+/// Queues one editor window's input in the order the worker observed it.
 pub fn push_editor_input(window: &crate::gui::Window, notifications: &mut Vec<BphNotification>) {
-    for key in window.take_keys() {
-        notifications.push(BphNotification {
-            kind: notification_kind::EDITOR_KEY,
-            id: key.usage,
-            value: key.packed(),
-        });
+    push_ordered_editor_input(
+        window.take_caps_changes(),
+        window.take_keys(),
+        window.take_header_clicks(),
+        notifications,
+    );
+}
+
+fn push_ordered_editor_input(
+    caps: Vec<(crate::gui::InputStamp, bool)>,
+    keys: Vec<(crate::gui::InputStamp, crate::gui::KeyEvent)>,
+    buttons: Vec<(crate::gui::InputStamp, crate::gui::Button, bool)>,
+    notifications: &mut Vec<BphNotification>,
+) {
+    let mut input = Vec::new();
+    for (stamp, on) in caps {
+        input.push((
+            stamp.sequence,
+            BphNotification {
+                kind: notification_kind::EDITOR_CAPS_LOCK,
+                id: 0,
+                value: if on { 1.0 } else { 0.0 },
+                input_time: stamp.time,
+                input_sequence: stamp.sequence,
+                ..Default::default()
+            },
+        ));
     }
-    for (button, wanted) in window.take_header_clicks() {
-        notifications.push(BphNotification {
-            kind: notification_kind::EDITOR_BUTTON,
-            id: button as u32,
-            value: if wanted { 1.0 } else { 0.0 },
-        });
+    for (stamp, key) in keys {
+        input.push((
+            stamp.sequence,
+            BphNotification {
+                kind: notification_kind::EDITOR_KEY,
+                id: key.usage,
+                value: key.packed(),
+                input_time: stamp.time,
+                input_sequence: stamp.sequence,
+                ..Default::default()
+            },
+        ));
     }
+    for (stamp, button, wanted) in buttons {
+        input.push((
+            stamp.sequence,
+            BphNotification {
+                kind: notification_kind::EDITOR_BUTTON,
+                id: button as u32,
+                value: if wanted { 1.0 } else { 0.0 },
+                input_time: stamp.time,
+                input_sequence: stamp.sequence,
+                ..Default::default()
+            },
+        ));
+    }
+    input.sort_unstable_by_key(|(sequence, _)| *sequence);
+    notifications.extend(input.into_iter().map(|(_, notification)| notification));
 }
 
 /// Plugin-side channel buffers adapted to the host's planar layout. The host always sees the channel counts it asked
@@ -381,6 +432,61 @@ pub fn to_json_params(params: &[ParamInfo]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_notifications_preserve_input_order_across_caps_keys_and_header_clicks() {
+        let mut notifications = Vec::new();
+        let stamp = |sequence| crate::gui::InputStamp {
+            sequence,
+            time: sequence as u32 * 10,
+        };
+        push_ordered_editor_input(
+            vec![(stamp(2), true), (stamp(5), false)],
+            vec![
+                (
+                    stamp(3),
+                    crate::gui::KeyEvent {
+                        usage: 4,
+                        modifiers: 0,
+                        down: true,
+                        repeat: false,
+                    },
+                ),
+                (
+                    stamp(4),
+                    crate::gui::KeyEvent {
+                        usage: 4,
+                        modifiers: 0,
+                        down: false,
+                        repeat: false,
+                    },
+                ),
+            ],
+            vec![
+                (stamp(1), crate::gui::Button::Keys, false),
+                (stamp(6), crate::gui::Button::Keys, true),
+            ],
+            &mut notifications,
+        );
+        let values: Vec<_> = notifications
+            .iter()
+            .map(|n| (n.kind, n.id, n.value))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                (notification_kind::EDITOR_BUTTON, 3, 0.0),
+                (notification_kind::EDITOR_CAPS_LOCK, 0, 1.0),
+                (notification_kind::EDITOR_KEY, 4, 256.0),
+                (notification_kind::EDITOR_KEY, 4, 0.0),
+                (notification_kind::EDITOR_CAPS_LOCK, 0, 0.0),
+                (notification_kind::EDITOR_BUTTON, 3, 1.0),
+            ]
+        );
+        assert_eq!(notifications[1].input_time, 20);
+        assert_eq!(notifications[2].input_time, 30);
+        assert_eq!(notifications[3].input_sequence, 4);
+    }
 
     fn parameter(default_value: f64) -> ParamInfo {
         ParamInfo {

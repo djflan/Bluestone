@@ -25,6 +25,11 @@ pub fn set_host_process(pid: u32) {
     HOST_PROCESS.store(pid, Ordering::Release);
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) fn host_process() -> u32 {
+    HOST_PROCESS.load(Ordering::Acquire)
+}
+
 thread_local! {
     static BLUESTONE_ACTIVE: Cell<bool> = const { Cell::new(true) };
 }
@@ -68,7 +73,14 @@ pub enum WindowEvent {
 pub type WindowCallback = Rc<dyn Fn(WindowEvent)>;
 
 /// Keys a window has taken from its plugin for the host, oldest first.
-pub type KeyQueue = Rc<RefCell<Vec<KeyEvent>>>;
+pub type KeyQueue = Rc<RefCell<Vec<(InputStamp, KeyEvent)>>>;
+type CapsQueue = Rc<RefCell<Vec<(InputStamp, bool)>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputStamp {
+    pub sequence: u64,
+    pub time: u32,
+}
 
 pub use crate::keys::KeyEvent;
 
@@ -80,6 +92,34 @@ pub const KEY_ROUTING_SUPPORTED: bool = cfg!(any(target_os = "macos", windows));
 thread_local! {
     // Windows whose keys go to the host, by their platform identity (window number, HWND).
     static ROUTED: RefCell<Vec<(usize, KeyQueue)>> = const { RefCell::new(Vec::new()) };
+    static CAPS: RefCell<Vec<(usize, CapsQueue)>> = const { RefCell::new(Vec::new()) };
+    static INPUT_SEQUENCE: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(crate) fn next_input_sequence() -> u64 {
+    INPUT_SEQUENCE.with(|sequence| {
+        let next = sequence.get().wrapping_add(1);
+        sequence.set(next);
+        next
+    })
+}
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) fn input_stamp(time: u32) -> InputStamp {
+    InputStamp {
+        sequence: next_input_sequence(),
+        time,
+    }
+}
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) fn caps_queue(native: usize) -> Option<CapsQueue> {
+    CAPS.with_borrow(|windows| {
+        windows
+            .iter()
+            .find(|(id, _)| *id == native)
+            .map(|(_, queue)| queue.clone())
+    })
 }
 
 /// The queue of the routed window `native`, if its keys go to the host. Main thread (the pump).
@@ -216,6 +256,7 @@ pub fn timer_count() -> usize {
 pub struct Window {
     inner: platform::Window,
     keys: KeyQueue,
+    caps: CapsQueue,
     header: Rc<Header>,
 }
 
@@ -231,29 +272,34 @@ impl Window {
             return Err("Editor windows can only be created on the main thread.".into());
         }
         let header = Rc::new(Header::default());
+        let inner = platform::Window::create(
+            title,
+            width.max(1),
+            height.max(1),
+            resizable,
+            callback,
+            header.clone(),
+        )?;
+        let caps = Rc::new(RefCell::new(Vec::new()));
+        CAPS.with_borrow_mut(|windows| windows.push((inner.native_id(), caps.clone())));
         Ok(Window {
-            inner: platform::Window::create(
-                title,
-                width.max(1),
-                height.max(1),
-                resizable,
-                callback,
-                header.clone(),
-            )?,
+            inner,
             keys: Rc::new(RefCell::new(Vec::new())),
+            caps,
             header,
         })
     }
 
     /// Shows what the host decided in the header strip.
-    pub fn set_header(&self, state: HeaderState) {
-        if self.header.set_state(state) {
+    pub fn set_header(&self, state: HeaderState, theme: header::HeaderTheme) {
+        let changed = self.header.set_state(state) | self.header.set_theme(theme);
+        if changed {
             self.inner.header_changed();
         }
     }
 
     /// The header clicks since the last call: each button with the state the user wants.
-    pub fn take_header_clicks(&self) -> Vec<(Button, bool)> {
+    pub fn take_header_clicks(&self) -> Vec<(InputStamp, Button, bool)> {
         self.header.take_clicks()
     }
 
@@ -279,8 +325,12 @@ impl Window {
     }
 
     /// The keys taken from the plugin since the last call.
-    pub fn take_keys(&self) -> Vec<KeyEvent> {
+    pub fn take_keys(&self) -> Vec<(InputStamp, KeyEvent)> {
         std::mem::take(&mut *self.keys.borrow_mut())
+    }
+
+    pub fn take_caps_changes(&self) -> Vec<(InputStamp, bool)> {
+        std::mem::take(&mut *self.caps.borrow_mut())
     }
 
     /// The area below the header the plugin's view goes in: NSView* on macOS, HWND on Windows, the X11 window id on
@@ -304,6 +354,7 @@ impl Drop for Window {
     fn drop(&mut self) {
         let native = self.inner.native_id();
         ROUTED.with_borrow_mut(|routed| routed.retain(|(id, _)| *id != native));
+        CAPS.with_borrow_mut(|windows| windows.retain(|(id, _)| *id != native));
     }
 }
 

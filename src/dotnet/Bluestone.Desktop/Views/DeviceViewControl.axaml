@@ -392,14 +392,21 @@
                             <TextBlock Classes="micro" Text="{Binding MoreParametersText}" IsVisible="{Binding HasMoreParameters}" />
                           </StackPanel>
                           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="1">
-                            <!-- The open editor window: pinned (when editors follow the selection), and where its keys go. -->
+                            <!-- The open editor window: pinned (when editors follow the selection), and global keyboard MIDI. -->
                             <ToggleButton Classes="tool tiny" IsChecked="{Binding IsEditorPinned, Mode=OneWay}" Command="{Binding ToggleEditorPinnedCommand}"
                                           IsVisible="{Binding CanPinEditor}" ToolTip.Tip="{Binding PinTip}" AutomationProperties.Name="Pin plugin editor">
                               <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Pin}" /></Border>
                             </ToggleButton>
                             <ToggleButton Classes="tool tiny" IsChecked="{Binding EditorKeysToBluestone, Mode=OneWay}" Command="{Binding ToggleEditorKeysCommand}"
-                                          IsVisible="{Binding IsEditorOpen}" IsEnabled="{Binding CanRouteEditorKeys}" ToolTip.Tip="{Binding KeysTip}"
-                                          ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Send editor keys to Bluestone">
+                                          IsVisible="{Binding IsEditorOpen}" IsEnabled="{Binding CanRouteEditorKeys}"
+                                          ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Computer keyboard MIDI"
+                                          AutomationProperties.HelpText="Caps Lock on/off sets MIDI on/off. Click to toggle until the next observed Caps Lock change. Turn MIDI off to type in supported plugin editors.">
+                              <ToolTip.Tip>
+                                <StackPanel MaxWidth="{StaticResource Width.TransportPopoverMax}" Spacing="{StaticResource Space.XS}">
+                                  <TextBlock Text="{Binding KeysTip}" TextWrapping="Wrap" />
+                                  <TextBlock Text="Caps Lock on/off sets MIDI on/off. Click to toggle until the next observed Caps Lock change." TextWrapping="Wrap" />
+                                </StackPanel>
+                              </ToolTip.Tip>
                               <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" /></Border>
                             </ToggleButton>
                             <Button Classes="tool tiny" Classes.editorHidden="{Binding IsEditorHidden}" Command="{Binding OpenEditorCommand}" IsVisible="{Binding CanOpenEditor}"

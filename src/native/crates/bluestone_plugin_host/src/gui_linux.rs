@@ -252,7 +252,9 @@ fn process_x_events() {
                 }
                 Event::ButtonPress(e) if e.detail == 1 => {
                     if let Some(entry) = display.entry_of_header(e.event)
-                        && entry.header.click(e.event_x as f64, e.event_y as f64)
+                        && entry
+                            .header
+                            .click(e.event_x as f64, e.event_y as f64, e.time)
                     {
                         display.draw_header(entry);
                     }
@@ -322,12 +324,19 @@ impl Display {
 
     fn draw_header(&self, entry: &WindowEntry) {
         let c = &self.connection;
+        let theme = entry.header.theme();
+        if let Some(theme) = theme {
+            let _ = c.change_window_attributes(
+                entry.header_window,
+                &ChangeWindowAttributesAux::new().background_pixel(theme.background),
+            );
+        }
         let _ = c.clear_area(false, entry.header_window, 0, 0, 0, 0);
-        if let Some(depth) = self.image_depth {
+        if let (Some(depth), Some(theme)) = (self.image_depth, theme) {
             let state = entry.header.state();
             let width = header::drawn_width(&state).ceil() as usize;
             let height = super::header_height(1.0) as usize;
-            let pixels = header::render(&state, width, height, 1.0);
+            let pixels = header::render_with_theme(&state, width, height, 1.0, &theme);
             let data: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
             if let Ok(gc) = c.generate_id() {
                 let _ = c.create_gc(gc, entry.header_window, &CreateGCAux::new());
@@ -484,7 +493,7 @@ impl Window {
                     WindowClass::INPUT_OUTPUT,
                     0,
                     &CreateWindowAux::new()
-                        .background_pixel(header::BACKGROUND)
+                        .background_pixel(display.black)
                         .event_mask(EventMask::EXPOSURE | EventMask::BUTTON_PRESS),
                 )
                 .map_err(|e| e.to_string())?;

@@ -700,8 +700,9 @@ that overrides the global one. These are user settings (`PluginHostingSettings`)
 device in it Crashed and says which went down together. When the plan is compiled, a plugin MIDI effect runs in
 its worker over the arrangement and its output joins the chain like a built-in device's (ADR 0028). A plugin's
 editor opens in a separate window owned by its worker; `PluginEditorWindows` hides and shows editors as the
-selection moves, keeps per-editor pins, and can ask the worker to forward an editor's keys to Bluestone (macOS
-and Windows; not Linux X11) (ADR 0040). Modules are scanned in their own scanner processes from a list of
+selection moves and keeps per-editor pins. The global computer-keyboard MIDI state controls key forwarding in
+supported macOS and Windows editor windows, while Caps Lock observations and the transport and editor controls
+update the same state (ADR 0040). Linux X11 plugin-view input is not forwarded. Modules are scanned in their own scanner processes from a list of
 plugin folders; the Plugins view (Window ▸ Plugins… on macOS, File ▸ Plugins… elsewhere) rescans them and
 retries quarantined modules, and plugins it finds join the device catalog without a restart. See
 [plugin-hosting.md](plugin-hosting.md).

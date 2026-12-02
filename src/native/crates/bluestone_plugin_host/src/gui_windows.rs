@@ -13,9 +13,9 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLACK_BRUSH, BeginPaint, DIB_RGB_COLORS, EndPaint,
-    GetStockObject, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONULL, MonitorFromWindow, PAINTSTRUCT,
-    SetDIBitsToDevice,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLACK_BRUSH, BeginPaint, COLOR_WINDOW, DIB_RGB_COLORS,
+    EndPaint, FillRect, GetStockObject, GetSysColorBrush, HBRUSH, InvalidateRect,
+    MONITOR_DEFAULTTONULL, MonitorFromWindow, PAINTSTRUCT, SetDIBitsToDevice,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -29,7 +29,7 @@ use windows_sys::Win32::UI::Controls::{
 };
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, VK_CAPITAL, VK_CONTROL, VK_F4, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -101,10 +101,23 @@ pub fn pump(timeout: Duration) {
             if take_key(&message) {
                 continue;
             }
+            let previous = USER_CLOSE_INPUT.replace(if user_close_input(&message) {
+                GetAncestor(message.hwnd, GA_ROOT)
+            } else {
+                std::ptr::null_mut()
+            });
             TranslateMessage(&message);
             DispatchMessageW(&message);
+            USER_CLOSE_INPUT.set(previous);
         }
     }
+}
+
+fn user_close_input(message: &MSG) -> bool {
+    (message.message == WM_NCLBUTTONDOWN && message.wParam == HTCLOSE as usize)
+        || (message.message == WM_SYSKEYDOWN
+            && message.wParam == VK_F4 as usize
+            && (message.lParam >> 29) & 1 == 1)
 }
 
 /// Takes a keyboard message for an editor window whose keys go to the host (the window or any child of it): key presses
@@ -117,6 +130,25 @@ fn take_key(message: &MSG) -> bool {
     }
     // SAFETY: GetAncestor accepts any window handle, including one that no longer exists.
     let root = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
+    if kind == WM_SYSKEYDOWN
+        && message.wParam == VK_F4 as usize
+        && unsafe { GetKeyState(VK_MENU as i32) } < 0
+    {
+        return false;
+    }
+    if is_key && message.wParam == VK_CAPITAL as usize {
+        if matches!(kind, WM_KEYDOWN | WM_SYSKEYDOWN)
+            && (message.lParam >> 30) & 1 == 0
+            && let Some(queue) = super::caps_queue(root as usize)
+        {
+            // SAFETY: GetKeyState reads the toggle state associated with this message.
+            queue.borrow_mut().push((
+                super::input_stamp(message.time),
+                unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0,
+            ));
+        }
+        return false;
+    }
     let Some(queue) = super::routed_queue(root as usize) else {
         return false;
     };
@@ -139,12 +171,15 @@ fn take_key(message: &MSG) -> bool {
                 modifiers |= crate::keys::modifier::META;
             }
             let down = kind == WM_KEYDOWN || kind == WM_SYSKEYDOWN;
-            queue.borrow_mut().push(super::KeyEvent {
-                usage,
-                modifiers,
-                down,
-                repeat: down && (message.lParam >> 30) & 1 == 1,
-            });
+            queue.borrow_mut().push((
+                super::input_stamp(message.time),
+                super::KeyEvent {
+                    usage,
+                    modifiers,
+                    down,
+                    repeat: down && (message.lParam >> 30) & 1 == 1,
+                },
+            ));
         }
     }
     true
@@ -176,6 +211,12 @@ unsafe extern "system" fn window_procedure(
     let state =
         unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const WindowState).as_ref() };
     match (message, state) {
+        (WM_SYSCOMMAND, Some(_)) if (wparam as u32 & 0xfff0) == SC_CLOSE => {
+            if USER_CLOSE_INPUT.get() == window {
+                restore_host_focus(window);
+            }
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
         (WM_CLOSE, Some(state)) => {
             (state.callback)(WindowEvent::CloseRequested);
             0
@@ -263,7 +304,7 @@ unsafe extern "system" fn header_procedure(
             let scale = scale_of(window);
             let x = (lparam as u32 & 0xFFFF) as i16 as f64 / scale;
             let y = ((lparam as u32 >> 16) & 0xFFFF) as i16 as f64 / scale;
-            if data.header.click(x, y) {
+            if data.header.click(x, y, unsafe { GetMessageTime() as u32 }) {
                 // SAFETY: our own window.
                 unsafe { InvalidateRect(window, std::ptr::null(), 0) };
                 update_tips(window, data);
@@ -329,8 +370,12 @@ fn paint_header(window: HWND, header: &Header) {
         GetClientRect(window, &mut client);
         let width = (client.right - client.left).max(0) as usize;
         let height = (client.bottom - client.top).max(0) as usize;
-        if width > 0 && height > 0 {
-            let pixels = header::render(&header.state(), width, height, scale_of(window));
+        if width > 0
+            && height > 0
+            && let Some(theme) = header.theme()
+        {
+            let pixels =
+                header::render_with_theme(&header.state(), width, height, scale_of(window), &theme);
             let mut info: BITMAPINFO = std::mem::zeroed();
             info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
             info.bmiHeader.biWidth = width as i32;
@@ -353,6 +398,8 @@ fn paint_header(window: HWND, header: &Header) {
                 &info,
                 DIB_RGB_COLORS,
             );
+        } else {
+            FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
         }
         EndPaint(window, &paint);
     }
@@ -361,6 +408,8 @@ fn paint_header(window: HWND, header: &Header) {
 thread_local! {
     static EDITORS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
     static HOOK: Cell<HWINEVENTHOOK> = const { Cell::new(std::ptr::null_mut()) };
+    static LAST_HOST_WINDOW: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
+    static USER_CLOSE_INPUT: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
 }
 
 /// Starts following the foreground window, once. The hook's calls arrive through this thread's message pump.
@@ -379,7 +428,43 @@ fn watch_foreground() {
             0,
             WINEVENT_OUTOFCONTEXT,
         ));
-        super::set_bluestone_active(is_bluestone_window(GetForegroundWindow()));
+        let foreground = GetForegroundWindow();
+        remember_host_window(foreground);
+        super::set_bluestone_active(is_bluestone_window(foreground));
+    }
+}
+
+fn remember_host_window(window: HWND) {
+    let mut pid = 0;
+    // SAFETY: a stale or null handle yields no process id.
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    if pid != 0 && pid == super::host_process() {
+        LAST_HOST_WINDOW.set(window);
+    }
+}
+
+fn restore_host_focus(editor: HWND) {
+    // SAFETY: only the foreground editor can transfer the foreground in response to its close command.
+    unsafe {
+        if GetForegroundWindow() != editor {
+            return;
+        }
+        let target = LAST_HOST_WINDOW.get();
+        let mut pid = 0;
+        if !target.is_null() && IsWindow(target) != 0 && IsWindowVisible(target) != 0 {
+            GetWindowThreadProcessId(target, &mut pid);
+            if pid != 0 && pid == super::host_process() {
+                if SetForegroundWindow(target) == 0 {
+                    eprintln!(
+                        "Could not return focus to Bluestone after closing the plugin editor."
+                    );
+                }
+                return;
+            }
+        }
+        eprintln!(
+            "No eligible Bluestone window was available to receive focus after closing the plugin editor."
+        );
     }
 }
 
@@ -399,6 +484,7 @@ unsafe extern "system" fn foreground_changed(
     _thread: u32,
     _time: u32,
 ) {
+    remember_host_window(window);
     if super::set_bluestone_active(is_bluestone_window(window)) {
         EDITORS.with_borrow(|editors| {
             for editor in editors {
@@ -677,9 +763,35 @@ impl Drop for Window {
             if !data.tooltip.is_null() {
                 DestroyWindow(data.tooltip);
             }
+
             DestroyWindow(self.handle);
             drop(Box::from_raw(self.state));
             drop(data);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_close_button_press_or_alt_f4_qualifies_as_close_input() {
+        // SAFETY: MSG is a plain Win32 struct and all-zero fields form a valid test value.
+        let mut message: MSG = unsafe { std::mem::zeroed() };
+        message.message = WM_NCLBUTTONDOWN;
+        message.wParam = HTCLOSE as usize;
+        assert!(user_close_input(&message));
+        message.wParam = HTCAPTION as usize;
+        assert!(!user_close_input(&message));
+        message.message = WM_SYSKEYDOWN;
+        message.wParam = VK_F4 as usize;
+        message.lParam = 1 << 29;
+        assert!(user_close_input(&message));
+        message.lParam = 0;
+        assert!(!user_close_input(&message));
+        message.message = WM_SYSCOMMAND;
+        message.wParam = SC_CLOSE as usize;
+        assert!(!user_close_input(&message));
     }
 }

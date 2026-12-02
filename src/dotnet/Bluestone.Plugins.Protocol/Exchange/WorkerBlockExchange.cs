@@ -82,14 +82,15 @@ public sealed class WorkerBlockExchange : IDisposable
     public void MarkClosed() => Interlocked.Or(ref _region.Int32At(ExchangeLayout.FlagsOffset), (int)ExchangeState.Closed);
 
     /// <summary>
-    /// Claims the oldest submitted block (Submitted to Processing). False when none is waiting. A block whose header
-    /// is out of contract is completed at once with <see cref="BlockStatus.PluginError"/> and skipped.
+    /// Claims the oldest submitted block (Submitted to Processing). False when none is claimed; a slot that keeps
+    /// changing is retried on the next poll. A block whose header is out of contract is completed at once with
+    /// <see cref="BlockStatus.PluginError"/> and skipped.
     /// </summary>
     public bool TryBeginBlock(out WorkerBlock block)
     {
         block = default;
         var options = _layout.Options;
-        while (true)
+        for (var attempt = 0; attempt < options.SlotCount; attempt++)
         {
             var best = -1;
             var bestIndex = long.MaxValue;
@@ -112,33 +113,75 @@ public sealed class WorkerBlockExchange : IDisposable
                 return false;
             }
 
-            var slotOffset = _layout.SlotOffset(best);
-            ref var state = ref _region.Int32At(slotOffset + ExchangeLayout.SlotStateOffset);
-            if (Interlocked.CompareExchange(ref state, (int)SlotState.Processing, (int)SlotState.Submitted) != (int)SlotState.Submitted)
+            if (TryClaimScannedSlot(best, out block))
             {
-                // The host withdrew it in the meantime; look again.
-                continue;
+                return true;
             }
-
-            var slot = _region.Bytes(slotOffset, (int)_layout.SlotStride);
-            var frames = BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotFramesOffset..]);
-            var inputEvents = BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotInputEventCountOffset..]);
-            var changes = BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotParameterCountOffset..]);
-            if (frames < 1 || frames > options.MaxFrames || inputEvents < 0 || inputEvents > options.EventCapacity || changes < 0 || changes > options.ParameterChangeCapacity)
-            {
-                BinaryPrimitives.WriteInt32LittleEndian(slot[ExchangeLayout.SlotStatusOffset..], (int)BlockStatus.PluginError);
-                BinaryPrimitives.WriteInt32LittleEndian(slot[ExchangeLayout.SlotOutputEventCountOffset..], 0);
-                Volatile.Write(ref state, (int)SlotState.Done);
-                continue;
-            }
-
-            var transport = new TransportState(
-                BinaryPrimitives.ReadInt64LittleEndian(slot[ExchangeLayout.SlotTransportPositionOffset..]),
-                BinaryPrimitives.ReadDoubleLittleEndian(slot[ExchangeLayout.SlotTempoOffset..]),
-                BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotTransportFlagsOffset..]) != 0);
-            block = new WorkerBlock(slot, _layout, best, Volatile.Read(ref _region.Int64At(slotOffset + ExchangeLayout.SlotBlockIndexOffset)), frames, transport, inputEvents, changes);
-            return true;
         }
+
+        return false;
+    }
+
+    internal bool TryClaimScannedSlot(int best, out WorkerBlock block)
+    {
+        block = default;
+        var options = _layout.Options;
+        var slotOffset = _layout.SlotOffset(best);
+        if (Volatile.Read(ref _region.Int32At(slotOffset + ExchangeLayout.SlotStateOffset)) != (int)SlotState.Submitted)
+        {
+            return false;
+        }
+
+        var bestIndex = Volatile.Read(ref _region.Int64At(slotOffset + ExchangeLayout.SlotBlockIndexOffset));
+
+        // The host can submit an older block after the first scan passed its slot, then submit this one before it
+        // reaches this slot. Once this candidate is visible, a second scan sees any earlier outstanding submission.
+        for (var s = 0; s < options.SlotCount; s++)
+        {
+            var offset = _layout.SlotOffset(s);
+            if (Volatile.Read(ref _region.Int32At(offset + ExchangeLayout.SlotStateOffset)) == (int)SlotState.Submitted)
+            {
+                var index = Volatile.Read(ref _region.Int64At(offset + ExchangeLayout.SlotBlockIndexOffset));
+                if (index < bestIndex)
+                {
+                    best = s;
+                    bestIndex = index;
+                    slotOffset = offset;
+                }
+            }
+        }
+
+        ref var state = ref _region.Int32At(slotOffset + ExchangeLayout.SlotStateOffset);
+        if (Interlocked.CompareExchange(ref state, (int)SlotState.Processing, (int)SlotState.Submitted) != (int)SlotState.Submitted)
+        {
+            return false;
+        }
+
+        if (Volatile.Read(ref _region.Int64At(slotOffset + ExchangeLayout.SlotBlockIndexOffset)) != bestIndex)
+        {
+            // The host withdrew and reused this slot between the scan and the claim.
+            Volatile.Write(ref state, (int)SlotState.Submitted);
+            return false;
+        }
+
+        var slot = _region.Bytes(slotOffset, (int)_layout.SlotStride);
+        var frames = BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotFramesOffset..]);
+        var inputEvents = BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotInputEventCountOffset..]);
+        var changes = BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotParameterCountOffset..]);
+        if (frames < 1 || frames > options.MaxFrames || inputEvents < 0 || inputEvents > options.EventCapacity || changes < 0 || changes > options.ParameterChangeCapacity)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(slot[ExchangeLayout.SlotStatusOffset..], (int)BlockStatus.PluginError);
+            BinaryPrimitives.WriteInt32LittleEndian(slot[ExchangeLayout.SlotOutputEventCountOffset..], 0);
+            Volatile.Write(ref state, (int)SlotState.Done);
+            return false;
+        }
+
+        var transport = new TransportState(
+            BinaryPrimitives.ReadInt64LittleEndian(slot[ExchangeLayout.SlotTransportPositionOffset..]),
+            BinaryPrimitives.ReadDoubleLittleEndian(slot[ExchangeLayout.SlotTempoOffset..]),
+            BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotTransportFlagsOffset..]) != 0);
+        block = new WorkerBlock(slot, _layout, best, Volatile.Read(ref _region.Int64At(slotOffset + ExchangeLayout.SlotBlockIndexOffset)), frames, transport, inputEvents, changes);
+        return true;
     }
 
     /// <summary>Publishes the block's outputs and status (Processing to Done).</summary>

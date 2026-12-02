@@ -4,11 +4,16 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Bluestone.Application.Plugins;
 using Bluestone.Desktop.Controls;
+using Bluestone.Desktop.Services;
+using Bluestone.Desktop.Theme;
+using Bluestone.Domain.Projects;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Presentation;
 
@@ -16,17 +21,37 @@ namespace Bluestone.Desktop.Views;
 
 public partial class MainWindow : Window
 {
+    private const int DeferredCapsKeyLimit = 64;
     private readonly DispatcherTimer _frameTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer _autosaveTimer = new() { Interval = TimeSpan.FromSeconds(60) };
     private readonly DispatcherTimer _panicFlashTimer = new();
     private MainViewModel? _viewModel;
     private double _minimumSupportedWindowWidth;
     private bool _transportPaneCollapsePending;
-    private bool _keyboardToggleHeld;
     private ClipId? _renamingClip;
     private bool _closeConfirmed;
     private bool _syncingScroll;
     private readonly Dictionary<WorkspaceView, ViewWindow> _detached = [];
+    private uint? _rawInputTime;
+    private Task<bool?>? _capsRead;
+    private CapsLockObservationKind _capsReadKind;
+    private CapsLockReadRequest? _pendingCapsEvent;
+    private CapsLockReadRequest? _pendingCapsSnapshot;
+    private bool _discardCapsRead;
+    private bool _capsReadClosed;
+    private bool _reportedCapsReadFailure;
+    private bool _reportedCapsOverlap;
+    private readonly List<DeferredCapsKey> _deferredCapsKeys = [];
+    private readonly HashSet<PhysicalKey> _suppressedCapsKeys = [];
+    private readonly HashSet<PhysicalKey> _capsPhysicalKeysDown = [];
+    private IInputElement? _deferredCapsFocus;
+    private Project? _deferredCapsProject;
+    private TrackId? _deferredCapsTarget;
+    private bool _capsReadTimedOut;
+    private bool _capsReadBypassed;
+    private bool _capsKeyBufferBlocked;
+    private bool _applyingCapsRead;
+    private bool _replayingCapsKeys;
 
     public MainWindow()
     {
@@ -44,11 +69,44 @@ public partial class MainWindow : Window
     /// </summary>
     internal bool UseNativeMenuBar { get; init; } = OperatingSystem.IsMacOS();
 
+    internal Func<bool?> CapsLockReader { get; init; } = SystemCapsLock.Read;
+
+    internal bool CapsLockReaderMayBlock { get; init; } = OperatingSystem.IsLinux();
+
+    internal Func<uint>? InputTimestampReader { get; init; }
+
+    internal bool HasPendingCapsLockRead => _capsRead is not null;
+
     public void Attach(MainViewModel viewModel)
     {
         _viewModel = viewModel;
         _minimumSupportedWindowWidth = MinWidth;
         DataContext = viewModel;
+
+        UpdateEditorHeaderStyle();
+        Glow.Changed += OnGlowChanged;
+        Closed += (_, _) => Glow.Changed -= OnGlowChanged;
+        if (viewModel.Keyboard is { } keyboard)
+        {
+            keyboard.InputTimestampSource = CurrentInputTime;
+            keyboard.PropertyChanged += OnKeyboardTimelineChanged;
+            var manager = RawInputAccess.Manager();
+            var before = RawInputAccess.PreProcess(manager).Subscribe(new RawInputObserver(OnRawInput));
+            var after = RawInputAccess.PostProcess(manager).Subscribe(new RawInputObserver(_ => _rawInputTime = null));
+            Closed += (_, _) =>
+            {
+                before.Dispose();
+                after.Dispose();
+                keyboard.PropertyChanged -= OnKeyboardTimelineChanged;
+                keyboard.InputTimestampSource = null;
+                _capsReadClosed = true;
+                _pendingCapsEvent = null;
+                _pendingCapsSnapshot = null;
+                _deferredCapsKeys.Clear();
+                _suppressedCapsKeys.Clear();
+                _capsPhysicalKeysDown.Clear();
+            };
+        }
 
         _frameTimer.Tick += (_, _) => OnFrame();
         _frameTimer.Start();
@@ -125,11 +183,15 @@ public partial class MainWindow : Window
         SizeChanged += (_, _) => UpdateTransportLayout();
         AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnKeyboardKeyUp, RoutingStrategies.Tunnel);
+        Activated += (_, _) => ObserveCapsLock();
         Deactivated += (_, _) =>
         {
-            _keyboardToggleHeld = false;
             viewModel.Keyboard?.ReleaseAll();
+            DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied because focus changed.");
+            _suppressedCapsKeys.Clear();
+            _capsPhysicalKeysDown.Clear();
         };
+        ObserveCapsLock();
         viewModel.MonitorEntries.CollectionChanged += (_, _) =>
         {
             if (viewModel.MonitorEntries.Count > 0 && MonitorList.IsVisible)
@@ -1221,7 +1283,32 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (vm.Keyboard is { } keyboard && HandleKeyboardKeyDown(keyboard, e))
+        if (_suppressedCapsKeys.Contains(e.PhysicalKey))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (CapsLockReaderMayBlock && !_replayingCapsKeys && e.KeyModifiers == KeyModifiers.None && IsCapsModeKey(e.PhysicalKey)
+            && !_capsPhysicalKeysDown.Add(e.PhysicalKey) && _capsRead is not null && !_capsReadBypassed
+            && KeyboardSemitone(e.PhysicalKey) is not null)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (vm.Keyboard is { } keyboard && DeferCapsKey(e, down: true))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (!_replayingCapsKeys && _deferredCapsKeys.Count > 0)
+        {
+            DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied because the input context changed.");
+        }
+
+        if (vm.Keyboard is { } activeKeyboard && HandleKeyboardKeyDown(activeKeyboard, e))
         {
             e.Handled = true;
             return;
@@ -1395,26 +1482,14 @@ public partial class MainWindow : Window
     };
 
     /// <summary>
-    /// ` toggles the computer keyboard. While it is on, note keys and Z/X (octave) and C/V (velocity)
+    /// While the computer keyboard is on, note keys and Z/X (octave) and C/V (velocity)
     /// belong to it; everything else, including Space and command shortcuts, still works.
     /// </summary>
-    private bool HandleKeyboardKeyDown(ComputerKeyboardViewModel keyboard, KeyEventArgs e)
+    private static bool HandleKeyboardKeyDown(ComputerKeyboardViewModel keyboard, KeyEventArgs e)
     {
         if (e.KeyModifiers != KeyModifiers.None)
         {
             return false;
-        }
-
-        if (e.PhysicalKey == PhysicalKey.Backquote)
-        {
-            // Auto-repeat sends more key-downs while held; toggle once per press.
-            if (!_keyboardToggleHeld)
-            {
-                _keyboardToggleHeld = true;
-                keyboard.IsEnabled = !keyboard.IsEnabled;
-            }
-
-            return true;
         }
 
         if (!keyboard.IsEnabled)
@@ -1449,16 +1524,465 @@ public partial class MainWindow : Window
 
     private void OnKeyboardKeyUp(object? sender, KeyEventArgs e)
     {
-        if (e.PhysicalKey == PhysicalKey.Backquote)
+        if (!_replayingCapsKeys)
         {
-            _keyboardToggleHeld = false;
+            _capsPhysicalKeysDown.Remove(e.PhysicalKey);
         }
 
-        if (_viewModel?.Keyboard is { IsEnabled: true } keyboard && KeyboardSemitone(e.PhysicalKey) is { } semitone)
+        if (_suppressedCapsKeys.Remove(e.PhysicalKey))
         {
-            keyboard.Release(semitone);
+            if (_viewModel?.Keyboard is { } suppressedKeyboard && KeyboardSemitone(e.PhysicalKey) is { } suppressedNote)
+            {
+                suppressedKeyboard.Release(suppressedNote);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (_viewModel?.Keyboard is not { } keyboard)
+        {
+            return;
+        }
+
+        var semitone = KeyboardSemitone(e.PhysicalKey);
+        if (_deferredCapsKeys.Any(key => key.Down && key.PhysicalKey == e.PhysicalKey) && DeferCapsKey(e, down: false))
+        {
+            if (semitone is { } held)
+            {
+                keyboard.Release(held);
+            }
             e.Handled = true;
         }
+        else if (keyboard.IsEnabled && semitone is { } held)
+        {
+            keyboard.Release(held);
+            e.Handled = true;
+        }
+    }
+
+    private void OnGlowChanged(object? sender, EventArgs e) => UpdateEditorHeaderStyle();
+
+    private void UpdateEditorHeaderStyle()
+    {
+        if (_viewModel?.EditorWindows is { } editors)
+        {
+            editors.HeaderStyle = new PluginEditorHeaderStyle(
+                Palette.PanelHeader.ToUInt32() & 0xFFFFFF,
+                Palette.TextMuted.ToUInt32() & 0xFFFFFF,
+                Palette.Accent.ToUInt32() & 0xFFFFFF,
+                Palette.Token("Text.DisabledColor").ToUInt32() & 0xFFFFFF,
+                (ushort)(Glow.IsOn ? Math.Round(Glow.Strength * 100) : 0));
+        }
+    }
+
+    private uint CurrentInputTime() => InputTimestampReader?.Invoke() ?? _rawInputTime ?? SystemCapsLock.InputTime();
+
+    private uint CurrentClockTime() => InputTimestampReader?.Invoke() ?? SystemCapsLock.InputTime();
+
+    private void OnRawInput(RawInputEventArgs input)
+    {
+        _rawInputTime = unchecked((uint)RawInputAccess.Timestamp(input));
+        if (_deferredCapsKeys.Count > 0 && input is RawPointerEventArgs pointer
+            && RawInputAccess.PointerType(pointer) is RawPointerEventType.LeftButtonDown or RawPointerEventType.RightButtonDown
+                or RawPointerEventType.MiddleButtonDown or RawPointerEventType.XButton1Down or RawPointerEventType.XButton2Down
+                or RawPointerEventType.NonClientLeftButtonDown or RawPointerEventType.TouchBegin or RawPointerEventType.Wheel)
+        {
+            DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied because the input context changed.");
+        }
+
+        if (input is RawKeyEventArgs key
+            && (RawInputAccess.PhysicalKey(key) == PhysicalKey.CapsLock || RawInputAccess.Key(key) == Key.CapsLock))
+        {
+            var down = RawInputAccess.KeyType(key) == RawKeyEventType.KeyDown;
+            ObserveCapsLock(down ? CapsLockObservationKind.Event : CapsLockObservationKind.Snapshot, keyRelease: !down);
+        }
+    }
+
+    private void OnKeyboardTimelineChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ComputerKeyboardViewModel.IsEnabled) && _capsRead is not null && !_applyingCapsRead)
+        {
+            DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied because MIDI was toggled.");
+            if (_capsReadTimedOut || _capsKeyBufferBlocked)
+            {
+                _capsReadBypassed = true;
+                _discardCapsRead = true;
+                _pendingCapsEvent = null;
+                _pendingCapsSnapshot = null;
+            }
+        }
+
+        if (e.PropertyName != nameof(ComputerKeyboardViewModel.TimelineStatus)
+            || sender is not ComputerKeyboardViewModel keyboard
+            || keyboard.TimelineStatus == KeyboardTimelineResult.Applied)
+        {
+            return;
+        }
+
+        var failure = keyboard.TimelineStatus;
+        _viewModel?.ReportKeyboardOrderingWarning(
+            $"An input could not be ordered ({failure}) and may not have been applied. Input history was reset; retry the action if needed. Late inputs may also be discarded.");
+        DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied because input ordering was reset.");
+        bool? capsLock;
+        if (CapsLockReaderMayBlock)
+        {
+            _discardCapsRead = true;
+            _pendingCapsEvent = null;
+            _pendingCapsSnapshot = null;
+            capsLock = keyboard.ObservedCapsLock;
+        }
+        else
+        {
+            capsLock = CapsLockReader() ?? keyboard.ObservedCapsLock;
+        }
+
+        keyboard.ResetTimestampedHistory(CurrentClockTime(), capsLock, keyboard.IsEnabled);
+    }
+
+    private void ObserveCapsLock(CapsLockObservationKind kind = CapsLockObservationKind.Snapshot, bool keyRelease = false)
+    {
+        if (_viewModel?.Keyboard is not { } keyboard || _capsReadClosed)
+        {
+            return;
+        }
+
+        var request = new CapsLockReadRequest(
+            kind == CapsLockObservationKind.Event ? CurrentInputTime() : CurrentClockTime(), kind);
+        if (!CapsLockReaderMayBlock)
+        {
+            if (CapsLockReader() is { } state)
+            {
+                _ = keyboard.ObserveCapsLock(state, request.Timestamp, request.Kind);
+            }
+            return;
+        }
+
+        if (_capsRead is not null && _capsReadBypassed && kind == CapsLockObservationKind.Snapshot)
+        {
+            return;
+        }
+
+        if (_capsRead is null)
+        {
+            StartCapsLockRead(request);
+        }
+        else if (keyRelease)
+        {
+            _pendingCapsSnapshot = request;
+        }
+        else if (kind == CapsLockObservationKind.Snapshot
+            && (_capsReadKind == CapsLockObservationKind.Event || _pendingCapsEvent is not null))
+        {
+            DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied because focus changed.");
+            _pendingCapsSnapshot = request;
+        }
+        else
+        {
+            if (kind == CapsLockObservationKind.Event)
+            {
+                DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied because Caps Lock changed again.");
+            }
+
+            if ((_capsReadKind == CapsLockObservationKind.Event || _pendingCapsEvent is not null) && !_reportedCapsOverlap)
+            {
+                _reportedCapsOverlap = true;
+                _viewModel?.ReportKeyboardOrderingWarning(
+                    "Caps Lock changed while its previous state was still being read. Use a keyboard button if the resulting MIDI state is not what you intended.");
+            }
+
+            _discardCapsRead = true;
+            _pendingCapsEvent = kind == CapsLockObservationKind.Event ? request : null;
+            _pendingCapsSnapshot = kind == CapsLockObservationKind.Snapshot ? request : null;
+        }
+
+        if (kind == CapsLockObservationKind.Event)
+        {
+            _capsReadBypassed = false;
+        }
+    }
+
+    private void StartCapsLockRead(CapsLockReadRequest request)
+    {
+        _capsReadKind = request.Kind;
+        _discardCapsRead = false;
+        _capsReadTimedOut = false;
+        _capsReadBypassed = false;
+        var read = Task.Run(CapsLockReader);
+        _capsRead = read;
+        _ = AwaitCapsLockReadAsync(read, request);
+    }
+
+    private async Task AwaitCapsLockReadAsync(Task<bool?> read, CapsLockReadRequest request)
+    {
+        using var timeout = new CancellationTokenSource();
+        if (await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(1), timeout.Token)).ConfigureAwait(false) != read)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_capsReadClosed && ReferenceEquals(_capsRead, read) && !read.IsCompleted)
+                {
+                    _capsReadTimedOut = true;
+                    DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied. Use a keyboard button and retry.");
+                    ReportCapsLockReadFailure("Reading Caps Lock is delayed. Use a keyboard button to change MIDI.");
+                }
+            });
+            await Task.WhenAny(read).ConfigureAwait(false);
+        }
+        else
+        {
+            timeout.Cancel();
+        }
+
+        Dispatcher.UIThread.Post(() => FinishCapsLockRead(read, request));
+    }
+
+    private void FinishCapsLockRead(Task<bool?> read, CapsLockReadRequest request)
+    {
+        if (read.IsFaulted)
+        {
+            System.Diagnostics.Trace.TraceError($"Reading Caps Lock failed: {read.Exception}");
+        }
+
+        if (_capsReadClosed || !ReferenceEquals(_capsRead, read))
+        {
+            return;
+        }
+
+        _capsRead = null;
+        if (read.IsFaulted)
+        {
+            ReportCapsLockReadFailure("Caps Lock could not be read. Use a keyboard button to change MIDI.");
+            DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied. Use a keyboard button and retry.");
+            _pendingCapsEvent = null;
+            _pendingCapsSnapshot = null;
+        }
+        else if (read.IsCanceled || read.Result is not { } state)
+        {
+            ReportCapsLockReadFailure("Caps Lock could not be read. Use a keyboard button to change MIDI.");
+            DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied. Use a keyboard button and retry.");
+            _pendingCapsEvent = null;
+            _pendingCapsSnapshot = null;
+        }
+        else
+        {
+            _reportedCapsReadFailure = false;
+            if (!_discardCapsRead && _viewModel?.Keyboard is { } keyboard)
+            {
+                _applyingCapsRead = true;
+                try
+                {
+                    _ = keyboard.ObserveCapsLock(state, request.Timestamp, request.Kind);
+                }
+                finally
+                {
+                    _applyingCapsRead = false;
+                }
+            }
+        }
+
+        if (_pendingCapsEvent is { } pendingEvent)
+        {
+            _pendingCapsEvent = null;
+            StartCapsLockRead(pendingEvent);
+        }
+        else if (_pendingCapsSnapshot is { } pendingSnapshot)
+        {
+            _pendingCapsSnapshot = null;
+            StartCapsLockRead(pendingSnapshot);
+        }
+        else
+        {
+            _reportedCapsOverlap = false;
+            _capsKeyBufferBlocked = false;
+            ReplayDeferredCapsKeys();
+        }
+    }
+
+    private void ReportCapsLockReadFailure(string message)
+    {
+        if (!_reportedCapsReadFailure)
+        {
+            _reportedCapsReadFailure = true;
+            System.Diagnostics.Trace.TraceWarning(message);
+            _viewModel?.ReportKeyboardOrderingWarning(message);
+        }
+    }
+
+    private bool DeferCapsKey(KeyEventArgs e, bool down)
+    {
+        if (!CapsLockReaderMayBlock || _capsRead is null || _capsReadBypassed || _replayingCapsKeys
+            || Settings.IsOpen || IsTransportPopoverOpen() || FocusedTextBox() is not null
+            || (down && e.KeyModifiers != KeyModifiers.None) || !IsCapsModeKey(e.PhysicalKey))
+        {
+            return false;
+        }
+
+        if (_capsReadTimedOut || _capsKeyBufferBlocked)
+        {
+            if (down)
+            {
+                _suppressedCapsKeys.Add(e.PhysicalKey);
+            }
+            return true;
+        }
+
+        if (_deferredCapsKeys.Count == DeferredCapsKeyLimit)
+        {
+            DiscardDeferredCapsKeys("Too many keyboard inputs were waiting for Caps Lock. Use a keyboard button and retry.");
+            _capsKeyBufferBlocked = true;
+            if (down)
+            {
+                _suppressedCapsKeys.Add(e.PhysicalKey);
+            }
+            return true;
+        }
+
+        if (_deferredCapsKeys.Count == 0)
+        {
+            _deferredCapsFocus = FocusManager?.GetFocusedElement();
+            _deferredCapsProject = _viewModel?.Project;
+            _deferredCapsTarget = _viewModel?.RecordTarget?.Id;
+        }
+
+        _deferredCapsKeys.Add(new DeferredCapsKey(e.Key, e.PhysicalKey, e.KeyModifiers, down));
+        return true;
+    }
+
+    private static bool IsCapsModeKey(PhysicalKey key) =>
+        KeyboardSemitone(key) is not null || key is PhysicalKey.Z or PhysicalKey.X or PhysicalKey.C or PhysicalKey.V;
+
+    private void DiscardDeferredCapsKeys(string message)
+    {
+        if (_deferredCapsKeys.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var key in _deferredCapsKeys)
+        {
+            if (key.Down)
+            {
+                _suppressedCapsKeys.Add(key.PhysicalKey);
+            }
+            else
+            {
+                _suppressedCapsKeys.Remove(key.PhysicalKey);
+            }
+        }
+
+        _deferredCapsKeys.Clear();
+        _deferredCapsFocus = null;
+        _deferredCapsProject = null;
+        _deferredCapsTarget = null;
+        _viewModel?.Keyboard?.ReleaseAll();
+        _viewModel?.ReportKeyboardOrderingWarning(message);
+    }
+
+    private void ReplayDeferredCapsKeys()
+    {
+        if (_deferredCapsKeys.Count == 0)
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(_deferredCapsFocus, FocusManager?.GetFocusedElement())
+            || !ReferenceEquals(_deferredCapsProject, _viewModel?.Project)
+            || _deferredCapsTarget != _viewModel?.RecordTarget?.Id
+            || Settings.IsOpen || IsTransportPopoverOpen() || FocusedTextBox() is not null)
+        {
+            DiscardDeferredCapsKeys("Keyboard input waiting for Caps Lock was not applied because the input context changed.");
+            return;
+        }
+
+        var droppedNote = false;
+        if (_viewModel?.Keyboard is { IsEnabled: true })
+        {
+            for (var i = _deferredCapsKeys.Count - 1; i >= 0; i--)
+            {
+                var key = _deferredCapsKeys[i];
+                if (KeyboardSemitone(key.PhysicalKey) is null)
+                {
+                    continue;
+                }
+
+                if (key.Down && _capsPhysicalKeysDown.Contains(key.PhysicalKey))
+                {
+                    _suppressedCapsKeys.Add(key.PhysicalKey);
+                }
+                _deferredCapsKeys.RemoveAt(i);
+                droppedNote = true;
+            }
+        }
+
+        if (droppedNote)
+        {
+            _viewModel?.ReportKeyboardOrderingWarning("Notes pressed while Caps Lock was being read were not applied. Retry them.");
+        }
+
+        var keys = _deferredCapsKeys.ToArray();
+        _deferredCapsKeys.Clear();
+        _deferredCapsFocus = null;
+        _deferredCapsProject = null;
+        _deferredCapsTarget = null;
+        _replayingCapsKeys = true;
+        try
+        {
+            foreach (var key in keys)
+            {
+                var input = new KeyEventArgs { Key = key.Key, PhysicalKey = key.PhysicalKey, KeyModifiers = key.Modifiers, Source = this };
+                if (key.Down)
+                {
+                    OnShortcutKeyDown(this, input);
+                }
+                else
+                {
+                    OnKeyboardKeyUp(this, input);
+                }
+            }
+        }
+        finally
+        {
+            _replayingCapsKeys = false;
+        }
+    }
+
+    private readonly record struct CapsLockReadRequest(uint Timestamp, CapsLockObservationKind Kind);
+
+    private readonly record struct DeferredCapsKey(Key Key, PhysicalKey PhysicalKey, KeyModifiers Modifiers, bool Down);
+
+    private sealed class RawInputObserver(Action<RawInputEventArgs> onNext) : IObserver<RawInputEventArgs>
+    {
+        public void OnNext(RawInputEventArgs value) => onNext(value);
+
+        public void OnError(Exception error) => System.Diagnostics.Trace.TraceError($"Raw input observation failed: {error}");
+
+        public void OnCompleted() { }
+    }
+
+    // Avalonia's reference assembly hides these raw-input members, though they exist in its runtime API.
+    private static class RawInputAccess
+    {
+        public static readonly Func<RawInputEventArgs, ulong> Timestamp = Getter<RawInputEventArgs, ulong>("Timestamp");
+        public static readonly Func<RawKeyEventArgs, PhysicalKey> PhysicalKey = Getter<RawKeyEventArgs, PhysicalKey>("PhysicalKey");
+        public static readonly Func<RawKeyEventArgs, Key> Key = Getter<RawKeyEventArgs, Key>("Key");
+        public static readonly Func<RawKeyEventArgs, RawKeyEventType> KeyType = Getter<RawKeyEventArgs, RawKeyEventType>("Type");
+        public static readonly Func<RawPointerEventArgs, RawPointerEventType> PointerType = Getter<RawPointerEventArgs, RawPointerEventType>("Type");
+        public static readonly Func<IInputManager, IObservable<RawInputEventArgs>> PreProcess = Getter<IInputManager, IObservable<RawInputEventArgs>>("PreProcess");
+        public static readonly Func<IInputManager, IObservable<RawInputEventArgs>> PostProcess = Getter<IInputManager, IObservable<RawInputEventArgs>>("PostProcess");
+
+        public static IInputManager Manager()
+        {
+            var locator = typeof(AvaloniaLocator).GetProperty("Current")?.GetValue(null)
+                ?? throw new InvalidOperationException("Avalonia's input service locator is unavailable.");
+            var getService = locator.GetType().GetMethod("GetService", [typeof(Type)])
+                ?? throw new InvalidOperationException("Avalonia's input service resolver is unavailable.");
+            return getService.Invoke(locator, [typeof(IInputManager)]) as IInputManager
+                ?? throw new InvalidOperationException("Avalonia input observation is unavailable.");
+        }
+
+        private static Func<T, TResult> Getter<T, TResult>(string name) =>
+            typeof(T).GetProperty(name)?.GetMethod?.CreateDelegate<Func<T, TResult>>()
+            ?? throw new InvalidOperationException($"Avalonia's raw input {name} is unavailable.");
     }
 
     /// <summary>

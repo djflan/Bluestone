@@ -48,18 +48,20 @@ public sealed class FrameCodecTests
         new InstanceCreated(Instance, 0, [new ParameterDescriptor(42, "Cutoff", 0.3, 0, "Hz", ParameterTraits.Automatable | ParameterTraits.List), new ParameterDescriptor(7, "CC 1", 0, 0, "", ParameterTraits.MidiController)], "p", 1, null),
         new ScanResult("/plugins/x86.vst3", [], ScanFailureKind.Unsupported, "built for x86_64 only"),
         new RenderEvents(Vst3, null, [], 48_000, 64, 128, [], [], [], "/plugins/Synth.clap"),
-        new OpenEditor(Instance, "Synth"),
-        new CloseEditor(Instance),
+        new OpenEditor(Instance, "Synth", 17),
+        new CloseEditor(Instance, 17),
         new PluginNotification(Instance, NotificationKind.ParameterEdited, 42, 0.75),
         new PluginNotification(Instance, NotificationKind.LatencyChanged, 0, 512),
         new PluginNotification(Instance, NotificationKind.StateDirty, 0, 0),
-        new PluginNotification(Instance, NotificationKind.EditorClosed, 0, 0),
+        new PluginNotification(Instance, NotificationKind.EditorClosed, 0, 0, EditorGeneration: 17),
         new PluginNotification(Instance, NotificationKind.ParametersChanged, 0, 0),
-        new SetEditorVisible(Instance, false),
-        new SetEditorKeyboard(Instance, true),
-        new PluginNotification(Instance, NotificationKind.EditorKey, 44, 1 | 8 | 256 | 512),
-        new SetEditorHeader(Instance, EditorButtonState.On, EditorButtonState.Hidden, EditorButtonState.Unavailable),
-        new PluginNotification(Instance, NotificationKind.EditorButton, (uint)EditorButton.Pin, 1),
+        new SetEditorVisible(Instance, false, 17),
+        new SetEditorKeyboard(Instance, true, 17),
+        new PluginNotification(Instance, NotificationKind.EditorKey, 44, 1 | 8 | 256 | 512, 123, 17, 5),
+        new SetEditorHeader(Instance, EditorButtonState.On, EditorButtonState.Hidden, EditorButtonState.Unavailable, new EditorHeaderTheme(0x123456, 0x234567, 0x345678, 0x456789, 175), 17),
+        new PluginNotification(Instance, NotificationKind.EditorButton, (uint)EditorButton.Pin, 1, 124, 17, 6),
+        new PluginNotification(Instance, NotificationKind.EditorCapsLock, 0, 0, 125, 17, 7),
+        new PluginNotification(Instance, NotificationKind.EditorCapsLock, 0, 1, 126, 17, 8),
     ];
 
     private static readonly PluginIdentity Vst3 = new("vst3", "Synth", "0123456789ABCDEF0123456789ABCDEF", "Synth", "Vendor", PluginKind.Instrument, "1.0");
@@ -93,9 +95,26 @@ public sealed class FrameCodecTests
     [InlineData(NotificationKind.EditorButton, 4u, 1)]
     [InlineData(NotificationKind.EditorButton, 1u, 0.5)]
     [InlineData(NotificationKind.EditorButton, 1u, 2)]
+    [InlineData(NotificationKind.EditorCapsLock, 1u, 1)]
+    [InlineData(NotificationKind.EditorCapsLock, 0u, 0.5)]
+    [InlineData(NotificationKind.EditorCapsLock, 0u, 2)]
     public void Decode_ANotificationWithValuesItsKindDoesNotAllow_Throws(NotificationKind kind, uint parameterId, double value)
     {
-        var encoded = FrameCodec.Encode(0, new PluginNotification(Instance, kind, parameterId, value));
+        var input = kind is NotificationKind.EditorKey or NotificationKind.EditorButton or NotificationKind.EditorCapsLock;
+        var editor = input || kind == NotificationKind.EditorClosed;
+        var encoded = FrameCodec.Encode(0, new PluginNotification(Instance, kind, parameterId, value, input ? 42u : 0, editor ? 1 : 0, input ? 1 : 0));
+
+        Assert.Throws<ProtocolException>(() => FrameCodec.Decode(encoded));
+    }
+
+    [Theory]
+    [InlineData(NotificationKind.EditorCapsLock, 0, 1)]
+    [InlineData(NotificationKind.EditorCapsLock, 1, 0)]
+    [InlineData(NotificationKind.EditorClosed, 0, 0)]
+    [InlineData(NotificationKind.ParameterEdited, 1, 0)]
+    public void Decode_ANotificationWithInvalidEditorMetadata_Throws(NotificationKind kind, long generation, long sequence)
+    {
+        var encoded = FrameCodec.Encode(0, new PluginNotification(Instance, kind, 0, 0, 0, generation, sequence));
 
         Assert.Throws<ProtocolException>(() => FrameCodec.Decode(encoded));
     }
@@ -119,10 +138,35 @@ public sealed class FrameCodecTests
     [Fact]
     public void Decode_AnUnknownEditorButtonState_Throws()
     {
-        var encoded = FrameCodec.Encode(1, new SetEditorHeader(Instance, EditorButtonState.Off, EditorButtonState.Off, EditorButtonState.Off));
-        encoded[^1] = 9;
+        var encoded = FrameCodec.Encode(1, new SetEditorHeader(Instance, EditorButtonState.Off, EditorButtonState.Off, EditorButtonState.Off, default, 17));
+        encoded[ProtocolLimits.LengthPrefixBytes + ProtocolLimits.FrameHeaderBytes + 16 + 2] = 9;
 
         Assert.Throws<ProtocolException>(() => FrameCodec.Decode(encoded));
+    }
+
+    [Theory]
+    [InlineData(0x01000000u, 100)]
+    [InlineData(0x00FFFFFFu, 201)]
+    public void Decode_AnInvalidEditorHeaderTheme_Throws(uint color, ushort glow)
+    {
+        var theme = new EditorHeaderTheme(color, 0, 0, 0, glow);
+        var encoded = FrameCodec.Encode(1, new SetEditorHeader(Instance, EditorButtonState.Off, EditorButtonState.Off, EditorButtonState.Off, theme, 17));
+
+        Assert.Throws<ProtocolException>(() => FrameCodec.Decode(encoded));
+    }
+
+    [Fact]
+    public void Decode_EditorRequestsWithoutAnIncarnation_Throws()
+    {
+        ProtocolMessage[] requests =
+        [
+            new OpenEditor(Instance, "Editor", 0),
+            new CloseEditor(Instance, 0),
+            new SetEditorVisible(Instance, true, 0),
+            new SetEditorKeyboard(Instance, true, 0),
+            new SetEditorHeader(Instance, EditorButtonState.Off, EditorButtonState.Off, EditorButtonState.Off, default, 0),
+        ];
+        Assert.All(requests, request => Assert.Throws<ProtocolException>(() => FrameCodec.Decode(FrameCodec.Encode(1, request))));
     }
 
     [Fact]

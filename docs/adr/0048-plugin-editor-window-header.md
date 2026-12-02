@@ -26,7 +26,7 @@ its plugin windows always stay above the song window. Bitwig has a pin in the co
   session choices) and sends back the state it settled on, so a refused click is undone in the window. Header updates
   are serialized and coalesced per device, like visibility.
 - **Pin keeps its meaning**: the editor stays open when another track is selected. It is hidden when editors do not
-  follow the selection. Keys is shown dimmed where routing is not possible.
+  follow the selection. The keyboard lamp reflects the global state even where local routing is not possible.
 - **Editors float above Bluestone while Bluestone is active.** An application counts as Bluestone if it is Bluestone's
   process, the worker itself, or another worker Bluestone started (its parent process is Bluestone's; the worker is
   given Bluestone's process id with `--host-pid`). While one is active, editor windows use the floating window level
@@ -37,7 +37,11 @@ its plugin windows always stay above the song window. Bitwig has a pin in the co
   so a hung plugin could freeze Bluestone.
 - A floating CLAP editor (the plugin's own window) has no header and does not float; `SetEditorHeader` answers
   `NotSupported` and is not asked again until the editor is reopened.
-- Protocol version 5; native plugin host C ABI version 2.
+- Protocol version 8; native plugin host C ABI version 4. The header receives theme-derived colors and the current LED
+  glow setting along with its state.
+
+The global keyboard MIDI amendment to ADR 0040 supersedes the per-editor keys choice above: the header button shows
+and toggles the same global state as the transport and device panel, even where that editor cannot forward keys.
 
 ## Consequences
 

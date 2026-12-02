@@ -279,6 +279,7 @@ fn a_block_keeps_its_parameter_changes_and_edits_while_the_main_thread_holds_the
             kind: notification_kind::PARAMETER_EDITED,
             id: PARAMETER,
             value: 0.25,
+            ..Default::default()
         }]
     );
 }
