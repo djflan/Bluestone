@@ -244,7 +244,9 @@ follow-ups.
    keyboard and screen-reader access; the matching device-panel controls and global keyboard MIDI transport control
    are accessible ([ADR 0048](adr/0048-plugin-editor-window-header.md)). Linux editor hosting, focus, and keyboard
    input limitations remain deferred; see the [platform support policy](platform-support.md#current-linux-follow-ups)
-   for the tracked follow-ups and technical details.
+   for the tracked follow-ups and technical details. Linux desktop notes pressed during a pending Caps Lock state
+   read are reported and discarded rather than recorded with incorrect timing; an event-time Caps Lock observation
+   is needed to preserve them.
 3. **Tier 2 Linux validation:** proportionate compatibility checks on Ubuntu 24.04 LTS with GNOME Wayland and
    XWayland, including native ALSA device, MIDI, and timing evidence on x86-64 and AArch64 where available. The
    default PipeWire route is not yet qualified; editor, input, and reduced-motion follow-ups remain listed in the
