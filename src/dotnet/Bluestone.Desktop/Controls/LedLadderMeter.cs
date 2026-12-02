@@ -284,8 +284,8 @@ public sealed class LedLadderMeter : Control
             return;
         }
 
-        ConsolePaint.Well(context, well, 2);
-        var inner = ConsolePaint.Snap(well).Deflate(RimWidth);
+        ConsolePaint.Well(context, well, 2, this);
+        var inner = ConsolePaint.Snap(well, this).Deflate(RimWidth);
         var column = Math.Min(ColumnWidth, inner.Width / 2);
         var (left, right, leftHold, rightHold) = Shown;
         // Show() is the device-chain's allocation-free single-level feed; it never opts in to the mixer presentation.
@@ -305,8 +305,8 @@ public sealed class LedLadderMeter : Control
             // A quiet tick either side of the well marks 0 dBFS, in the gap above the last cell a 0 dB peak lights; the
             // space above it reads as headroom, beside a scale or (in a device chain) without one.
             var colour = ConsolePaint.Alpha(Palette.Text, 0.6);
-            ConsolePaint.HLine(context, colour, well.X - NotchLength, well.X, notch);
-            ConsolePaint.HLine(context, colour, well.Right, well.Right + NotchLength, notch);
+            ConsolePaint.HLine(context, colour, well.X - NotchLength, well.X, notch, this);
+            ConsolePaint.HLine(context, colour, well.Right, well.Right + NotchLength, notch, this);
         }
     }
 

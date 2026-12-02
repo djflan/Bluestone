@@ -49,7 +49,7 @@ public sealed class TextKey : ToggleButton
 
     public override void Render(DrawingContext context)
     {
-        var r = ConsolePaint.Snap(new Rect(Bounds.Size));
+        var r = ConsolePaint.Snap(new Rect(Bounds.Size), this);
         var face = new RoundedRect(r, Radius);
         var on = IsChecked == true;
         Face(context, r, face, on);
@@ -114,8 +114,8 @@ public sealed class TextKey : ToggleButton
             context.DrawRectangle(ConsolePaint.Brush(key), null, face);
         }
 
-        ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, on ? 0.10 : 0.06), r.X + 2, r.Right - 2, r.Y + 0.5);
-        context.DrawRectangle(null, ConsolePaint.Pen(on ? ConsolePaint.Alpha(Palette.Accent, 0.45) : ConsolePaint.Alpha(ConsolePaint.Black, 0.55)), new RoundedRect(r.Deflate(0.5), Radius));
+        ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, on ? 0.10 : 0.06), r.X + 2, r.Right - 2, r.Y, this);
+        ConsolePaint.OutlineInside(context, r, Radius, on ? ConsolePaint.Alpha(Palette.Accent, 0.45) : ConsolePaint.Alpha(ConsolePaint.Black, 0.55), this);
         var label = Label(on);
         using (context.PushOpacity(IsEffectivelyEnabled ? 1 : 0.45))
         {

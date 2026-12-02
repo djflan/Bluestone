@@ -658,9 +658,9 @@ each with its own version, change event, and brush caches. Mixer ladders use `Mi
 and Out ladders use `ChainGradient`; fader gain LEDs use `GainGradient`. Each gradient has 2 to 8 color stops.
 The junction's MIDI LED uses one `MidiColour`; clip lamps stay fixed red outside the gradients. These and the level
 style are application preferences (`DisplayViewModel`, `display-settings.json`), not project data. Clip lamps follow
-actual over-level events, not the decaying display peak; their shared hold setting is a mixer preference. Older
-`signalGradient` settings load into both mixer and chain; gain starts with its own default. The former junction
-size, LED shape, and position settings were removed, and older settings files still load.
+actual over-level events, not the decaying display peak; their shared hold setting is a mixer preference. As of
+ADR 0053, the old gradient, MIDI-color, and peak-marker keys in `display-settings.json` are ignored rather than
+migrated; the theme supplies their defaults. The former junction size, LED shape, and position settings were removed.
 
 `Controls/LedMotion` is a shared UI-thread frame clock with one loop per window, driven by
 `TopLevel.RequestAnimationFrame` only while LEDs are changing. Controls retain brightness state and use cached
@@ -668,8 +668,9 @@ brush/glow steps; no animation work is added to the audio or MIDI real-time path
 settings (`DisplayViewModel.LedFade`, `LedWarmup`) default on and are independently switchable; the `Controls/LedFade`
 panel applies the fade to transport keys. Both settings are effectively off under macOS Reduce motion
 (`NSWorkspace`) or the Windows client-area animation preference, refreshed at startup and main-window activation;
-if that preference can't be read, `SystemMotion` reduces motion and traces one warning. Linux uses only the
-application switches.
+if that preference can't be read, `SystemMotion` reduces motion and traces one warning. Linux currently uses only
+the application switches because its system preference is not detected; cross-desktop support is tracked in
+[issue #156](https://github.com/djflan/Bluestone/issues/156).
 Headless manual-clock tests cover transitions and settling; ADR 0043 records the measured allocation scope
 and the unverified compositor and platform-preference paths.
 

@@ -8,7 +8,9 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Bluestone.Desktop.Controls;
+using Bluestone.Desktop.Theme;
 using Bluestone.Playback;
+using Bluestone.Presentation;
 using SkiaSharp;
 
 namespace Bluestone.Tests.Ui;
@@ -60,6 +62,12 @@ public sealed class WorkspaceToolbarTests
                 Assert.False(Near(gapPixel, ResourceColor(app, "State.SelectedSubtle")));
             }
 
+            // The view toggles and Undo/Redo are separate groups split only by the toolbar's spacing, not leftover well padding.
+            var undo = app.Window.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Undo");
+            var groupSpacing = app.Find<StackPanel>("WorkspaceTools").Spacing;
+            var groupGap = app.InWindow(undo, default).X - app.InWindow(topBar[^1], default).X - topBar[^1].Bounds.Width;
+            Assert.InRange(groupGap, groupSpacing - 0.01, groupSpacing + 0.01);
+
             foreach (var tool in tools.Skip(1))
             {
                 AssertLitGlyph(app, tool);
@@ -101,6 +109,7 @@ public sealed class WorkspaceToolbarTests
         Assert.False(icons[1].IsVisible);
         Assert.True(icons[0].IsVisible);
         Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(icons[0].Foreground));
+        Assert.Equal(1, icons[0].Opacity, 6);
         Assert.Equal(bounds, browser.Bounds);
         Assert.Equal(origin, app.InWindow(browser, default));
         Assert.Equal(iconOrigin, app.InWindow(icons[0], default));
@@ -110,6 +119,189 @@ public sealed class WorkspaceToolbarTests
         AssertLitGlyph(app, browser);
         Assert.Equal(bounds, browser.Bounds);
         Assert.Equal(origin, app.InWindow(browser, default));
+    });
+
+    [Fact]
+    public Task SingleGlyphTools_KeepReadableIdleAndFadeBetweenIdleAndLit() => HeadlessApp.RunAsync(async () =>
+    {
+        using var clock = new ManualLedClock();
+        await using var app = await AppUnderTest.OpenAsync(nativeMenuBar: true);
+        LedMotion.Fade = true;
+        LedMotion.ReduceMotion = false;
+        ShowReferenceState(app);
+        MoveAway(app);
+
+        var button = app.Window.GetVisualDescendants().OfType<Button>()
+            .Single(control => AutomationProperties.GetName(control) == "New track");
+        var lamp = Assert.Single(button.GetVisualDescendants().OfType<LedFade>());
+        var glyph = Assert.IsType<PathIcon>(Assert.Single(lamp.Children));
+        Assert.True(button.IsEffectivelyEnabled);
+        Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(glyph.Foreground));
+        Assert.Equal(1, glyph.Opacity, 6);
+
+        var at = app.InWindow(button, new Point(button.Bounds.Width / 2, button.Bounds.Height / 2));
+        app.Window.MouseMove(at);
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Primary"), ColorOf(glyph.Foreground));
+        app.Window.MouseDown(at, MouseButton.Left);
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Accent"), ColorOf(glyph.Foreground));
+        app.Window.MouseUp(at, MouseButton.Left);
+        MoveAway(app);
+        Assert.True(lamp.Lamp.IsRunning);
+        clock.Frame(70);
+        Assert.NotEqual(ResourceColor(app, "Accent"), ColorOf(glyph.Foreground));
+        Assert.NotEqual(ResourceColor(app, "Text.Secondary"), ColorOf(glyph.Foreground));
+        clock.Frame(140);
+        Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(glyph.Foreground));
+        Assert.Equal(1, glyph.Opacity, 6);
+
+        // A hidden editor is still an enabled tool, not a disabled or near-invisible indicator.
+        button.Classes.Add("tiny");
+        button.Classes.Add("editorHidden");
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(glyph.Foreground));
+        Assert.Equal(1, glyph.Opacity, 6);
+        app.Window.MouseMove(at);
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Primary"), ColorOf(glyph.Foreground));
+        MoveAway(app);
+
+        button.IsEnabled = false;
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Disabled"), ColorOf(glyph.Foreground));
+        Assert.Equal(1, lamp.Opacity, 6);
+    });
+
+    [Fact]
+    public Task SingleGlyphToggle_HasReadableOffAndAccentOn_WithHoverAndDisabledStates() => HeadlessApp.RunAsync(async () =>
+    {
+        using var clock = new ManualLedClock();
+        await using var app = await AppUnderTest.OpenAsync(nativeMenuBar: true);
+        LedMotion.Fade = true;
+        LedMotion.ReduceMotion = false;
+        ShowReferenceState(app);
+        app.ViewModel.LowerPane = LowerPane.PianoRoll;
+        app.Settle();
+        MoveAway(app);
+        var toggle = app.Window.GetVisualDescendants().OfType<ToggleButton>()
+            .Single(control => AutomationProperties.GetName(control) == "Snap");
+        var lamp = Assert.Single(toggle.GetVisualDescendants().OfType<LedFade>());
+        var glyph = Assert.IsType<PathIcon>(Assert.Single(lamp.Children));
+
+        toggle.IsChecked = false;
+        clock.Frame(1000);
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(glyph.Foreground));
+        Assert.Equal(1, glyph.Opacity, 6);
+        var at = app.InWindow(toggle, new Point(toggle.Bounds.Width / 2, toggle.Bounds.Height / 2));
+        app.Window.MouseMove(at);
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Primary"), ColorOf(glyph.Foreground));
+        toggle.IsChecked = true;
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Accent"), ColorOf(glyph.Foreground));
+        MoveAway(app);
+        toggle.IsChecked = false;
+        clock.Frame(1070);
+        Assert.NotEqual(ResourceColor(app, "Accent"), ColorOf(glyph.Foreground));
+        Assert.NotEqual(ResourceColor(app, "Text.Secondary"), ColorOf(glyph.Foreground));
+        clock.Frame(1140);
+        Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(glyph.Foreground));
+
+        foreach (var (fade, reduceMotion) in new[] { (false, false), (true, true) })
+        {
+            LedMotion.Fade = fade;
+            LedMotion.ReduceMotion = reduceMotion;
+            toggle.IsChecked = true;
+            Assert.Equal(ResourceColor(app, "Accent"), ColorOf(glyph.Foreground));
+            toggle.IsChecked = false;
+            Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(glyph.Foreground));
+            Assert.False(lamp.Lamp.IsRunning);
+        }
+
+        toggle.IsEnabled = false;
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Disabled"), ColorOf(glyph.Foreground));
+        Assert.Equal(1, lamp.Opacity, 6);
+    });
+
+    [Fact]
+    public Task TwoGlyphToggle_UsesReadableOffFace_AndKeepsAccentThroughRelease() => HeadlessApp.RunAsync(async () =>
+    {
+        using var clock = new ManualLedClock();
+        await using var app = await AppUnderTest.OpenAsync(nativeMenuBar: true);
+        LedMotion.Fade = true;
+        LedMotion.ReduceMotion = false;
+        ShowReferenceState(app);
+        MoveAway(app);
+        var toggle = Tool(app, "Inspector");
+        var lamp = Assert.Single(toggle.GetVisualDescendants().OfType<LedFade>());
+        var idle = Assert.IsType<PathIcon>(lamp.Children[0]);
+        var lit = Assert.IsType<PathIcon>(lamp.Children[1]);
+        Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(idle.Foreground));
+        Assert.Equal(1, idle.Opacity, 6);
+
+        var at = app.InWindow(toggle, new Point(toggle.Bounds.Width / 2, toggle.Bounds.Height / 2));
+        app.Window.MouseMove(at);
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Primary"), ColorOf(idle.Foreground));
+        app.Click(toggle);
+        Assert.True(toggle.IsChecked is true);
+        Assert.True(lit.IsVisible);
+        Assert.Equal(ResourceColor(app, "Accent"), ColorOf(lit.Foreground));
+        app.Click(toggle);
+        MoveAway(app);
+        Assert.True(idle.IsVisible);
+        Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(idle.Foreground));
+        Assert.Equal(ResourceColor(app, "Accent"), ColorOf(lit.Foreground));
+        clock.Frame(30);
+        Assert.InRange(lit.Opacity, 0.01, 0.99);
+        clock.Frame(60);
+        Assert.False(lit.IsVisible);
+        Assert.Equal(1, idle.Opacity, 6);
+
+        toggle.IsEnabled = false;
+        app.Settle();
+        Assert.Equal(ResourceColor(app, "Text.Disabled"), ColorOf(idle.Foreground));
+        Assert.Equal(1, lamp.Opacity, 6);
+    });
+
+    [Fact]
+    public Task GlyphTools_FollowThemeColorChanges() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync(nativeMenuBar: true);
+        ShowReferenceState(app);
+        MoveAway(app);
+        var button = app.Window.GetVisualDescendants().OfType<Button>()
+            .Single(control => AutomationProperties.GetName(control) == "New track");
+        var single = Assert.IsType<PathIcon>(Assert.Single(Assert.Single(button.GetVisualDescendants().OfType<LedFade>()).Children));
+        var layered = Assert.Single(Tool(app, "Inspector").GetVisualDescendants().OfType<LedFade>());
+        var idle = Assert.IsType<PathIcon>(layered.Children[0]);
+        var lit = Assert.IsType<PathIcon>(layered.Children[1]);
+        var shipped = Bluestone.Desktop.App.ShippedTheme!;
+        var alternate = shipped with
+        {
+            Colors = shipped.Colors.SetItem("Text.SecondaryColor", "#B1B2B3").SetItem("Accent.Color", "#AA5522"),
+        };
+        try
+        {
+            ThemeApplier.Apply(alternate);
+            app.Settle();
+            Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(single.Foreground));
+            Assert.Equal(ResourceColor(app, "Text.Secondary"), ColorOf(idle.Foreground));
+            Assert.Equal(ResourceColor(app, "Accent"), ColorOf(lit.Foreground));
+            var at = app.InWindow(button, new Point(button.Bounds.Width / 2, button.Bounds.Height / 2));
+            app.Window.MouseMove(at);
+            app.Window.MouseDown(at, MouseButton.Left);
+            app.Settle();
+            Assert.Equal(ResourceColor(app, "Accent"), ColorOf(single.Foreground));
+            app.Window.MouseUp(at, MouseButton.Left);
+        }
+        finally
+        {
+            ThemeApplier.Apply(shipped);
+        }
     });
 
     [Fact]
@@ -130,7 +322,7 @@ public sealed class WorkspaceToolbarTests
 
         app.Window.MouseDown(at, MouseButton.Left);
         app.Settle();
-        Assert.Equal(ResourceColor(app, "State.Hover"), ColorOf(Face(inspector).Background));
+        Assert.Equal(ResourceColor(app, "State.Pressed"), ColorOf(Face(inspector).Background));
         Assert.True(File.Exists(app.SaveFrame("toolbar-A-pressed-unchecked")));
         app.Window.MouseUp(at, MouseButton.Left);
         app.Settle();
@@ -141,7 +333,7 @@ public sealed class WorkspaceToolbarTests
 
         app.Window.MouseDown(at, MouseButton.Left);
         app.Settle();
-        Assert.Equal(ResourceColor(app, "State.Hover"), ColorOf(Face(inspector).Background));
+        Assert.Equal(ResourceColor(app, "State.Pressed"), ColorOf(Face(inspector).Background));
         Assert.Equal(new Thickness(0), Face(inspector).BorderThickness);
         app.Window.MouseUp(at, MouseButton.Left);
         app.Settle();
@@ -162,6 +354,17 @@ public sealed class WorkspaceToolbarTests
         Assert.NotEqual(ResourceColor(app, "Accent"), ColorOf(Face(inspector).BorderBrush));
         Assert.Equal(new Thickness(2), Face(inspector).BorderThickness);
         Assert.True(File.Exists(app.SaveFrame("toolbar-A-keyboard-focus")));
+        var undo = app.Window.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Undo");
+        var redo = app.Window.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Redo");
+        Assert.False(undo.IsEffectivelyEnabled);
+        Assert.False(redo.IsEffectivelyEnabled);
+        foreach (var button in new[] { undo, redo })
+        {
+            var lamp = Assert.Single(button.GetVisualDescendants().OfType<LedFade>());
+            var glyph = Assert.IsType<PathIcon>(Assert.Single(lamp.Children));
+            Assert.Equal(ResourceColor(app, "Text.Disabled"), ColorOf(glyph.Foreground));
+            Assert.Equal(1, lamp.Opacity, 6);
+        }
         app.Press(Key.I);
         Assert.False(app.ViewModel.IsInspectorVisible);
         Assert.False(inspector.IsChecked is true);
@@ -175,6 +378,7 @@ public sealed class WorkspaceToolbarTests
         inspector.IsEnabled = false;
         app.Settle();
         Assert.False(inspector.IsEffectivelyEnabled);
+        Assert.Equal(1, Assert.Single(inspector.GetVisualDescendants().OfType<LedFade>()).Opacity, 6);
         Assert.Equal(ResourceColor(app, "Text.Disabled"), ColorOf(inspector.Foreground));
         Assert.All(inspector.GetVisualDescendants().OfType<PathIcon>(), icon =>
         {

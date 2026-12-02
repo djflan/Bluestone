@@ -30,6 +30,16 @@ public sealed partial class ThemeApplierTests : IDisposable
         }
     }
 
+    [Fact]
+    public void SettingsDirectory_UsesConfiguredOverride()
+    {
+        var configuredDirectory = Path.Combine(Path.GetTempPath(), "bluestone-isolated-settings");
+        Assert.Equal(Path.GetFullPath(configuredDirectory), Desktop.App.ResolveSettingsDirectory(configuredDirectory));
+        Assert.Equal(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone"),
+            Desktop.App.ResolveSettingsDirectory(null));
+    }
+
     /// <summary>Every color the code palette reads, by its field, and the token it reads.</summary>
     internal static readonly ImmutableArray<(string Field, string Token)> PaletteTokens =
     [

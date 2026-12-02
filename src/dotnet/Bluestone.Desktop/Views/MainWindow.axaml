@@ -51,11 +51,15 @@
             </controls:GutterPanel>
             <controls:GutterPanel Classes="toolGutter">
               <StackPanel Orientation="Horizontal">
-                <Button Classes="tool" Command="{Binding UndoCommand}" ToolTip.Tip="Undo (Ctrl/Cmd+Z)" AutomationProperties.Name="Undo">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Undo}" />
+                <Button Classes="tool glyph" Command="{Binding UndoCommand}" ToolTip.Tip="Undo (Ctrl/Cmd+Z)" AutomationProperties.Name="Undo">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Undo}" />
+                  </controls:LedFade>
                 </Button>
-                <Button Classes="tool" Command="{Binding RedoCommand}" ToolTip.Tip="Redo (Ctrl/Cmd+Shift+Z)" AutomationProperties.Name="Redo">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Redo}" />
+                <Button Classes="tool glyph" Command="{Binding RedoCommand}" ToolTip.Tip="Redo (Ctrl/Cmd+Shift+Z)" AutomationProperties.Name="Redo">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Redo}" />
+                  </controls:LedFade>
                 </Button>
               </StackPanel>
             </controls:GutterPanel>
@@ -361,8 +365,10 @@
           <Grid ColumnDefinitions="Auto,*,Auto">
             <PathIcon Classes="stroke dockGlyph" Data="{StaticResource Icon.Inspector}" />
             <TextBlock Grid.Column="1" Classes="dockTitle" Text="Inspector" />
-            <Button Grid.Column="2" Classes="tool small" Command="{Binding Workspace.Inspector.CollapseCommand}" ToolTip.Tip="Hide the inspector (I)" AutomationProperties.Name="Collapse inspector">
-              <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" />
+            <Button Grid.Column="2" Classes="tool small glyph" Command="{Binding Workspace.Inspector.CollapseCommand}" ToolTip.Tip="Hide the inspector (I)" AutomationProperties.Name="Collapse inspector">
+              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" />
+              </controls:LedFade>
             </Button>
           </Grid>
         </Border>
@@ -380,25 +386,37 @@
             <Grid ColumnDefinitions="252,*,Auto">
               <StackPanel Orientation="Horizontal" Spacing="2" Margin="8,0" VerticalAlignment="Center">
                 <TextBlock Text="Tracks" Classes="trackListTitle" VerticalAlignment="Center" />
-                <Button Classes="tool" Command="{Binding AddTrackCommand}" ToolTip.Tip="New track (Ctrl/Cmd+T)" AutomationProperties.Name="New track">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" Width="13" Height="13" />
+                <Button Classes="tool glyph" Command="{Binding AddTrackCommand}" ToolTip.Tip="New track (Ctrl/Cmd+T)" AutomationProperties.Name="New track">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" Width="13" Height="13" />
+                  </controls:LedFade>
                 </Button>
-                <Button Classes="tool" Command="{Binding DuplicateTracksCommand}" ToolTip.Tip="Duplicate the selected tracks (Ctrl/Cmd+D)" AutomationProperties.Name="Duplicate tracks">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Duplicate}" Width="13" Height="13" />
+                <Button Classes="tool glyph" Command="{Binding DuplicateTracksCommand}" ToolTip.Tip="Duplicate the selected tracks (Ctrl/Cmd+D)" AutomationProperties.Name="Duplicate tracks">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Duplicate}" Width="13" Height="13" />
+                  </controls:LedFade>
                 </Button>
-                <Button Classes="tool" Command="{Binding DeleteTracksCommand}" ToolTip.Tip="Delete the selected tracks (⌫)" AutomationProperties.Name="Delete tracks">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Trash}" Width="13" Height="13" />
+                <Button Classes="tool glyph" Command="{Binding DeleteTracksCommand}" ToolTip.Tip="Delete the selected tracks (⌫)" AutomationProperties.Name="Delete tracks">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Trash}" Width="13" Height="13" />
+                  </controls:LedFade>
                 </Button>
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="8,0" VerticalAlignment="Center">
-                <Button Classes="tool" Command="{Binding ZoomOutCommand}" ToolTip.Tip="Zoom out (Ctrl/Cmd+−). Or drag down in the beat ruler" AutomationProperties.Name="Zoom out">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.ZoomOut}" Width="13" Height="13" />
+                <Button Classes="tool glyph" Command="{Binding ZoomOutCommand}" ToolTip.Tip="Zoom out (Ctrl/Cmd+−). Or drag down in the beat ruler" AutomationProperties.Name="Zoom out">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.ZoomOut}" Width="13" Height="13" />
+                  </controls:LedFade>
                 </Button>
-                <Button Classes="tool" Command="{Binding ZoomInCommand}" ToolTip.Tip="Zoom in (Ctrl/Cmd+=). Or drag up in the beat ruler" AutomationProperties.Name="Zoom in">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.ZoomIn}" Width="13" Height="13" />
+                <Button Classes="tool glyph" Command="{Binding ZoomInCommand}" ToolTip.Tip="Zoom in (Ctrl/Cmd+=). Or drag up in the beat ruler" AutomationProperties.Name="Zoom in">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.ZoomIn}" Width="13" Height="13" />
+                  </controls:LedFade>
                 </Button>
-                <Button Classes="tool" Command="{Binding ZoomToFitCommand}" ToolTip.Tip="Zoom to fit the project (Ctrl/Cmd+0). Selected clips: Shift+Ctrl/Cmd+0; the loop: Alt+Ctrl/Cmd+0" AutomationProperties.Name="Zoom to fit">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.ZoomFit}" Width="13" Height="13" />
+                <Button Classes="tool glyph" Command="{Binding ZoomToFitCommand}" ToolTip.Tip="Zoom to fit the project (Ctrl/Cmd+0). Selected clips: Shift+Ctrl/Cmd+0; the loop: Alt+Ctrl/Cmd+0" AutomationProperties.Name="Zoom to fit">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.ZoomFit}" Width="13" Height="13" />
+                  </controls:LedFade>
                 </Button>
               </StackPanel>
             </Grid>
@@ -645,9 +663,11 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
-              <Button Classes="tool small" Command="{Binding Workspace.AddDeviceViewCommand}" VerticalAlignment="Center" Margin="2,0"
+              <Button Classes="tool small glyph" Command="{Binding Workspace.AddDeviceViewCommand}" VerticalAlignment="Center" Margin="2,0"
                       ToolTip.Tip="New Device View, following the selected track" AutomationProperties.Name="New Device View">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" />
+                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Plus}" />
+                </controls:LedFade>
               </Button>
               <Border Classes="separator" Height="14" />
               <RadioButton Classes="tab" GroupName="LowerPane" IsChecked="{Binding LowerPane, Mode=OneWay, Converter={x:Static theme:EnumEqualsConverter.Instance}, ConverterParameter=PianoRoll}"
@@ -684,18 +704,26 @@
             <!-- Piano roll tools -->
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="8,0" VerticalAlignment="Center" DataContext="{Binding Editor}" x:DataType="vm:EditorViewModel"
                         IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).LowerPane, Converter={x:Static theme:EnumEqualsConverter.Instance}, ConverterParameter=PianoRoll}">
-              <ToggleButton Classes="tool" IsChecked="{Binding IsArrow}" ToolTip.Tip="Arrow: select, move, and resize (1)" AutomationProperties.Name="Arrow tool">
-                <PathIcon Data="{StaticResource Icon.Arrow}" Width="13" Height="13" />
+              <ToggleButton Classes="tool glyph" IsChecked="{Binding IsArrow}" ToolTip.Tip="Arrow: select, move, and resize (1)" AutomationProperties.Name="Arrow tool">
+                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                  <PathIcon Data="{StaticResource Icon.Arrow}" Width="13" Height="13" />
+                </controls:LedFade>
               </ToggleButton>
-              <ToggleButton Classes="tool" IsChecked="{Binding IsPencil}" ToolTip.Tip="Pencil: draw notes and controller lines (2)" AutomationProperties.Name="Pencil tool">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Pencil}" Width="14" Height="14" />
+              <ToggleButton Classes="tool glyph" IsChecked="{Binding IsPencil}" ToolTip.Tip="Pencil: draw notes and controller lines (2)" AutomationProperties.Name="Pencil tool">
+                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Pencil}" Width="14" Height="14" />
+                </controls:LedFade>
               </ToggleButton>
-              <ToggleButton Classes="tool" IsChecked="{Binding IsEraser}" ToolTip.Tip="Eraser: delete notes and controller points (3)" AutomationProperties.Name="Eraser tool">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Eraser}" Width="14" Height="14" />
+              <ToggleButton Classes="tool glyph" IsChecked="{Binding IsEraser}" ToolTip.Tip="Eraser: delete notes and controller points (3)" AutomationProperties.Name="Eraser tool">
+                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Eraser}" Width="14" Height="14" />
+                </controls:LedFade>
               </ToggleButton>
               <Border Classes="separator" Height="16" />
-              <ToggleButton Classes="tool" IsChecked="{Binding IsSnapEnabled}" ToolTip.Tip="Snap to grid (hold ⌘/Ctrl while dragging to ignore it)" AutomationProperties.Name="Snap">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Magnet}" Width="14" Height="14" />
+              <ToggleButton Classes="tool glyph" IsChecked="{Binding IsSnapEnabled}" ToolTip.Tip="Snap to grid (hold ⌘/Ctrl while dragging to ignore it)" AutomationProperties.Name="Snap">
+                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Magnet}" Width="14" Height="14" />
+                </controls:LedFade>
               </ToggleButton>
               <ComboBox ItemsSource="{x:Static vm:GridOption.All}" SelectedItem="{Binding Snap}" Width="74" AutomationProperties.Name="Snap grid" ToolTip.Tip="Grid" />
               <Border Classes="separator" Height="16" />
@@ -716,8 +744,10 @@
                 <PathIcon Data="{StaticResource Icon.Warning}" Width="9" Height="9" Foreground="{StaticResource State.Warning}" />
                 <TextBlock Text="Overridden by automation" Classes="muted" FontSize="10.5" VerticalAlignment="Center" />
               </StackPanel>
-              <ToggleButton Classes="tool" IsChecked="{Binding FollowPlayhead}" ToolTip.Tip="Follow the playhead" AutomationProperties.Name="Follow playhead">
-                <PathIcon Classes="stroke" Data="{StaticResource Icon.Follow}" Width="14" Height="14" />
+              <ToggleButton Classes="tool glyph" IsChecked="{Binding FollowPlayhead}" ToolTip.Tip="Follow the playhead" AutomationProperties.Name="Follow playhead">
+                <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Follow}" Width="14" Height="14" />
+                </controls:LedFade>
               </ToggleButton>
             </StackPanel>
 
@@ -853,11 +883,15 @@
               <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                 <PathIcon Classes="stroke dockGlyph" Data="{StaticResource Icon.Browser}" />
                 <TextBlock Grid.Column="1" Classes="dockTitle" Text="Browser" />
-                <Button Grid.Column="2" Classes="tool small" Command="{Binding Workspace.Browser.DetachCommand}" ToolTip.Tip="Detach to its own window" AutomationProperties.Name="Detach Browser">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+                <Button Grid.Column="2" Classes="tool small glyph" Command="{Binding Workspace.Browser.DetachCommand}" ToolTip.Tip="Detach to its own window" AutomationProperties.Name="Detach Browser">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+                  </controls:LedFade>
                 </Button>
-                <Button Grid.Column="3" Classes="tool small" Command="{Binding Workspace.Browser.CollapseCommand}" ToolTip.Tip="Hide the Browser (Shift+B)" AutomationProperties.Name="Collapse Browser">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronRight}" />
+                <Button Grid.Column="3" Classes="tool small glyph" Command="{Binding Workspace.Browser.CollapseCommand}" ToolTip.Tip="Hide the Browser (Shift+B)" AutomationProperties.Name="Collapse Browser">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronRight}" />
+                  </controls:LedFade>
                 </Button>
               </Grid>
             </Border>

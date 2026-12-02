@@ -130,14 +130,16 @@ lamp is a fixed red outside the gradient.
 
 Junction and Out meters use `DisplaySettings.ChainGradient` through `MeterGradient.Chain`, independently of the
 mixer meters and gain LEDs. The junction's MIDI light (the port glyph then; the round MIDI LED since the 2026-11-29 note below) uses one saved `MidiColour` (default `#3CCBF4`), not a
-gradient. Clip lamps remain fixed red. Settings ▸ Display edits these application-local preferences; an older
-`signalGradient` is loaded into both chain and mixer gradients, while gain uses its own default. New saves omit
-the legacy key; an older build reopening those settings uses its default gradient.
+gradient. Clip lamps remain fixed red. Settings ▸ Display edits these application-local preferences. ADR 0053 supersedes the earlier migration behavior: old
+gradient, MIDI-color, and peak-marker keys in `display-settings.json` are ignored rather than migrated; the active
+theme supplies their defaults.
 
 Meter cells warm up over about 20 ms and fade to dark over 90 ms; held-peak cells fade over 90 ms without warm-up.
 Clip and MIDI lamps fade over 140 ms and light immediately. This display-only motion does not change metering,
 note activity, or the clip latch. `LedFade` and `LedWarmup` default on and can be disabled independently; the
-system reduced-motion preference overrides both on macOS and Windows. Linux uses only the application switches.
+system reduced-motion preference overrides both on macOS and Windows. Linux currently uses only the application
+switches because its system preference is not detected; cross-desktop support is tracked in
+[issue #156](https://github.com/djflan/Bluestone/issues/156).
 The UI-thread `LedMotion` clock requests frames per window only while LEDs are changing and stops once they
 settle. The allocation evidence and its limits are recorded in ADR 0043; this is not a hardware timing claim.
 

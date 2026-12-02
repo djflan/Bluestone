@@ -77,7 +77,7 @@ public sealed class BrightnessFader : MixerValueControl
     {
         var w = Bounds.Width;
         var track = Track;
-        ConsolePaint.Gutter(context, track.Inflate(2), 4);
+        ConsolePaint.Gutter(context, track.Inflate(2), 4, this);
         var full = new ColourHsv(Hue, Saturation, 1).ToColor();
         // The colours here change with every drag, so their brushes are this fader's own, rebuilt only when they change,
         // never the shared caches (which would keep every colour tried for the life of the app).

@@ -23,13 +23,32 @@ public class DeviceCardPanel : Decorator, ICustomHitTest
     /// <summary>The device could not load: the face takes a faint record-red cast.</summary>
     public static readonly StyledProperty<bool> IsUnavailableProperty = AvaloniaProperty.Register<DeviceCardPanel, bool>(nameof(IsUnavailable));
 
-    private const double Radius = 5;
-    private const double CardHalo = 0.20;
-    private const double HaloReach = 10;
-    private const double DeskPool = 0.10;
-    private const double PoolReach = 30;
+    private static readonly double Radius = Palette.Number("DevicePanel.CornerRadius");
+    private static readonly double CardHalo = Palette.Number("DevicePanel.SelectionHaloAlpha");
+    private static readonly double HaloReach = Palette.Number("DevicePanel.SelectionHaloReach");
+    private static readonly double DeskPool = Palette.Number("DevicePanel.DeskPoolAlpha");
+    private static readonly double PoolReach = Palette.Number("DevicePanel.DeskPoolReach");
+    private static readonly double PoolTopReach = Palette.Number("DevicePanel.DeskPoolTopReach");
+    private static readonly double PoolBottomReach = Palette.Number("DevicePanel.DeskPoolBottomReach");
+    private static readonly double UnavailableTint = Palette.Number("DevicePanel.UnavailableTint");
+    private static readonly double HeaderIdleLighten = Palette.Number("DevicePanel.HeaderIdleLighten");
+    private static readonly double HeaderSelectedTopTint = Palette.Number("DevicePanel.HeaderSelectedTopTint");
+    private static readonly double HeaderSelectedBottomTint = Palette.Number("DevicePanel.HeaderSelectedBottomTint");
+    private static readonly double HeaderRuleAlpha = Palette.Number("DevicePanel.HeaderRuleAlpha");
+    private static readonly double HeaderSelectedRuleAlpha = Palette.Number("DevicePanel.HeaderSelectedRuleAlpha");
+    private static readonly double HeaderIdleRuleAlpha = Palette.Number("DevicePanel.HeaderIdleRuleAlpha");
+    private static readonly double SelectedFaceLightAlpha = Palette.Number("DevicePanel.SelectedFaceLightAlpha");
+    private static readonly double SelectedFaceLightHeight = Palette.Number("DevicePanel.SelectedFaceLightHeight");
+    private static readonly double SheenHeight = Palette.Number("DevicePanel.SheenHeight");
+    private static readonly double SelectedRimAlpha = Palette.Number("DevicePanel.SelectedRimAlpha");
+    private static readonly double IdleRimAlpha = Palette.Number("DevicePanel.IdleRimAlpha");
 
-    private static readonly BoxShadows Shadow = new(new BoxShadow { OffsetY = 2, Blur = 6, Color = ConsolePaint.Alpha(ConsolePaint.Black, 0.45) });
+    private static readonly BoxShadows Shadow = new(new BoxShadow
+    {
+        OffsetY = Palette.Number("DevicePanel.DropShadowY"),
+        Blur = Palette.Number("DevicePanel.DropShadowBlur"),
+        Color = ConsolePaint.Alpha(ConsolePaint.Black, Palette.Number("DevicePanel.DropShadowAlpha")),
+    });
     private static readonly IImmutableBrush Pool = new RadialGradientBrush
     {
         Center = new RelativePoint(0.5, 0.9, RelativeUnit.Relative),
@@ -58,7 +77,7 @@ public class DeviceCardPanel : Decorator, ICustomHitTest
 
     public override void Render(DrawingContext context)
     {
-        var r = ConsolePaint.Snap(new Rect(Bounds.Size));
+        var r = ConsolePaint.Snap(new Rect(Bounds.Size), this);
         if (r.Width < 4 || r.Height < 4)
         {
             return;
@@ -69,11 +88,20 @@ public class DeviceCardPanel : Decorator, ICustomHitTest
         if (selected)
         {
             // The pool stays on the desk either side: it reaches only as far as the gap, never over the neighbouring cards.
-            context.FillRectangle(Pool, new Rect(r.X - PoolReach, r.Y - 20, r.Width + (2 * PoolReach), r.Height + 36));
+            context.FillRectangle(
+                Pool,
+                new Rect(r.X - PoolReach, r.Y - PoolTopReach,
+                    r.Width + (2 * PoolReach), r.Height + PoolBottomReach));
             Glow.Halo(context, r, Radius, Palette.Accent, CardHalo, HaloReach);
         }
 
-        context.DrawRectangle(ConsolePaint.Brush(IsUnavailable ? ConsolePaint.Mix(Palette.Panel, Palette.Record, 0.12) : Palette.Panel), null, rounded, Shadow);
+        context.DrawRectangle(
+            ConsolePaint.Brush(IsUnavailable
+                ? ConsolePaint.Mix(Palette.Panel, Palette.Record, UnavailableTint)
+                : Palette.Panel),
+            null,
+            rounded,
+            Shadow);
         using (context.PushClip(rounded))
         {
             if (HasHeader)
@@ -81,27 +109,46 @@ public class DeviceCardPanel : Decorator, ICustomHitTest
                 var header = new Rect(r.X, r.Y, r.Width, HeaderHeight);
                 context.FillRectangle(
                     selected
-                        ? ConsolePaint.Vertical(ConsolePaint.Mix(Palette.PanelHeader, Palette.Accent, 0.16 + (DeskPool * 0.6)), ConsolePaint.Mix(Palette.PanelHeader, Palette.Accent, 0.05))
-                        : ConsolePaint.Vertical(ConsolePaint.Lighter(Palette.PanelHeader, 0.02), Palette.PanelHeader),
+                        ? ConsolePaint.Vertical(
+                            ConsolePaint.Mix(Palette.PanelHeader, Palette.Accent, HeaderSelectedTopTint),
+                            ConsolePaint.Mix(Palette.PanelHeader, Palette.Accent, HeaderSelectedBottomTint))
+                        : ConsolePaint.Vertical(
+                            ConsolePaint.Lighter(Palette.PanelHeader, HeaderIdleLighten),
+                            Palette.PanelHeader),
                     header);
-                ConsolePaint.Sheen(context, r, 160);
-                ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.Black, 0.55), r.X, r.Right, header.Bottom - 1);
+                ConsolePaint.Sheen(context, r, SheenHeight);
+                ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.Black, HeaderRuleAlpha), r.X, r.Right, header.Bottom - 1, this);
                 if (selected)
                 {
                     // Light falling from the lit header onto the face.
                     context.FillRectangle(
-                        ConsolePaint.Vertical(ConsolePaint.Alpha(Palette.Accent, 0.05 + (DeskPool * 0.3)), ConsolePaint.Alpha(Palette.Accent, 0)),
-                        new Rect(r.X, header.Bottom, r.Width, 70));
+                        ConsolePaint.Vertical(
+                            ConsolePaint.Alpha(Palette.Accent, SelectedFaceLightAlpha),
+                            ConsolePaint.Alpha(Palette.Accent, 0)),
+                        new Rect(r.X, header.Bottom, r.Width, SelectedFaceLightHeight));
                 }
             }
             else
             {
-                ConsolePaint.Sheen(context, r, 160);
+                ConsolePaint.Sheen(context, r, SheenHeight);
             }
 
-            ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, selected ? 0.10 : 0.05), r.X, r.Right, r.Y);
+            ConsolePaint.HLine(
+                context,
+                ConsolePaint.Alpha(ConsolePaint.White, selected ? HeaderSelectedRuleAlpha : HeaderIdleRuleAlpha),
+                r.X,
+                r.Right,
+                r.Y,
+                this);
         }
 
-        context.DrawRectangle(null, ConsolePaint.Pen(selected ? ConsolePaint.Alpha(Palette.Accent, 0.85) : ConsolePaint.Alpha(ConsolePaint.Black, 0.6)), new RoundedRect(r.Deflate(0.5), Radius));
+        ConsolePaint.OutlineInside(
+            context,
+            r,
+            Radius,
+            selected
+                ? ConsolePaint.Alpha(Palette.Accent, SelectedRimAlpha)
+                : ConsolePaint.Alpha(ConsolePaint.Black, IdleRimAlpha),
+            this);
     }
 }

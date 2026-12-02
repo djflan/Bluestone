@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:Bluestone.Desktop.Controls"
              xmlns:vm="using:Bluestone.Presentation"
              xmlns:theme="using:Bluestone.Desktop.Theme"
              xmlns:views="using:Bluestone.Desktop.Views"
@@ -29,16 +30,21 @@
     <Border Classes="settingsNav">
       <Grid RowDefinitions="Auto,Auto,*">
         <Border x:Name="NavHeader" Classes="dockHeader">
-          <TextBlock Classes="dockTitle" Text="Settings" />
+          <Grid ColumnDefinitions="Auto,*">
+            <PathIcon Classes="stroke dockGlyph" Data="{StaticResource Icon.Settings}" />
+            <TextBlock Grid.Column="1" Classes="dockTitle" Text="Settings" />
+          </Grid>
         </Border>
         <Border Grid.Row="1" Classes="searchField" Margin="8,8,8,6">
           <Grid ColumnDefinitions="Auto,*,Auto">
             <PathIcon Classes="stroke" Data="{StaticResource Icon.Search}" Width="12" Height="12" Foreground="{StaticResource Text.Muted}" Margin="8,0,2,0" />
             <TextBox x:Name="SearchBox" Grid.Column="1" Classes="bare" Text="{Binding SearchText}" PlaceholderText="Search settings"
                      AutomationProperties.Name="Search settings" />
-            <Button Grid.Column="2" Classes="tool tiny" Command="{Binding ClearSearchCommand}" IsVisible="{Binding SearchText.Length}"
+            <Button Grid.Column="2" Classes="tool tiny glyph" Command="{Binding ClearSearchCommand}" IsVisible="{Binding SearchText.Length}"
                     ToolTip.Tip="Clear the search" AutomationProperties.Name="Clear search">
-              <PathIcon Classes="stroke" Data="{StaticResource Icon.Close}" />
+              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                <PathIcon Classes="stroke" Data="{StaticResource Icon.Close}" />
+              </controls:LedFade>
             </Button>
           </Grid>
         </Border>

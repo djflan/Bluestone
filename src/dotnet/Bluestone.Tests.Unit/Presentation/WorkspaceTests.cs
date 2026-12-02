@@ -444,11 +444,16 @@ public sealed class WorkspaceTests : IAsyncLifetime
         var restored = laptopOnly.Workspace.Mixer;
         Assert.True(restored.IsAwaitingDisplay);
         Assert.True(restored.IsCollapsed);
+        Assert.False(restored.IsOpen);
         Assert.Equal(ViewPlacement.Detached, laptopOnly.CaptureLayout().Views.Single(view => view.Kind == WorkspaceViewKind.Mixer).Placement);
 
+        var openStateChanged = false;
+        restored.PropertyChanged += (_, e) => openStateChanged |= e.PropertyName == nameof(WorkspaceView.IsOpen);
         laptopOnly.Workspace.ReattachAwaitingViews([Laptop, SideMonitor]);
         Assert.False(restored.IsAwaitingDisplay);
         Assert.True(restored.IsDetached);
+        Assert.True(restored.IsOpen);
+        Assert.True(openStateChanged);
         Assert.Equal(new WindowBounds(1600, 100, 1120, 420), LayoutRecovery.Restore(restored.DetachedBounds, [Laptop, SideMonitor]));
     }
 

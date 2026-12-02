@@ -123,7 +123,7 @@ public sealed class GainLedGutter : Control
 
         var width = GutterWidth;
         var x = Math.Round(Bounds.Width / 2) - 0.5;
-        Gutter(context, new Rect(x - (width / 2), top - (width / 2) - 2, width, bottom - top + width + 4));
+        Gutter(context, new Rect(x - (width / 2), top - (width / 2) - 2, width, bottom - top + width + 4), this);
 
         var count = VisibleCount;
         EnsureColors(count);
@@ -206,9 +206,9 @@ public sealed class GainLedGutter : Control
     }
 
     /// <summary>The recessed band: darker than the well, shadowed from above and on the left, with a faint lit lip.</summary>
-    private static void Gutter(DrawingContext context, Rect rect)
+    private static void Gutter(DrawingContext context, Rect rect, Visual visual)
     {
-        rect = ConsolePaint.Snap(rect);
+        rect = ConsolePaint.Snap(rect, visual);
         var radius = rect.Width / 2;
         var band = new RoundedRect(rect, radius);
         context.DrawRectangle(ConsolePaint.Brush(ConsolePaint.Mix(Palette.Well, ConsolePaint.Black, 0.35)), null, band);

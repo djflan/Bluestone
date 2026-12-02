@@ -62,9 +62,11 @@
         <Border Classes="outHeader strip">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="{Binding Name}" Classes="outTitle strip" ToolTip.Tip="{Binding Name}" />
-            <Button Grid.Column="1" Classes="tool tiny" Command="{Binding $parent[UserControl].((vm:DeviceViewViewModel)DataContext).ShowInMixerCommand}" ToolTip.Tip="Show this channel in the Mixer"
+            <Button Grid.Column="1" Classes="tool tiny glyph" Command="{Binding $parent[UserControl].((vm:DeviceViewViewModel)DataContext).ShowInMixerCommand}" ToolTip.Tip="Show this channel in the Mixer"
                     AutomationProperties.Name="Show in Mixer">
-              <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+              </controls:LedFade>
             </Button>
           </Grid>
         </Border>
@@ -123,9 +125,11 @@
         <Border Classes="outHeader strip">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="Master" Classes="outTitle strip" />
-            <Button Grid.Column="1" Classes="tool tiny" Command="{Binding $parent[UserControl].((vm:DeviceViewViewModel)DataContext).ShowInMixerCommand}" ToolTip.Tip="Show Master in the Mixer"
+            <Button Grid.Column="1" Classes="tool tiny glyph" Command="{Binding $parent[UserControl].((vm:DeviceViewViewModel)DataContext).ShowInMixerCommand}" ToolTip.Tip="Show Master in the Mixer"
                     AutomationProperties.Name="Show in Mixer">
-              <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                <PathIcon Classes="stroke" Data="{StaticResource Icon.Detach}" />
+              </controls:LedFade>
             </Button>
           </Grid>
         </Border>
@@ -187,13 +191,15 @@
       <Grid ColumnDefinitions="Auto,Auto,*,Auto">
         <Border Classes="trackAccent" IsVisible="{Binding HasChain}"
                 Background="{Binding AccentIndex, Converter={x:Static theme:TrackBrushConverter.Instance}}" />
-        <ToggleButton Grid.Column="1" Classes="tool small" IsChecked="{Binding IsLocked}" IsEnabled="{Binding HasChain}"
+        <ToggleButton Grid.Column="1" Classes="tool small glyph" IsChecked="{Binding IsLocked}" IsEnabled="{Binding HasChain}"
                       ToolTip.Tip="Lock this Device View to its chain. Unlocked, it follows the selected track."
                       AutomationProperties.Name="Lock Device View">
-          <Panel>
-            <PathIcon Classes="stroke" Data="{StaticResource Icon.Lock}" IsVisible="{Binding IsLocked}" />
-            <PathIcon Classes="stroke" Data="{StaticResource Icon.Unlock}" IsVisible="{Binding !IsLocked}" />
-          </Panel>
+          <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+            <Panel>
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Lock}" IsVisible="{Binding IsLocked}" />
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Unlock}" IsVisible="{Binding !IsLocked}" />
+            </Panel>
+          </controls:LedFade>
         </ToggleButton>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="4,0,0,0">
           <TextBlock x:Name="HeadingText" Text="{Binding Heading}" Classes="viewTitle" TextTrimming="CharacterEllipsis" MaxWidth="320" />
@@ -201,14 +207,20 @@
           <Button Classes="link" Content="Back to the selected track" IsVisible="{Binding CanGoBackToTrack}" Command="{Binding BackToTrackCommand}" VerticalAlignment="Center" />
         </StackPanel>
         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
-          <Button Classes="tool small" Command="{Binding SavePresetCommand}" ToolTip.Tip="Save this chain as a preset…" AutomationProperties.Name="Save chain preset">
-            <PathIcon Classes="stroke" Data="{StaticResource Icon.Save}" />
+          <Button Classes="tool small glyph" Command="{Binding SavePresetCommand}" ToolTip.Tip="Save this chain as a preset…" AutomationProperties.Name="Save chain preset">
+            <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Save}" />
+            </controls:LedFade>
           </Button>
-          <Button Classes="tool small" Command="{Binding LoadPresetCommand}" ToolTip.Tip="Load a chain preset…" AutomationProperties.Name="Load chain preset">
-            <PathIcon Classes="stroke" Data="{StaticResource Icon.Open}" />
+          <Button Classes="tool small glyph" Command="{Binding LoadPresetCommand}" ToolTip.Tip="Load a chain preset…" AutomationProperties.Name="Load chain preset">
+            <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.Open}" />
+            </controls:LedFade>
           </Button>
-          <Button x:Name="ViewMenuButton" Classes="tool small" ToolTip.Tip="Device View options" AutomationProperties.Name="Device View options">
-            <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" />
+          <Button x:Name="ViewMenuButton" Classes="tool small glyph" ToolTip.Tip="Device View options" AutomationProperties.Name="Device View options">
+            <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+              <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" />
+            </controls:LedFade>
             <Button.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedRight">
                 <MenuItem Header="New Device View" Command="{Binding NewDeviceViewCommand}" />
@@ -282,11 +294,15 @@
                                 </Flyout>
                               </Button.Flyout>
                             </Button>
-                            <Button Grid.Column="3" Classes="tool tiny" Command="{Binding ToggleCollapsedCommand}" ToolTip.Tip="Collapse in this view" AutomationProperties.Name="Collapse device">
-                              <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" />
+                            <Button Grid.Column="3" Classes="tool tiny glyph" Command="{Binding ToggleCollapsedCommand}" ToolTip.Tip="Collapse in this view" AutomationProperties.Name="Collapse device">
+                              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                                <PathIcon Classes="stroke" Data="{StaticResource Icon.ChevronLeft}" />
+                              </controls:LedFade>
                             </Button>
-                            <Button Grid.Column="4" Classes="tool tiny" ToolTip.Tip="Device options" AutomationProperties.Name="Device options">
-                              <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" />
+                            <Button Grid.Column="4" Classes="tool tiny glyph" ToolTip.Tip="Device options" AutomationProperties.Name="Device options">
+                              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                                <PathIcon Classes="stroke" Data="{StaticResource Icon.More}" />
+                              </controls:LedFade>
                               <Button.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
                                   <MenuItem Header="Open Editor" Command="{Binding OpenEditorCommand}" IsVisible="{Binding CanOpenEditor}" />
@@ -393,11 +409,13 @@
                           </StackPanel>
                           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="1">
                             <!-- The open editor window: pinned (when editors follow the selection), and global keyboard MIDI. -->
-                            <ToggleButton Classes="tool tiny" IsChecked="{Binding IsEditorPinned, Mode=OneWay}" Command="{Binding ToggleEditorPinnedCommand}"
+                            <ToggleButton Classes="tool tiny glyph" IsChecked="{Binding IsEditorPinned, Mode=OneWay}" Command="{Binding ToggleEditorPinnedCommand}"
                                           IsVisible="{Binding CanPinEditor}" ToolTip.Tip="{Binding PinTip}" AutomationProperties.Name="Pin plugin editor">
-                              <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Pin}" /></Border>
+                              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                                <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Pin}" /></Border>
+                              </controls:LedFade>
                             </ToggleButton>
-                            <ToggleButton Classes="tool tiny" IsChecked="{Binding EditorKeysToBluestone, Mode=OneWay}" Command="{Binding ToggleEditorKeysCommand}"
+                            <ToggleButton Classes="tool tiny glyph" IsChecked="{Binding EditorKeysToBluestone, Mode=OneWay}" Command="{Binding ToggleEditorKeysCommand}"
                                           IsVisible="{Binding IsEditorOpen}" IsEnabled="{Binding CanRouteEditorKeys}"
                                           ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Computer keyboard MIDI"
                                           AutomationProperties.HelpText="Caps Lock on/off sets MIDI on/off. Click to toggle until the next observed Caps Lock change. Turn MIDI off to type in supported plugin editors.">
@@ -407,11 +425,15 @@
                                   <TextBlock Text="Caps Lock on/off sets MIDI on/off. Click to toggle until the next observed Caps Lock change." TextWrapping="Wrap" />
                                 </StackPanel>
                               </ToolTip.Tip>
-                              <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" /></Border>
+                              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                                <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Keyboard}" /></Border>
+                              </controls:LedFade>
                             </ToggleButton>
-                            <Button Classes="tool tiny" Classes.editorHidden="{Binding IsEditorHidden}" Command="{Binding OpenEditorCommand}" IsVisible="{Binding CanOpenEditor}"
+                            <Button Classes="tool tiny glyph" Classes.editorHidden="{Binding IsEditorHidden}" Command="{Binding OpenEditorCommand}" IsVisible="{Binding CanOpenEditor}"
                                     ToolTip.Tip="Open the plugin's editor (or bring it forward)" AutomationProperties.Name="Open plugin editor">
-                              <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Editor}" /></Border>
+                              <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
+                                <Border Classes="hitPlate"><PathIcon Classes="stroke" Data="{StaticResource Icon.Editor}" /></Border>
+                              </controls:LedFade>
                             </Button>
                           </StackPanel>
                         </Grid>

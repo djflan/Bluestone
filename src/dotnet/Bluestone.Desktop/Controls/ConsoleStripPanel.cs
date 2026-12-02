@@ -26,7 +26,7 @@ public class ConsoleStripPanel : Decorator
 
     public override void Render(DrawingContext context)
     {
-        var r = ConsolePaint.Snap(new Rect(Bounds.Size));
+        var r = ConsolePaint.Snap(new Rect(Bounds.Size), this);
         var rounded = new RoundedRect(r, Radius);
         var selected = IsSelected;
         context.DrawRectangle(ConsolePaint.Brush(selected ? ConsolePaint.Mix(Palette.Panel, Palette.Accent, 0.04) : Palette.Panel), null, rounded);
@@ -35,6 +35,6 @@ public class ConsoleStripPanel : Decorator
             ConsolePaint.Sheen(context, r, SheenHeight);
         }
 
-        context.DrawRectangle(null, ConsolePaint.Pen(selected ? ConsolePaint.Alpha(Palette.Accent, 0.9) : ConsolePaint.Alpha(ConsolePaint.Black, 0.55)), new RoundedRect(r.Deflate(0.5), Radius));
+        ConsolePaint.OutlineInside(context, r, Radius, selected ? ConsolePaint.Alpha(Palette.Accent, 0.9) : ConsolePaint.Alpha(ConsolePaint.Black, 0.55), this);
     }
 }

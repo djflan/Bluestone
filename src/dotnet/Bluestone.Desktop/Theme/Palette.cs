@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Media;
 
 namespace Bluestone.Desktop.Theme;
@@ -105,6 +106,25 @@ internal static class Palette
 
     /// <summary>The color token <paramref name="key"/> as the application has it now.</summary>
     internal static Color Token(string key) => ThemeApplier.Token(key);
+
+    /// <summary>The numeric token <paramref name="key"/> as the application has it now.</summary>
+    internal static double Number(string key)
+    {
+        var tokens = ThemeApplier.Tokens
+            ?? throw new InvalidOperationException("The design tokens have not loaded: numbers are read once the application has started.");
+        return tokens.TryGetValue(key, out var value) && value is double number
+            ? number
+            : throw new InvalidOperationException($"There is no numeric token \"{key}\" in Theme/Tokens.axaml.");
+    }
+
+    internal static double Radius(string key)
+    {
+        var tokens = ThemeApplier.Tokens
+            ?? throw new InvalidOperationException("The design tokens have not loaded: radii are read once the application has started.");
+        return tokens.TryGetValue(key, out var value) && value is CornerRadius radius
+            ? radius.TopLeft
+            : throw new InvalidOperationException($"There is no corner-radius token \"{key}\" in Theme/Tokens.axaml.");
+    }
 
     public static Color Track(int index) => Tracks[((index % Tracks.Length) + Tracks.Length) % Tracks.Length];
 

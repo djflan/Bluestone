@@ -160,6 +160,27 @@ public sealed class ShortcutTests
         Assert.Equal(3, TrackNames(app).Length);
         Item("Edit", "Undo").Command!.Execute(null);
         Assert.Equal(["Lead", "Bass"], TrackNames(app));
+
+        app.ViewModel.Workspace.Browser.CollapseCommand.Execute(null);
+        var browserItem = Item("View", "Browser    Shift+B");
+        Assert.False(browserItem.IsChecked);
+        browserItem.Command!.Execute(null);
+        Assert.True(app.ViewModel.Workspace.Browser.IsDocked);
+        Assert.True(browserItem.IsChecked);
+        // A second choice hides it again rather than doing nothing.
+        browserItem.Command!.Execute(null);
+        Assert.False(app.ViewModel.Workspace.Browser.IsDocked);
+        Assert.False(browserItem.IsChecked);
+
+        app.ViewModel.Workspace.Browser.DetachCommand.Execute(null);
+        app.Settle();
+        Assert.True(app.ViewModel.Workspace.Browser.IsOpen);
+        Assert.True(browserItem.IsChecked);
+
+        browserItem.Command!.Execute(null);
+        app.Settle();
+        Assert.True(app.ViewModel.Workspace.Browser.IsCollapsed);
+        Assert.False(browserItem.IsChecked);
     });
 
     [Fact]

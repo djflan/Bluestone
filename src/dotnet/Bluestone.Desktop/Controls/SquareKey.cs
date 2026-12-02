@@ -37,13 +37,13 @@ public sealed class SquareKey : ToggleButton
     public static readonly StyledProperty<Color> OnColorProperty = AvaloniaProperty.Register<SquareKey, Color>(nameof(OnColor), Palette.Accent);
 
     /// <summary>The face size; the key is square.</summary>
-    public static readonly StyledProperty<double> SizeProperty = AvaloniaProperty.Register<SquareKey, double>(nameof(Size), 15);
+    public static readonly StyledProperty<double> SizeProperty = AvaloniaProperty.Register<SquareKey, double>(nameof(Size), Palette.Number("Mixer.KeySize"));
 
-    private const double Radius = 2;
+    private static readonly double Radius = Palette.Radius("Radius.Small");
     /// <summary>How long the lit face takes to fade out, in milliseconds.</summary>
-    internal const double FadeMs = 60;
+    internal static readonly double FadeMs = Palette.Number("Key.FadeMs");
 
-    private const double LitLight = 0.9;
+    private static readonly double LitLight = Palette.Number("Key.LitLight");
     private readonly FormattedText?[] _letters = new FormattedText?[2];
     private readonly (string, uint, double)[] _letterKeys = new (string, uint, double)[2];
     private readonly LedLevels _lamp;
@@ -118,7 +118,7 @@ public sealed class SquareKey : ToggleButton
     public override void Render(DrawingContext context)
     {
         var size = Size;
-        var r = ConsolePaint.Snap(new Rect(Math.Round((Bounds.Width - size) / 2), Math.Round((Bounds.Height - size) / 2), size, size));
+        var r = ConsolePaint.Snap(new Rect(Math.Round((Bounds.Width - size) / 2), Math.Round((Bounds.Height - size) / 2), size, size), this);
         var face = new RoundedRect(r, Radius);
         var on = IsChecked == true;
         var fading = on ? 0 : _lamp.Step(0);
@@ -154,10 +154,10 @@ public sealed class SquareKey : ToggleButton
         {
             var key = IsPressed ? ConsolePaint.Darker(Palette.Key, 0.15) : IsPointerOver ? ConsolePaint.Lighter(Palette.Key, 0.07) : Palette.Key;
             context.DrawRectangle(ConsolePaint.Vertical(ConsolePaint.Lighter(key, 0.04), key), null, face);
-            ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, 0.07), r.X + 1, r.Right - 1, r.Y + 0.5);
+            ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, 0.07), r.X + 1, r.Right - 1, r.Y, this);
         }
 
-        context.DrawRectangle(null, ConsolePaint.Pen(ConsolePaint.Alpha(ConsolePaint.Black, 0.55)), new RoundedRect(r.Inflate(0.5), Radius + 0.5));
+        ConsolePaint.OutlineOutside(context, r, Radius, ConsolePaint.Alpha(ConsolePaint.Black, 0.55), this);
         // Solo's yellow and mute's blue are light faces: dark ink keeps the letter at 4.5:1 or better.
         var ink = on ? (OnColor == Palette.Solo ? Palette.SoloInk : OnColor == Palette.Mute ? Palette.Base : ConsolePaint.White) : Palette.Text;
         switch (Kind)

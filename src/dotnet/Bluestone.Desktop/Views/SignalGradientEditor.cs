@@ -311,33 +311,33 @@ public sealed class SignalGradientEditor : Panel
                 DrawRuler(context, width);
             }
 
-            using var below = context.PushTransform(Matrix.CreateTranslation(0, top));
-            ConsolePaint.Well(context, new Rect(0, 0, Bounds.Width, BarHeight), 3);
+            ConsolePaint.Well(context, new Rect(0, top, Bounds.Width, BarHeight), 3, this);
             var count = Math.Max(1, (int)Math.Floor((width + CellGap) / CellPitch));
             var cell = ((width + CellGap) / count) - CellGap;
             var gradient = display.Gradient;
             var cells = CellBrushes(gradient, count);
             for (var i = 0; i < count; i++)
             {
-                var rect = new Rect(Inset + (i * (cell + CellGap)), WellPad, cell, BarHeight - (2 * WellPad));
+                var rect = new Rect(Inset + (i * (cell + CellGap)), top + WellPad, cell, BarHeight - (2 * WellPad));
                 context.DrawRectangle(cells[i], null, new RoundedRect(rect, 1.5));
-                ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, 0.18), rect.X + 1, rect.Right - 1, rect.Y + 0.5);
+                ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, 0.18), rect.X + 1, rect.Right - 1, rect.Y, this);
             }
 
             // A hairline at each stop, so its handle reads as pointing at its place on the bar.
             var selected = Math.Clamp(display.SelectedGradientStopIndex, 0, gradient.Stops.Length - 1);
             for (var i = 0; i < gradient.Stops.Length; i++)
             {
-                var x = Math.Round(Inset + (gradient.Stops[i].Position * width)) + 0.5;
+                var position = Inset + (gradient.Stops[i].Position * width);
+                var x = Math.Round(position) + 0.5;
                 var on = i == selected;
-                ConsolePaint.VLine(context, ConsolePaint.Alpha(on ? Palette.Accent : ConsolePaint.White, on ? 0.9 : 0.35), x, WellPad - 2, BarHeight - WellPad + 2);
+                ConsolePaint.VLine(context, ConsolePaint.Alpha(on ? Palette.Accent : ConsolePaint.White, on ? 0.9 : 0.35), position, top + WellPad - 2, top + BarHeight - WellPad + 2, this);
             }
 
             if (editor.ShowsRuler)
             {
                 // 0 dBFS through the bar, so the stop at the clip point reads as one.
-                var zero = Math.Round(Inset + (ConsoleMeterScale.Position(0) * width)) + 0.5;
-                ConsolePaint.VLine(context, ConsolePaint.Alpha(Palette.Text, 0.7), zero, 1, BarHeight - 1);
+                var zero = Inset + (ConsoleMeterScale.Position(0) * width);
+                ConsolePaint.VLine(context, ConsolePaint.Alpha(Palette.Text, 0.7), zero, top + 1, top + BarHeight - 1, this);
             }
         }
 
@@ -356,8 +356,9 @@ public sealed class SignalGradientEditor : Panel
             foreach (var mark in RulerMarks)
             {
                 var reference = mark == 0;
-                var x = Math.Round(Inset + (ConsoleMeterScale.Position(mark) * width)) + 0.5;
-                ConsolePaint.VLine(context, ConsolePaint.Alpha(reference ? Palette.Text : Palette.TextSecondary, reference ? 1 : 0.6), x, baseline - 3, baseline);
+                var position = Inset + (ConsoleMeterScale.Position(mark) * width);
+                var x = Math.Round(position) + 0.5;
+                ConsolePaint.VLine(context, ConsolePaint.Alpha(reference ? Palette.Text : Palette.TextSecondary, reference ? 1 : 0.6), position, baseline - 3, baseline, this);
                 var label = Text(reference ? "0 dB" : Label(mark), "Font.Mono", reference ? FontWeight.SemiBold : FontWeight.Normal, ScaleSize,
                     reference ? Palette.Text : Palette.TextSecondary);
                 context.DrawText(label, new Point(Math.Round(x - (label.Width / 2)), Math.Round(baseline - 3 - label.Height)));

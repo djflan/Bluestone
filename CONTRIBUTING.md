@@ -24,6 +24,8 @@ In particular:
 
 Install the [.NET 11 SDK](https://dotnet.microsoft.com/download) (see `global.json` for the required feature band) and Rust 1.88 or later (Rust 2024 edition; `dotnet build` builds the crates in `src/native/` with `cargo`). On Linux, also install `libasound2-dev` (ALSA, for audio output) and `pkg-config`. Standard Windows builds, CI, and releases use WASAPI only while ASIO licensing is pending. Do not enable the ASIO feature until the required Steinberg agreement is signed. For an ASIO development build after signing, install LLVM with `libclang`, obtain Steinberg ASIO SDK 2.3.4, set `CPAL_ASIO_DIR`, and explicitly pass `-p:BluestoneAsio=true`; always set the SDK path because `asio-sys` otherwise downloads its own copy. The SDK is not committed and uses Steinberg's proprietary licence, not GPLv3. Windows ARM64 builds use WASAPI only. Then from the repository root:
 
+Set `BLUESTONE_SETTINGS_DIR` to a scratch directory to isolate an app run's settings, themes, plugin cache, custom plugins, and profiles. Unset it for normal use.
+
 ```sh
 dotnet restore src/dotnet/Bluestone.slnx
 dotnet build src/dotnet/Bluestone.slnx

@@ -57,7 +57,7 @@ public sealed class ConsoleScale : Control
                 }
 
                 var sy = ConsoleRail.Y(top, bottom, ConsoleRail.Fraction(Mode, mark));
-                ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, isReference ? 0.35 : 0.14), 1, 4, Math.Round(sy) + 0.5);
+                ConsolePaint.HLine(context, ConsolePaint.Alpha(ConsolePaint.White, isReference ? 0.35 : 0.14), 1, 4, sy, this);
                 var text = Label(mark, isReference);
                 var y = Math.Round(sy - 6 + ((12 - text.Height) / 2));
                 if (Overlaps(y, text.Height, placed))
