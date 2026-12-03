@@ -4,6 +4,7 @@ using System.Globalization;
 using Bluestone.Application.Audio;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Engine;
+using Bluestone.Application.Live;
 using Bluestone.Application.Plugins;
 using Bluestone.Application.Sessions;
 using Bluestone.Application.Status;
@@ -39,7 +40,7 @@ namespace Bluestone.Benchmarks;
 /// <para>
 /// Run (seconds right after the probe's name): <c>dotnet run -c Release --project src/dotnet/Bluestone.Benchmarks --
 /// --jitter|--audio|--live|--audio-loopback [seconds] --engine [--engine-path PATH] [--pressure none|app|edit|churn|full]
-/// [--buffer 128] [--device NAME] [--repeat N] [--report DIR]</c>.
+/// [--buffer 128|0] [--device NAME] [--repeat N] [--report DIR]</c>.
 /// </para>
 /// <para>
 /// The engine is the NativeAOT build at <c>--engine-path</c>, else at <c>src/dotnet/artifacts/engine-aot/Bluestone.Engine</c>
@@ -188,12 +189,12 @@ internal static class EngineProbes
         var (path, build) = ResolveEngine(options);
         var settings = Settings(options, path, build);
         settings["device"] = device;
-        settings["buffer"] = buffer.ToString(CultureInfo.InvariantCulture);
+        settings["buffer"] = Requested(buffer);
         settings["mode"] = "direct";
         settings["graph"] = "4 looping clips into channels on a bus, the reference sine through a real worker playing notes";
         var report = new TimingReport("engine-audio", settings);
         report.Machine.WarnIfBusy();
-        Console.WriteLine($"Engine audio ({build}): {device}, {buffer} frames at {SampleRate} Hz, direct; pressure {settings["pressure"]}; {options.Seconds} s");
+        Console.WriteLine($"Engine audio ({build}): {device}, {Requested(buffer)} frames requested at {SampleRate} Hz, direct; pressure {settings["pressure"]}; {options.Seconds} s");
 
         using var rig = Rig.Create(path, testAudio: false);
         using var project = AudioProject.Create(rig, clips: 4, notes: true);
@@ -207,6 +208,7 @@ internal static class EngineProbes
         project.Controller.RefreshAsync().GetAwaiter().GetResult();
         project.Controller.PlayAsync(Tick.Zero).GetAwaiter().GetResult();
         Thread.Sleep(1000);
+        var initialStream = project.Audio.Stream ?? throw new InvalidOperationException("The engine did not report its audio stream.");
 
         using var stop = new CancellationTokenSource();
         var threads = options.StartPressure(stop.Token);
@@ -227,14 +229,25 @@ internal static class EngineProbes
         StopPressure(stop, threads);
         project.Controller.Stop();
 
-        var stream = project.Audio.Stream!;
-        var period = (double)buffer / stream.SampleRate * 1000;
-        var expected = (long)(options.Seconds * stream.SampleRate / (double)buffer);
+        if (!project.Audio.IsRunning || project.Audio.IsOnFallback || project.Audio.Stream != initialStream)
+        {
+            throw new InvalidOperationException("The audio device or stream changed during the measurement.");
+        }
+
+        var (period, expected) = DevicePeriod(initialStream, options.Seconds);
+        report.Add(new Metric("audio.device-rate", "Hz", initialStream.SampleRate));
+        report.Add(new Metric("audio.device-buffer", "frames", initialStream.DeviceBufferFrames));
         report.Add(new Metric("audio.period", "ms", period));
         report.Add(new Metric("audio.output-latency", "ms", after.OutputLatency.TotalMilliseconds));
         report.Add(new Metric("audio.render-max", "ms", after.RenderMax.TotalMilliseconds, Target: period));
         report.Add(new Metric("audio.master-peak", "dBFS", Bluestone.Audio.MeterReading.ToDecibels(peak)));
-        report.Add(new Metric("audio.callbacks-missing", "callbacks", Math.Max(0, expected - (after.Callbacks - before.Callbacks)), Target: 0));
+        report.Add(new Metric("audio.callbacks-missing-estimate", "callbacks", expected is { } e ? Math.Max(0, e - (after.Callbacks - before.Callbacks)) : null));
+        if (period is null)
+        {
+            report.Notes.Add("The device did not report its callback size, so render time and missing callbacks have no target.");
+        }
+        report.Notes.Add("The callback-count difference is an estimate from asynchronous engine status snapshots, not a pass/fail target.");
+
         report.Add(new Metric("audio.late-callbacks", "callbacks", after.LateRenders - before.LateRenders, Target: 0));
         report.Add(new Metric("audio.xruns", "xruns", after.Xruns - before.Xruns, Target: 0));
         report.Add(new Metric("audio.gaps", "callbacks", after.Discontinuities - before.Discontinuities, Target: 0));
@@ -250,8 +263,7 @@ internal static class EngineProbes
     {
         if (!AudioDevices.IsAvailable(out var problem))
         {
-            Console.WriteLine(problem);
-            return;
+            throw new ArgumentException(problem);
         }
 
         var buffer = options.Int("--buffer", 128);
@@ -259,7 +271,7 @@ internal static class EngineProbes
         var (path, build) = ResolveEngine(options);
         var settings = Settings(options, path, build);
         settings["device"] = device;
-        settings["buffer"] = buffer.ToString(CultureInfo.InvariantCulture);
+        settings["buffer"] = Requested(buffer);
         settings["queue"] = "0 (direct)";
         var keyInput = LiveInput(options);
         settings["input"] = keyInput == "midi"
@@ -267,31 +279,68 @@ internal static class EngineProbes
             : "forwarded from this process (as the computer keyboard)";
         var report = new TimingReport("engine-live-latency", settings);
         report.Machine.WarnIfBusy();
-        Console.WriteLine($"Engine live latency ({build}): {device}, {buffer} frames, direct, the monitored reference sine at depth 1; pressure {settings["pressure"]}; {options.Seconds} s");
+        Console.WriteLine($"Engine live latency ({build}): {device}, {Requested(buffer)} frames requested, direct, the monitored reference sine at depth 1; pressure {settings["pressure"]}; {options.Seconds} s");
 
         using var rig = Rig.Create(path, testAudio: false);
         using var keys = KeySource.Create(keyInput);
         using var project = AudioProject.Create(rig, clips: 0, notes: false, keys.Providers);
         rig.Start();
-        if (!project.Open(deviceId, buffer, report, options.OutputHost()) || !project.Monitor() || !keys.Connect(project))
+        if (!project.Open(deviceId, buffer, report, options.OutputHost()) || !project.Monitor())
         {
-            Console.WriteLine("The reference sine is not played at depth 1, or the keys do not reach it.");
-            return;
+            throw new ArgumentException("The reference sine is not played at depth 1, or the keys do not reach it.");
+        }
+
+        if (project.Audio.IsOnFallback || project.Audio.Stream is not { DeviceBufferFrames: > 0, QueuedFrames: 0 } initialStream)
+        {
+            throw new ArgumentException("The requested device is on fallback or its direct callback buffer is unknown.");
+        }
+
+        project.Evidence.Arm(initialStream);
+        if (!keys.Connect(project))
+        {
+            throw new ArgumentException("The keys do not reach the reference sine.");
         }
 
         using var stop = new CancellationTokenSource();
         var threads = options.StartPressure(stop.Token);
         Thread.Sleep(threads.Count > 0 ? 1000 : 200);
-        var startLive = project.Audio.LiveLatency;
-        var startMisses = project.Telemetry().LiveDeadlineMisses;
+        LiveLatency startLive;
+        LiveLatency live;
+        AudioTelemetry before;
+        AudioTelemetry telemetry;
+        List<long> played;
+        double elapsed;
         using var gc = new EngineGcWatch(rig.Supervisor);
-        var played = keys.Play(project, options.Seconds);
-        gc.Stop();
-        Thread.Sleep(500);
-        StopPressure(stop, threads);
+        try
+        {
+            startLive = project.Audio.LiveLatency;
+            before = project.Audio.Telemetry ?? throw new ArgumentException("The engine did not report audio counters.");
+            var started = Stopwatch.GetTimestamp();
+            project.Evidence.BeginMeasurement();
+            played = keys.Play(project, options.Seconds);
+            gc.Stop();
+            Thread.Sleep(500);
+            live = project.Audio.LiveLatency;
+            telemetry = project.Audio.Telemetry ?? throw new ArgumentException("The engine stopped reporting audio counters.");
+            elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
+        }
+        finally
+        {
+            StopPressure(stop, threads);
+        }
 
-        var live = project.Audio.LiveLatency;
-        var telemetry = project.Telemetry();
+        var (valid, statuses, peak, reason, audioProblems) = project.Evidence.Snapshot();
+        if (!project.Audio.IsRunning || project.Audio.IsOnFallback || project.Audio.Stream != initialStream
+            || !project.Audio.GraphProblems.IsEmpty || !project.PluginRunning() || !valid || statuses == 0)
+        {
+            throw new ArgumentException($"The requested device or depth-1 reference sine did not remain active during the measurement: {reason ?? "stream, graph, plugin, or status unavailable"}.");
+        }
+
+        if (played.Count == 0 || live.Count <= startLive.Count || telemetry.Callbacks <= before.Callbacks || peak <= 0)
+        {
+            throw new ArgumentException("The run did not observe keys, plugin output, and device callbacks.");
+        }
+
         if (startLive.Count > 0)
         {
             report.Notes.Add($"The engine's meter also holds {startLive.Count} warm-up keys (sent to check the input reaches the instrument); its shortest and longest include them.");
@@ -303,7 +352,19 @@ internal static class EngineProbes
         var periodFrames = actualBuffer > 0 ? actualBuffer : buffer;
         var period = (double)periodFrames / sampleRate * 1000;
         var outputLatency = telemetry.OutputLatency.TotalMilliseconds;
+        report.Settings["device-state"] = "no fallback reported during monitoring";
+        report.Add(new Metric("audio.device-rate", "Hz", sampleRate));
         report.Add(new Metric("audio.device-buffer", "frames", actualBuffer));
+        report.Add(new Metric("audio.buffer-requested", "frames", buffer));
+        report.Add(new Metric("audio.callbacks", "callbacks", telemetry.Callbacks - before.Callbacks));
+        report.Add(new Metric("audio.callbacks-missing-estimate", "callbacks", Math.Max(0, (long)(elapsed * sampleRate / actualBuffer) - (telemetry.Callbacks - before.Callbacks))));
+        report.Add(new Metric("audio.late-callbacks", "callbacks", telemetry.LateRenders - before.LateRenders, Target: 0));
+        report.Add(new Metric("audio.gaps", "callbacks", telemetry.Discontinuities - before.Discontinuities, Target: 0));
+        report.Add(new Metric("audio.render-faults", "blocks", telemetry.RenderFaults - before.RenderFaults, Target: 0));
+        report.Add(new Metric("audio.render-max", "ms", telemetry.RenderMax.TotalMilliseconds));
+        report.Add(new Metric("audio.plugin-failed-blocks", "blocks", telemetry.PluginFailedBlocks - before.PluginFailedBlocks, Target: 0));
+        report.Add(new Metric("live.audio-problems", "problems", audioProblems, Target: 0));
+        report.Add(new Metric("audio.master-peak", "dBFS", Bluestone.Audio.MeterReading.ToDecibels(peak)));
         report.Add(new Metric("audio.period", "ms", period));
         report.Add(new Metric("audio.output-latency", "ms", outputLatency));
         report.Add(new Metric("live.played", "notes", played.Count));
@@ -316,8 +377,13 @@ internal static class EngineProbes
         report.Add(new Metric("live.total.max", "ms", live.Max.TotalMilliseconds));
         report.Add(new Metric("live.added.average", "ms", average - outputLatency - period));
         report.Add(new Metric("live.added.max", "ms", live.Max.TotalMilliseconds - outputLatency - period, Target: actualBuffer > 0 ? Targets.LiveAddedMs : null));
-        report.Add(new Metric("live.depth1-misses", "blocks", telemetry.LiveDeadlineMisses - startMisses, Target: 0));
-        report.Add(new Metric("audio.xruns", "xruns", telemetry.Xruns, Target: 0));
+        report.Add(new Metric("live.depth1-misses", "blocks", telemetry.LiveDeadlineMisses - before.LiveDeadlineMisses, Target: 0));
+        report.Add(new Metric("audio.xruns", "xruns", telemetry.Xruns - before.Xruns, Target: 0));
+        report.Notes.Add("Callback counters cover the keys and 500 ms delivery tail; snapshots arrive asynchronously, so the missing-callback estimate is not an exact count or a target verdict. render-max is since stream open, including warm-up. Master peak is from engine status messages during the measurement; the reference sine is the only audio source.");
+        if (audioProblems > 0)
+        {
+            report.Notes.Add($"The engine reported an audio problem: {reason}");
+        }
         report.Notes.Add(keyInput == "midi" && OperatingSystem.IsWindows()
             ? "On Windows, the live meter starts at WinMM's input-driver timestamp and excludes the sender-to-input hop; it measures input callback to heard time."
             : keyInput == "midi"
@@ -357,12 +423,12 @@ internal static class EngineProbes
         var settings = Settings(options, path, build);
         settings["device"] = output.Name;
         settings["input-device"] = input.Name;
-        settings["buffer"] = buffer.ToString(CultureInfo.InvariantCulture);
+        settings["buffer"] = Requested(buffer);
         settings["queue"] = "0 (direct)";
         var keyInput = LiveInput(options);
         var report = new TimingReport("engine-audio-loopback", settings);
         report.Machine.WarnIfBusy();
-        Console.WriteLine($"Engine audio loopback ({build}): out {output.Name}, in {input.Name}; {buffer} frames, direct; pressure {settings["pressure"]}; {options.Seconds} s");
+        Console.WriteLine($"Engine audio loopback ({build}): out {output.Name}, in {input.Name}; {Requested(buffer)} frames requested, direct; pressure {settings["pressure"]}; {options.Seconds} s");
 
         using var rig = Rig.Create(path, testAudio: false);
         using var keys = KeySource.Create(keyInput);
@@ -470,6 +536,18 @@ internal static class EngineProbes
     // An executable may be NativeAOT or a JIT app host; the engine's own JIT count settles it once it reports (a run that
     // ends before then keeps this label).
     private const string Unconfirmed = "unconfirmed";
+
+    /// <summary>
+    /// The period a device run is judged against: the callback size the device actually negotiated, not the size
+    /// requested (a WASAPI shared-mode device can give 480 frames for any request). Null when the device did not say,
+    /// so no render or missing-callback target applies.
+    /// </summary>
+    internal static (double? PeriodMs, long? ExpectedCallbacks) DevicePeriod(AudioStreamInfo stream, double seconds) =>
+        stream.DeviceBufferFrames > 0 && stream.SampleRate > 0
+            ? ((double)stream.DeviceBufferFrames / stream.SampleRate * 1000, (long)(seconds * stream.SampleRate / stream.DeviceBufferFrames))
+            : (null, null);
+
+    internal static string Requested(int buffer) => buffer == AudioSettings.Automatic ? "automatic" : buffer.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The engine to measure: <c>--engine-path</c>, else the NativeAOT build in <c>src/dotnet/artifacts/engine-aot</c>,
@@ -663,8 +741,10 @@ internal static class EngineProbes
     }
 
     /// <summary>The engine and Bluestone's MIDI client, as the app composes them with BLUESTONE_ENGINE=1.</summary>
-    private sealed class Rig : IDisposable
+    internal sealed class Rig : IDisposable
     {
+        private readonly List<string> _temporaryDirectories = [];
+
         private Rig(string path, bool testAudio)
         {
             Supervisor = new EngineSupervisor(new EngineSupervisorOptions { EnginePath = path, AllowTestCommands = testAudio, TestAudio = testAudio }, new ActivityLog());
@@ -687,10 +767,23 @@ internal static class EngineProbes
             }
         }
 
+        public void OwnTemporaryDirectory(string path) => _temporaryDirectories.Add(path);
+
         public void Dispose()
         {
             Supervisor.DisposeAsync().AsTask().GetAwaiter().GetResult();
             Playback.Dispose();
+            foreach (var directory in _temporaryDirectories)
+            {
+                try
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine($"Could not remove engine probe directory '{directory}': {ex.Message}");
+                }
+            }
         }
     }
 
@@ -762,7 +855,7 @@ internal static class EngineProbes
     /// A project played through the engine: clips on channels that go through a bus, and a track playing the reference
     /// sine in a real worker; the playback controller, plugin bridge, and audio client as the app composes them.
     /// </summary>
-    private sealed class AudioProject : IDisposable
+    internal sealed class AudioProject : IDisposable
     {
         private readonly PluginHostManager _plugins;
         private readonly EndpointDirectory _endpoints;
@@ -778,6 +871,7 @@ internal static class EngineProbes
             Controller.UseDevices(Devices.Extend(DeviceCatalog.BuiltIn));
             Controller.Live.UsePlugins(Devices.InstanceOf);
             Audio = new EngineAudio(rig.Supervisor, Controller, Session, Devices.InstanceOf, format => Devices.SetFormatAsync(format.SampleRate, format.BlockFrames), new EngineAudioOptions { GraphDirectory = Path.Combine(files, "graphs") });
+            rig.Supervisor.Attach(Evidence);
             Rig = rig;
         }
 
@@ -791,15 +885,131 @@ internal static class EngineProbes
 
         public EngineAudio Audio { get; }
 
+        public LiveEvidence Evidence { get; } = new();
+
         public TrackId Synth { get; private set; }
 
         public static AudioProject Create(Rig rig, int clips, bool notes, params IMidiEndpointProvider[] providers)
         {
-            var files = Path.Combine(Path.GetFullPath(ProbeOptions.DefaultReportDirectory), $"engine-probe-{Environment.ProcessId}");
+            // Unique per run in case cleanup after an earlier failed run left files behind.
+            var files = Path.Combine(Path.GetFullPath(ProbeOptions.DefaultReportDirectory), $"engine-probe-{Environment.ProcessId}-{Guid.NewGuid():N}");
             Directory.CreateDirectory(files);
+            rig.OwnTemporaryDirectory(files);
             var project = new AudioProject(rig, files, providers);
             project.Build(clips, notes);
             return project;
+        }
+
+        // Engine status messages are delivered off the audio thread. Latch invalid device state and retain audio problems.
+        public sealed class LiveEvidence : IEngineClient
+        {
+            private readonly Lock _gate = new();
+            private bool _armed;
+            private bool _valid = true;
+            private int _statuses;
+            private int _audioProblems;
+            private float _peak;
+            private AudioStreamInfo? _stream;
+            private string? _reason;
+
+            public void Arm(AudioStreamInfo stream)
+            {
+                lock (_gate)
+                {
+                    _stream = stream;
+                    _valid = true;
+                    _statuses = 0;
+                    _audioProblems = 0;
+                    _peak = 0;
+                    _reason = null;
+                    _armed = true;
+                }
+            }
+
+            public void BeginMeasurement()
+            {
+                lock (_gate)
+                {
+                    _peak = 0;
+                    _statuses = 0;
+                }
+            }
+
+            public (bool Valid, int Statuses, float Peak, string? Reason, int AudioProblems) Snapshot()
+            {
+                lock (_gate)
+                {
+                    return (_valid, _statuses, _peak, _reason, _audioProblems);
+                }
+            }
+
+            public void Connected(IEngineLink link, bool restarted)
+            {
+                if (restarted)
+                {
+                    lock (_gate)
+                    {
+                        if (_armed)
+                        {
+                            _valid = false;
+                            _reason ??= "engine restarted";
+                        }
+                    }
+                }
+            }
+
+            public void Received(IEngineLink link, EngineMessage message)
+            {
+                lock (_gate)
+                {
+                    if (!_armed)
+                    {
+                        return;
+                    }
+
+                    switch (message)
+                    {
+                        case AudioStatus status:
+                            _statuses++;
+                            if (status.Counters.LatencyFrames != 0 || status.Counters.QueuedFrames != 0)
+                            {
+                                _valid = false;
+                                _reason ??= $"graph latency {status.Counters.LatencyFrames} frames, queue {status.Counters.QueuedFrames} frames";
+                            }
+
+                            _peak = Math.Max(_peak, Math.Max(status.Master.PeakLeft, status.Master.PeakRight));
+                            break;
+                        case AudioDeviceStatus device:
+                            if (device.State != AudioDeviceState.Running
+                                || device.SampleRate != _stream!.SampleRate
+                                || device.DeviceBufferFrames != _stream.DeviceBufferFrames
+                                || device.BlockFrames != _stream.BlockFrames
+                                || device.QueuedFrames != 0)
+                            {
+                                _valid = false;
+                                _reason ??= $"device state {device.State}, rate {device.SampleRate}, buffer {device.DeviceBufferFrames}, block {device.BlockFrames}, queue {device.QueuedFrames}";
+                            }
+
+                            break;
+                        case EngineProblem { Area: EngineProblemArea.Audio } problem:
+                            _audioProblems++;
+                            _reason ??= problem.Message;
+                            break;
+                    }
+                }
+            }
+
+            public void Disconnected(IEngineLink link)
+            {
+                lock (_gate)
+                {
+                    if (_armed)
+                    {
+                        _valid = false;
+                        _reason ??= "engine disconnected";
+                    }
+                }
+            }
         }
 
         /// <summary>Opens the device in the engine, in direct mode, and waits for the graph to play; false (and a note) when it did not open.</summary>
@@ -811,6 +1021,12 @@ internal static class EngineProbes
             if (!Wait(() => Audio.IsRunning, TimeSpan.FromSeconds(10)))
             {
                 Console.WriteLine($"The engine did not open the device: {Audio.Problem}");
+                return false;
+            }
+
+            if (Audio.IsOnFallback)
+            {
+                Console.WriteLine($"The requested device fell back: {Audio.Problem}");
                 return false;
             }
 
@@ -838,8 +1054,10 @@ internal static class EngineProbes
         {
             Controller.SetThruTrack(Synth);
             Audio.Rebuild();
-            return Wait(() => Audio.PlayingGraph >= Audio.DescribedGraph && Audio.Stream?.LatencyFrames == 0, TimeSpan.FromSeconds(10));
+            return Wait(() => Audio.PlayingGraph >= Audio.DescribedGraph && Audio.GraphProblems.IsEmpty && Audio.Stream?.LatencyFrames == 0, TimeSpan.FromSeconds(10));
         }
+
+        public bool PluginRunning() => Devices.InstanceOf(Session.Project.ChainOf(Synth)!.Devices[0].Id) is { Status.State: PluginInstanceState.Running };
 
         public AudioTelemetry Telemetry() => Wait(() => Audio.Telemetry is not null, TimeSpan.FromSeconds(5)) ? Audio.Telemetry!.Value : default;
 
@@ -850,13 +1068,6 @@ internal static class EngineProbes
             Devices.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _plugins.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _endpoints.Dispose();
-            try
-            {
-                Directory.Delete(_files, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
         }
 
         private static bool Wait(Func<bool> condition, TimeSpan timeout)
@@ -877,15 +1088,23 @@ internal static class EngineProbes
 
         private void Build(int clips, bool notes)
         {
+            var (project, synth) = BuildProject(Session.Project, _files, clips, notes);
+            Synth = synth;
+            Session.Execute(new ProjectCommand("Probe project", _ => project));
+        }
+
+        internal static (Project Project, TrackId Synth) BuildProject(Project original, string files, int clips, bool notes)
+        {
             var ppqn = new Ppqn(480);
             var tracks = new List<Track>();
             var connections = new List<SignalConnection>();
-            var bus = MixerChannel.Create("Bus") with { GainDecibels = -6 };
+            var bus = Track.Create("Bus", TrackRole.Group).WithAudioStrip(new AudioStrip { GainDecibels = -6 });
             // Clips play quietly; a live-only project stays loud enough for the loopback to find each key's onset.
-            var mixer = Mixer.Empty.With(bus) with { MasterGainDecibels = clips > 0 ? -24 : 0 };
+            tracks.Add(bus);
+            connections.Add(SignalConnection.Create(SignalKind.Audio, SignalNode.Track(bus.Id), SignalNode.Master));
             for (var i = 0; i < clips; i++)
             {
-                var file = Path.Combine(_files, $"clip-{i}.wav");
+                var file = Path.Combine(files, $"clip-{i}.wav");
                 using (var writer = new WaveFileWriter(file, SampleRate, 2))
                 {
                     var samples = new float[SampleRate * 2 * 2];
@@ -901,31 +1120,27 @@ internal static class EngineProbes
                 {
                     Loop = new ClipLoop(Tick.Zero, new TickSpan(480 * 4)),
                 };
-                var track = Track.Create($"Clip {i + 1}", TrackRole.Audio).WithClip(clip);
-                var channel = MixerChannel.Create($"Clip {i + 1}") with { Output = bus.Id, Pan = (i % 3) - 1 };
-                mixer = mixer.With(channel);
+                var track = Track.Create($"Clip {i + 1}", TrackRole.Audio).WithClip(clip).WithGroup(bus.Id)
+                    .WithAudioStrip(new AudioStrip { Pan = (i % 3) - 1 });
                 tracks.Add(track);
-                connections.Add(SignalConnection.Create(SignalKind.Audio, SignalNode.Track(track.Id), SignalNode.Mixer(channel.Id)));
+                connections.Add(SignalConnection.Create(SignalKind.Audio, SignalNode.Track(track.Id), SignalNode.Track(bus.Id)));
             }
 
             // 120 BPM, 960 ticks a second: an eighth note every quarter second while the loop plays.
             var events = notes
                 ? Enumerable.Range(0, 32).Select(n => (TrackEvent)new NoteEvent(new Tick(n * 240), new TickSpan(200), MidiChannel.FromIndex(0), new NoteNumber(57 + (n % 12)), new Velocity(100))).ToArray()
                 : [];
-            var synth = Track.FromEvents(TrackId.New(), "Synth", events);
-            var synthChannel = MixerChannel.Create("Synth") with { Output = bus.Id };
-            mixer = mixer.With(synthChannel);
+            var synth = Track.FromEvents(TrackId.New(), "Synth", events).WithAudioStrip(AudioStrip.Default).WithGroup(bus.Id);
             tracks.Add(synth);
-            connections.Add(SignalConnection.Create(SignalKind.Audio, SignalNode.Track(synth.Id), SignalNode.Mixer(synthChannel.Id)));
-            Synth = synth.Id;
-            var project = Session.Project with
+            connections.Add(SignalConnection.Create(SignalKind.Audio, SignalNode.Track(synth.Id), SignalNode.Track(bus.Id)));
+            var project = original with
             {
                 Sequence = new Sequence(TempoMap.Constant(ppqn, Tempo.Default), MeterMap.Constant(ppqn, TimeSignature.CommonTime), [.. tracks], []),
-                Mixer = mixer,
+                MasterStrip = new AudioStrip { GainDecibels = clips > 0 ? -24 : 0 },
                 Connections = [.. connections],
             };
             project = project.WithChain(DeviceChain.Create(ChainOwner.ForTrack(synth.Id)) with { Devices = [DeviceInstance.Create(PluginDeviceHost.DefinitionOf(Sine).ToReference())] });
-            Session.Execute(new ProjectCommand("Probe project", _ => project));
+            return (project, synth.Id);
         }
     }
 

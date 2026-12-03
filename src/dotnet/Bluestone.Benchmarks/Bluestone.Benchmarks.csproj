@@ -11,6 +11,9 @@
     <NoWarn>$(NoWarn);CA1822;CA1001</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Bluestone.Tests.Unit" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />
   </ItemGroup>
   <ItemGroup>

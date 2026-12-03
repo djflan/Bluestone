@@ -236,7 +236,20 @@ follow-ups.
    The Windows reference-plugin pipeline has missed the zero-miss target at 64 frames even without app pressure, and
    intermittently at 128 frames under simulated app pressure; investigate on a controlled machine in
    [#155](https://github.com/djflan/Bluestone/issues/155). The 64-frame gap was already recorded in the
-   [hardware test plan](hardware-test-plan.md#windows-software-backed-verification-2026-11-04).
+   [hardware test plan](hardware-test-plan.md#windows-software-backed-verification-2026-11-04). The engine playback
+   probe's period and callback-count estimate now use the negotiated device buffer, not the requested buffer. A
+   10-second NativeAOT playback run on this workstation's Realtek WASAPI device negotiated 480 frames and passed
+   without reported late callbacks, xruns, gaps, render faults, or failed plugin blocks (four runs, including
+   simulated app pressure; maximum render 0.18–0.37 ms). The Realtek ASIO driver negotiated 960 frames and passed one
+   10-second simulated-app-pressure run (0.28 ms maximum render); it is not a low-latency interface. A 20-second
+   live-plugin probe at Realtek WASAPI Automatic under simulated app pressure aborted after the reference instrument
+   reported three live deadline misses; this needs controlled diagnosis. The Fireface UFX III was unavailable, so
+   real 64/128-frame device timing and acoustic/loopback evidence remain unverified. Run engine timing probes with
+   the NativeAOT engine, not the JIT fallback, to avoid JIT startup dominating render maxima. Exact callback-size
+   distributions, synchronized final counter snapshots, and measured-window render maxima are not implemented;
+   callback-count estimates and lifetime maxima are not proof of zero missing callbacks or stable live depth 1.
+   The playback probe checks initial/final stream equality only; transient fallback that recovers between snapshots
+   also needs stronger evidence before qualification.
 2. **Plugins:** editors verified on Linux, embedded (not floating) editors, second-architecture workers
    (Rosetta), SysEx to native plugins, note expressions, a protocol message for a worker-side idle-handler failure
    (today it is logged to standard error and that instance's notifications stop). The full list is in

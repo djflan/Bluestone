@@ -123,7 +123,8 @@ internal static class AudioLoopbackProbe
 
         report.Add(new Metric("audio.output-latency", "ms", outputStatus.OutputLatency.TotalMilliseconds));
         report.Add(new Metric("audio.input-latency", "ms", inputStatus.InputLatency.TotalMilliseconds));
-        report.Add(new Metric("audio.period", "ms", buffer * 1000.0 / SampleRate));
+        report.Add(new Metric("audio.device-buffer", "frames", outputStatus.LastBufferFrames));
+        report.Add(new Metric("audio.period", "ms", (outputStatus.LastBufferFrames > 0 ? outputStatus.LastBufferFrames : buffer) * 1000.0 / SampleRate));
         report.Add(new Metric("loopback.clicks", "clicks", clicks.Length));
         report.Add(new Metric("loopback.unmatched", "clicks", unmatched, Target: 0));
         report.Add(new Metric("loopback.model-error", "ms", Distribution: Distribution.Of(errors)));
