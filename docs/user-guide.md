@@ -37,7 +37,7 @@ Enter commits and Escape cancels the current field, then returns focus to the re
 loop's start and end bar positions (for example 5-9), or "–" when none is set. Right-click the loop, **Pre**, or
 computer-keyboard lamp (or focus it and press Shift+F10 or the menu key) for its settings: the loop's start and
 length, with the same Enter/Escape behavior; the number of count-in bars, 1 to 16, selected with arrow keys and
-confirmed with Enter or Space; or the keyboard's octave and
+confirmed with Enter or Space, and **Count to downbeat** to count bars down instead of up; or the keyboard's octave and
 velocity, with its channel and last note. The keyboard lamp itself doesn't show the octave.
 
 When the window is narrower than 1280 DIP, the transport uses its compact layout: elapsed time moves into the
@@ -83,6 +83,7 @@ Nothing glows for decoration, and color is never the only sign: keys carry lette
 | New / open / save / save as | Ctrl/Cmd + N / O / S / Shift + S |
 | Import / export MIDI | Ctrl/Cmd + I / E |
 | Zoom and scroll time | Drag in the beat ruler; Ctrl/Cmd + scroll; pinch; Ctrl/Cmd + = / − |
+| Move the playhead | Click the beat ruler; it snaps to the grid while the magnet in the arranger header is on (the default). Ctrl/Cmd + click ignores the grid |
 | Zoom to project / selection / loop | Ctrl/Cmd + 0 / Shift + Ctrl/Cmd + 0 / Alt + Ctrl/Cmd + 0 |
 | Inspector / Browser / Device View / piano roll / event list | I / Shift + B / E / P / D |
 | Open / close Settings | Ctrl/Cmd + , / Escape (when no picker is open) |
@@ -130,11 +131,14 @@ The event list (D) shows every event on the track with editable position, channe
 ## Record MIDI
 
 Arm a track with its record key, or record into the selected track, then press R. From a stop, Bluestone begins
-recording, after a count-in when **Pre** is lit in the top-bar transport. Right-click **Pre** (or use **Recording** in
-the inspector) to set the count-in from 1 to 16 bars; the length isn't saved between sessions. With the metronome
-enabled, count-in and
-metronome beats are audio clicks routed through Master; keep audio running and Master audible to hear them. The
-metronome does not send MIDI. **Click while playing** enables ordinary clicks during playback outside recording.
+recording, after a count-in when **Pre** is lit in the top-bar transport. Count-in and the metronome start off;
+click **Pre** to turn count-in on or off, and turn on the metronome to hear its clicks. Right-click **Pre** (or use
+**Recording** in the inspector) to set the count-in from 1 to 16 bars; the length isn't saved between sessions. During
+count-in the position display turns red and shows the count-in bars and beats: 1, 2, 3 by default, or 3, 2, 1 with
+**Count to downbeat** enabled in the right-click popover. This changes only the display, not recording timing. With the
+metronome enabled, count-in and metronome beats are audio clicks routed through Master; keep audio running and Master
+audible to hear them. A count-in without the metronome is visual only. The metronome does not send MIDI.
+**Click while playing** enables ordinary clicks during playback outside recording.
 During playback, R punches in and out. Space stops and adds the take as one undo step.
 
 Takes can merge with or replace existing material from **Recording ▸ Takes** in the inspector. With looping enabled, every pass is merged. MIDI thru plays the armed or selected track's output. External controllers can record on macOS (Core MIDI) and Windows (WinMM); MIDI input on Linux is not implemented yet. The computer keyboard works on every platform.

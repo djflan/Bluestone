@@ -94,6 +94,7 @@ public sealed partial class BrowserViewModel : ObservableObject
     private readonly MainViewModel _owner;
     private readonly List<BrowserItem> _all = [];
     private bool _dragging;
+    private Task<bool>? _firstTrack;
 
     internal BrowserViewModel(MainViewModel owner)
     {
@@ -272,14 +273,14 @@ public sealed partial class BrowserViewModel : ObservableObject
             return;
         }
 
-        if (SelectedItem?.Definition is not null && _owner.Tracks.Count == 0)
+        var target = _owner.Workspace?.InsertionTarget;
+        if (target is null && SelectedItem?.Definition is not null && _owner.Tracks.Count == 0)
         {
             HasTarget = true;
             TargetText = "Creates a new track with it";
             return;
         }
 
-        var target = _owner.Workspace?.InsertionTarget;
         HasTarget = target is not null;
         TargetText = target is null ? (_owner.SelectedTracks.Count > 1 ? "Select one track to insert into it" : "Open a Device View on a track to insert")
             : target.InsertionText;
@@ -327,13 +328,19 @@ public sealed partial class BrowserViewModel : ObservableObject
             return false;
         }
 
-        if (_owner.Tracks.Count == 0)
+        var target = _owner.Workspace.InsertionTarget;
+        if (target is null && _owner.Tracks.Count == 0)
         {
-            _ = _owner.DropDeviceAsync(definition, null);
+            // A plugin loads before its track exists, so ignore repeats until the first track is in.
+            if (_firstTrack is not { IsCompleted: false })
+            {
+                _firstTrack = _owner.DropDeviceAsync(definition, null);
+            }
+
             return true;
         }
 
-        if (_owner.Workspace.InsertionTarget is not { } target)
+        if (target is null)
         {
             _owner.AddMessage(MessageSeverity.Info, "Browser", $"{item.Name} was not inserted: there is no Device View showing a track or rack. Drag it onto a Device View instead.");
             return false;

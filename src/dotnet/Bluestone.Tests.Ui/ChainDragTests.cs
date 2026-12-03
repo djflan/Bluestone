@@ -586,6 +586,33 @@ public sealed class ChainDragTests
     });
 
     [Fact]
+    public Task RepeatedBrowserActivations_WhileAPluginLoads_CreateOnlyOneFirstTrack() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var plugins = Plugins();
+        await using var app = await AppUnderTest.OpenAsync(plugins: s => new PluginDeviceHost(plugins, s, [Sine]));
+        var browser = app.ViewModel.Browser;
+        browser.ShowCategory(BrowserCategory.Instruments);
+        var sine = browser.Items.Single(i => i.Definition?.Id == PluginDeviceHost.DefinitionOf(Sine).Id);
+
+        Assert.True(browser.InsertIntoActive(sine));
+        Assert.True(browser.InsertIntoActive(sine));
+        Assert.True(browser.InsertIntoActive(sine));
+        Assert.Empty(app.ViewModel.Tracks);
+
+        var deadline = Stopwatch.StartNew();
+        while (app.ViewModel.Tracks.Count == 0 && deadline.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            app.Settle();
+        }
+
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        app.Settle();
+        var track = Assert.Single(app.Session.Project.Sequence.Tracks);
+        Assert.Single(app.Session.Project.ChainOf(track.Id)!.Devices);
+    });
+
+    [Fact]
     public Task ReplacingAChain_CapturesLivePluginStateIntoTheSameUndoStep() => HeadlessApp.RunAsync(async () =>
     {
         await using var plugins = Plugins();

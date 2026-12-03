@@ -53,9 +53,9 @@ public sealed class WorkspaceShowcaseTests
     }
 
     /// <summary>Opens the song with Bass played by external hardware (the loopback port "Synth" on channel 2) and Lead selected.</summary>
-    private static async Task<AppUnderTest> OpenSongAsync(Func<ProjectSession, PluginDeviceHost>? plugins = null, ComputerKeyboardViewModel? keyboard = null)
+    private static async Task<AppUnderTest> OpenSongAsync(Func<ProjectSession, PluginDeviceHost>? plugins = null, ComputerKeyboardViewModel? keyboard = null, IMonotonicClock? clock = null)
     {
-        var app = await AppUnderTest.OpenAsync(Song(), plugins, keyboard: keyboard);
+        var app = await AppUnderTest.OpenAsync(Song(), plugins, keyboard: keyboard, clock: clock);
         var bass = app.Session.Project.Sequence.Tracks[1].Id;
         app.Session.Execute(ProjectCommands.SetTrackOutput(bass, new TrackOutput
         {
@@ -400,6 +400,118 @@ public sealed class WorkspaceShowcaseTests
         AssertReadout();
     });
 
+    [Theory]
+    [InlineData(1100)]
+    [InlineData(1440)]
+    public Task CountInLamp_ClickAndEnterToggleBothWays(double width) => HeadlessApp.RunAsync(async () =>
+    {
+        var clock = new VirtualClock(TimeSpan.FromSeconds(5));
+        await using var app = await OpenSongAsync(clock: clock);
+        app.Window.Width = width;
+        app.Window.Height = 900;
+        app.Settle();
+        var lamp = app.Find<Avalonia.Controls.Primitives.ToggleButton>("CountInButton");
+        var face = lamp.GetVisualDescendants().OfType<LedFade>().Single();
+        var position = app.Find<TextBlock>("PositionDisplay");
+        var normalColor = Assert.IsAssignableFrom<ISolidColorBrush>(position.Foreground).Color;
+        Assert.Equal("Position in bars, beats, and ticks", AutomationProperties.GetName(position));
+        Assert.False(app.ViewModel.IsCountInEnabled);
+        for (var i = 0; i < 4; i++)
+        {
+            var enabled = i % 2 == 0;
+            app.Click(lamp);
+            Assert.Equal(enabled, app.ViewModel.IsCountInEnabled);
+            Assert.Equal(enabled, lamp.IsChecked);
+            Assert.Equal(enabled, face.IsLit);
+        }
+
+        Assert.True(lamp.Focus(NavigationMethod.Tab));
+        for (var i = 0; i < 2; i++)
+        {
+            var enabled = i == 0;
+            app.Press(Key.Enter);
+            Assert.Equal(enabled, app.ViewModel.IsCountInEnabled);
+            Assert.Equal(enabled, lamp.IsChecked);
+            Assert.Equal(enabled, face.IsLit);
+        }
+
+        app.Click(lamp);
+        app.RightClick(lamp);
+        var checkbox = app.Find<CheckBox>("CountToDownbeatCheck");
+        app.Click(checkbox);
+        Assert.True(app.ViewModel.CountToDownbeat);
+        Assert.True(checkbox.Focus(NavigationMethod.Tab));
+        app.Press(Key.Space);
+        Assert.False(app.ViewModel.CountToDownbeat);
+        app.Press(Key.Space);
+        Assert.True(app.ViewModel.CountToDownbeat);
+        var bars = app.Find<ListBox>("CountInBarsList");
+        app.Click(Assert.IsAssignableFrom<Control>(bars.ContainerFromIndex(1)));
+        Assert.Equal(2, app.ViewModel.CountInBars);
+        Assert.True(app.ViewModel.IsCountInEnabled);
+
+        await app.ViewModel.RecordCommand.ExecuteAsync(null);
+        app.Playback.Engine.Pump();
+        app.ViewModel.OnFrame();
+        app.Settle();
+        Assert.True(face.IsEffectivelyVisible);
+        Assert.True(face.IsLit);
+        Assert.Equal("2.1.000", position.Text);
+        Assert.Equal("Count-in in bars, beats, and ticks", AutomationProperties.GetName(position));
+        var red = (Avalonia.Media.Color)Avalonia.Application.Current!.FindResource("Transport.RecordForegroundColor")!;
+        Assert.Equal(red, Assert.IsAssignableFrom<ISolidColorBrush>(position.Foreground).Color);
+        Assert.Equal(red, Assert.IsAssignableFrom<ISolidColorBrush>(((PathIcon)face.Children[1]).Foreground).Color);
+        app.SaveFrame($"transport-count-in-{width}");
+
+        app.Click(lamp);
+        Assert.False(app.ViewModel.IsCountInEnabled);
+        Assert.False(lamp.IsChecked);
+        await app.ViewModel.PlayPauseCommand.ExecuteAsync(null);
+        app.Playback.Engine.Pump();
+        app.ViewModel.OnFrame();
+        app.Settle();
+        Assert.True(face.IsEffectivelyVisible);
+        Assert.False(face.IsLit);
+        Assert.Equal("1.1.000", position.Text);
+        Assert.Equal(normalColor, Assert.IsAssignableFrom<ISolidColorBrush>(position.Foreground).Color);
+        Assert.Equal("Position in bars, beats, and ticks", AutomationProperties.GetName(position));
+    });
+
+    [Theory]
+    [InlineData(1100)]
+    [InlineData(1440)]
+    public Task CountInPopover_ShowsTheWholeDownbeatOption(double width) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenSongAsync();
+        app.Window.Width = width;
+        app.Window.Height = 900;
+        app.Settle();
+        app.RightClick(app.Find<Avalonia.Controls.Primitives.ToggleButton>("CountInButton"));
+        var checkbox = app.Find<CheckBox>("CountToDownbeatCheck");
+        await AppUnderTest.WaitUntilAsync(() =>
+        {
+            app.Settle();
+            return checkbox.IsEffectivelyVisible && TopLevel.GetTopLevel(checkbox) is not null;
+        }, "count-in popover to appear");
+
+        var popup = TopLevel.GetTopLevel(checkbox)!;
+        app.SaveFrame($"count-in-popover-{width}", popup);
+        var label = checkbox.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Count to downbeat");
+        var unbounded = new TextBlock
+        {
+            Text = label.Text,
+            FontFamily = label.FontFamily,
+            FontSize = label.FontSize,
+            FontWeight = label.FontWeight,
+        };
+        unbounded.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Assert.True(label.Bounds.Width + 0.5 >= unbounded.DesiredSize.Width,
+            $"The count-to-downbeat label is clipped: {label.Bounds.Width} of {unbounded.DesiredSize.Width} DIP.");
+        var origin = checkbox.TranslatePoint(default, popup)!.Value;
+        Assert.True(new Rect(popup.Bounds.Size).Inflate(0.5).Contains(new Rect(origin, checkbox.Bounds.Size)),
+            "The count-to-downbeat option must fit inside the popover.");
+    });
+
     [Fact]
     public Task CountInPopover_KeyboardNavigationAndConfirmationStayWithThePicker() => HeadlessApp.RunAsync(async () =>
     {
@@ -445,6 +557,17 @@ public sealed class WorkspaceShowcaseTests
         Assert.Equal(2, app.ViewModel.CountInBars);
         Assert.Same(selectedTrack, app.ViewModel.SelectedTrack);
         Assert.False(app.ViewModel.IsPlaying);
+
+        await OpenPicker();
+        var countdown = app.Find<CheckBox>("CountToDownbeatCheck");
+        Assert.True(countdown.Focus(NavigationMethod.Tab));
+        app.Press(Key.Space);
+        Assert.True(app.ViewModel.CountToDownbeat);
+        Assert.NotNull(TopLevel.GetTopLevel(countdown));
+        Assert.False(app.ViewModel.IsPlaying);
+        app.Press(Key.Space);
+        Assert.False(app.ViewModel.CountToDownbeat);
+        app.Press(Key.Escape);
     });
 
     [Fact]
@@ -646,7 +769,8 @@ public sealed class WorkspaceShowcaseTests
     public Task TransportStressValues_StayVisibleAndNonOverlapping_AtCompactAndNormalWidths(double width) => HeadlessApp.RunAsync(async () =>
     {
         var keyboard = new ComputerKeyboardViewModel(new ComputerKeyboardProvider(SystemMonotonicClock.Instance));
-        await using var app = await OpenSongAsync(keyboard: keyboard);
+        var clock = new VirtualClock(TimeSpan.FromSeconds(5));
+        await using var app = await OpenSongAsync(keyboard: keyboard, clock: clock);
         app.Window.Width = width;
         app.Window.Height = width < 1280 ? 640 : 900;
         app.ViewModel.Workspace.Inspector.ShowCommand.Execute(null);

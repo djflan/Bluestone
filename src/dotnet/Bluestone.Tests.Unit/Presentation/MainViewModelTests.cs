@@ -11,6 +11,7 @@ using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Files;
 using Bluestone.Midi.Timing;
 using Bluestone.Midi.Wire;
+using Bluestone.Playback;
 using Bluestone.Presentation;
 using Bluestone.Profiles;
 
@@ -375,6 +376,27 @@ public sealed class MainViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Recording_DefaultsToNoCountInOrMetronome()
+    {
+        await ImportAsync();
+
+        Assert.False(_vm.IsCountInEnabled);
+        Assert.False(_vm.IsMetronomeEnabled);
+        Assert.Equal(MetronomeMode.Off, _playback.Metronome.Mode);
+
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        Assert.True(_vm.IsRecording);
+        Assert.False(_vm.IsCountingIn);
+        Assert.False(((IAudioMetronome)_playback.Engine).TryGetAudioClick(
+            _clock.Now,
+            _clock.Now + TimeSpan.FromSeconds(1),
+            out _));
+    }
+
+    [Fact]
     public async Task OnFrame_CountInAndStop_UpdateDerivedTransportState()
     {
         await ImportAsync();
@@ -405,6 +427,8 @@ public sealed class MainViewModelTests : IAsyncLifetime
         PumpFor(TimeSpan.FromMilliseconds(2500));
         _vm.OnFrame();
         Assert.True(_vm.IsRecording);
+        Assert.False(_vm.IsCountingIn);
+        Assert.Equal("1.2.000", _vm.PositionText);
 
         _playback.Stop();
         _playback.Engine.Pump();
@@ -418,13 +442,20 @@ public sealed class MainViewModelTests : IAsyncLifetime
             changed.OrderBy(name => name));
     }
 
-    [Fact]
-    public async Task OnFrame_CountInAdvancesDisplayedBeatsAndPulsesWithoutMovingThePlayhead()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnFrame_CountInAdvancesDisplayedBeatsAndPulsesWithoutMovingThePlayhead(bool countToDownbeat)
     {
         await ImportAsync();
         _vm.IsCountInEnabled = true;
         _vm.CountInBars = 2;
+        _vm.CountToDownbeat = countToDownbeat;
+        _vm.SeekTo((480 * 5) + 120);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
         var playhead = _vm.PlayheadTick;
+        Assert.Equal("2.2.120", _vm.PositionText);
 
         await _vm.RecordCommand.ExecuteAsync(null);
         _playback.Engine.Pump();
@@ -432,20 +463,36 @@ public sealed class MainViewModelTests : IAsyncLifetime
 
         Assert.True(_vm.IsCountingIn);
         Assert.Equal(1, _vm.TransportCurrentBeat);
+        Assert.Equal(countToDownbeat ? "2.1.000" : "1.1.000", _vm.PositionText);
         var previousPulse = _vm.TransportBeatSegments[0].Pulse;
 
+        _vm.CountInBars = 16;
+        _clock.Advance(TimeSpan.FromMilliseconds(250));
+        _vm.OnFrame();
+        Assert.Equal(countToDownbeat ? "2.1.240" : "1.1.240", _vm.PositionText);
+        Assert.Equal(playhead, _vm.PlayheadTick);
+
+        var beatIndex = 0;
         foreach (var beat in new[] { 2, 3, 4, 1, 2 })
         {
-            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            _clock.Advance(TimeSpan.FromMilliseconds(beatIndex == 0 ? 250 : 500));
             _vm.OnFrame();
 
             Assert.True(_vm.IsCountingIn);
             Assert.Equal(beat, _vm.TransportCurrentBeat);
+            var barIndex = ++beatIndex / 4;
+            Assert.Equal($"{(countToDownbeat ? 2 - barIndex : barIndex + 1)}.{beat}.000", _vm.PositionText);
             Assert.True(_vm.TransportBeatSegments[beat - 1].IsCurrent);
             Assert.True(_vm.TransportBeatSegments[beat - 1].Pulse > previousPulse);
             Assert.Equal(playhead, _vm.PlayheadTick);
             previousPulse = _vm.TransportBeatSegments[beat - 1].Pulse;
         }
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+        Assert.False(_vm.IsCountingIn);
+        Assert.Equal("2.2.120", _vm.PositionText);
     }
 
     [Fact]
@@ -454,6 +501,7 @@ public sealed class MainViewModelTests : IAsyncLifetime
         await ImportAsync();
         _vm.IsCountInEnabled = true;
         _vm.CountInBars = 2;
+        _vm.CountToDownbeat = true;
         await _vm.RecordCommand.ExecuteAsync(null);
         _playback.Engine.Pump();
         _vm.OnFrame();
@@ -461,9 +509,10 @@ public sealed class MainViewModelTests : IAsyncLifetime
         _clock.Advance(TimeSpan.FromMilliseconds(500));
         _vm.OnFrame();
         Assert.Equal(2, _vm.TransportCurrentBeat);
+        Assert.Equal("2.2.000", _vm.PositionText);
 
         _vm.CommitTempo("60");
-        _vm.CommitMeter("3/4");
+        _vm.CommitMeter("3/8");
         _vm.OnFrame();
         Assert.True(_vm.IsCountingIn);
         Assert.Equal(4, _vm.TransportBeatCount);
@@ -473,11 +522,13 @@ public sealed class MainViewModelTests : IAsyncLifetime
         _clock.Advance(TimeSpan.FromMilliseconds(1000));
         _vm.OnFrame();
         Assert.Equal(4, _vm.TransportCurrentBeat);
+        Assert.Equal("2.4.000", _vm.PositionText);
         Assert.True(_vm.TransportBeatSegments[3].IsCurrent);
 
         await _vm.PlayPauseCommand.ExecuteAsync(null);
         _playback.Engine.Pump();
         _clock.Advance(TimeSpan.FromMilliseconds(250));
+        _vm.CountInBars = 3;
         await _vm.RecordCommand.ExecuteAsync(null);
         _playback.Engine.Pump();
         _vm.OnFrame();
@@ -485,6 +536,11 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.True(_vm.IsCountingIn);
         Assert.Equal(3, _vm.TransportBeatCount);
         Assert.Equal(1, _vm.TransportCurrentBeat);
+        Assert.Equal("3.1.000", _vm.PositionText);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(250));
+        _vm.OnFrame();
+        Assert.Equal("3.1.120", _vm.PositionText);
     }
 
     [Theory]

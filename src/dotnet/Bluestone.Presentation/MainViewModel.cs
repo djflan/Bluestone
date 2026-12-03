@@ -132,6 +132,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private TimeSpan _countInDisplayStartedAt;
     private TimeSpan _countInDisplayBeatLength;
     private int _countInDisplayBeatCount = 4;
+    private long _countInDisplayTicksPerBeat;
+    private int _countInDisplayBars = 1;
     private long _lastCountInBeatIndex = -1;
     private long _countInDisplayGeneration;
     private long _lastCountInDisplayGeneration = -1;
@@ -571,6 +573,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial long PlayheadTick { get; private set; }
 
+    /// <summary>Whether a click in a ruler moves the playhead to the nearest grid line (⌘/Ctrl ignores it).</summary>
+    [ObservableProperty]
+    public partial bool IsPlayheadSnapEnabled { get; set; } = true;
+
     [ObservableProperty]
     public partial int TransportBeatCount { get; private set; } = 4;
 
@@ -603,6 +609,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial string PositionText { get; private set; } = "1.1.000";
 
+    public string PositionAutomationName => IsCountingIn ? "Count-in in bars, beats, and ticks" : "Position in bars, beats, and ticks";
+
     [ObservableProperty]
     public partial string TimeText { get; private set; } = "0:00.000";
 
@@ -629,12 +637,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public partial bool IsRecording { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash))]
+    [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash), nameof(PositionAutomationName))]
     public partial bool IsCountingIn { get; private set; }
-
-    /// <summary>The count-in bar being played, from 1, while <see cref="IsCountingIn"/>.</summary>
-    [ObservableProperty]
-    public partial int CountInBar { get; private set; } = 1;
 
     /// <summary>True for a moment after MIDI input arrives, for the activity indicator.</summary>
     [ObservableProperty]
@@ -660,18 +664,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public partial TrackViewModel? ArmedTrack { get; private set; }
 
     [ObservableProperty]
-    public partial bool IsMetronomeEnabled { get; set; } = true;
+    public partial bool IsMetronomeEnabled { get; set; }
 
     /// <summary>Click during playback as well as while recording.</summary>
     [ObservableProperty]
     public partial bool ClickWhilePlaying { get; set; }
 
     [ObservableProperty]
-    public partial bool IsCountInEnabled { get; set; } = true;
+    public partial bool IsCountInEnabled { get; set; }
 
     /// <summary>Bars of count-in when <see cref="IsCountInEnabled"/>: 1 to <see cref="MaxCountInBars"/>.</summary>
     [ObservableProperty]
     public partial int CountInBars { get; set; } = 1;
+
+    [ObservableProperty]
+    public partial bool CountToDownbeat { get; set; }
 
     public const int MaxCountInBars = 16;
 
@@ -1009,7 +1016,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             UpdateTransportBeatFade();
         }
 
-        PositionText = Formatting.Position(barBeat);
+        var displayPosition = barBeat;
         TransportBeatCount = meter.Numerator;
         var displayBeat = barBeat.Beat;
         if (IsCountingIn)
@@ -1020,14 +1027,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 _countInDisplayStartedAt = now;
                 _countInDisplayBeatLength = _transportBeatLength;
                 _countInDisplayBeatCount = meter.Numerator;
+                _countInDisplayTicksPerBeat = ticksPerBeat.Value;
                 _lastCountInBeatIndex = -1;
                 _lastCountInDisplayGeneration = _countInDisplayGeneration;
             }
 
             var elapsed = now - _countInDisplayStartedAt;
-            var beatIndex = _countInDisplayBeatLength.Ticks > 0 ? Math.Max(0, elapsed.Ticks / _countInDisplayBeatLength.Ticks) : 0;
+            var elapsedTicks = Math.Max(0, elapsed.Ticks);
+            var beatLengthTicks = _countInDisplayBeatLength.Ticks;
+            var beatIndex = beatLengthTicks > 0 ? elapsedTicks / beatLengthTicks : 0;
             displayBeat = (int)(beatIndex % _countInDisplayBeatCount) + 1;
-            CountInBar = (int)(beatIndex / Math.Max(1, _countInDisplayBeatCount)) + 1;
+            var barIndex = (int)(beatIndex / _countInDisplayBeatCount);
+            var displayBar = CountToDownbeat ? Math.Max(1, _countInDisplayBars - barIndex) : barIndex + 1;
+            var displayTick = beatLengthTicks > 0 ? (elapsedTicks % beatLengthTicks) * _countInDisplayTicksPerBeat / beatLengthTicks : 0;
+            displayPosition = new BarBeatTick(displayBar, displayBeat, displayTick);
             if (!_wasCountingIn || beatIndex != _lastCountInBeatIndex)
             {
                 _transportBeatPulse++;
@@ -1052,6 +1065,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _lastTransportBeat = barBeat.Beat;
         _lastTransportTick = tick.Value;
         _lastTransportLoopWraps = loopWraps;
+        PositionText = Formatting.Position(displayPosition);
         TransportCurrentBeat = displayBeat;
         UpdateTransportBeatSegments(TransportBeatCount, displayBeat, _transportBeatPulse);
         TimeText = Formatting.Time(sequence.TempoMap.TimeAt(tick));
@@ -1342,6 +1356,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var options = new RecordOptions(IsCountInEnabled ? CountInBars : 0, IsReplaceRecording);
         if (options.CountInBars > 0)
         {
+            _countInDisplayBars = options.CountInBars;
             _countInDisplayGeneration++;
         }
 

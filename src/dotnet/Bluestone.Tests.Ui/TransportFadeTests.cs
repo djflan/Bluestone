@@ -179,6 +179,7 @@ public sealed class TransportFadeTests
         Motion(fade: true, reduce: false);
         app.ViewModel.AddTrackCommand.Execute(null);
         app.ViewModel.Select(app.ViewModel.Tracks[0]);
+        app.ViewModel.IsCountInEnabled = true;
         app.Settle();
         var record = app.Find<ToggleButton>("RecordButton");
         var fade = FadeIn(record);

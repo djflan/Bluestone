@@ -116,7 +116,7 @@
                 <DockPanel VerticalAlignment="Center">
                   <Viewbox DockPanel.Dock="Left" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
                     <TextBlock x:Name="PositionDisplay" Text="{Binding PositionText}" Classes="lcd position"
-                               AutomationProperties.Name="Position in bars, beats, and ticks" />
+                               AutomationProperties.Name="{Binding PositionAutomationName}" />
                   </Viewbox>
                   <Panel HorizontalAlignment="Left" Margin="8,0,0,0">
                     <Viewbox x:Name="TimeFitBox" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
@@ -228,10 +228,10 @@
               </ToggleButton>
 
               <ToggleButton x:Name="CountInButton" Classes="transportLamp mode compactLamp" Classes.countingIn="{Binding IsCountingIn}"
-                            IsChecked="{Binding IsCountInEnabled, Mode=OneWay}" Command="{Binding ToggleCountInCommand}"
+                            IsChecked="{Binding IsCountInEnabled, Mode=TwoWay}"
                             ToolTip.Tip="{Binding CountInBars, StringFormat='Count in before recording ({0} bar count-in). Right-click to choose the bars'}"
                             AutomationProperties.Name="Pre (count-in)"
-                            AutomationProperties.HelpText="Right-click or press Shift+F10 to choose the count-in length.">
+                            AutomationProperties.HelpText="Click to turn count-in on or off. Right-click or press Shift+F10 for count-in length and Count to downbeat.">
                 <FlyoutBase.AttachedFlyout>
                   <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="transportPopover">
                     <StackPanel Spacing="{StaticResource Space.S}">
@@ -244,17 +244,16 @@
                           </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                       </ListBox>
+                      <CheckBox x:Name="CountToDownbeatCheck" Content="Count to downbeat" IsChecked="{Binding CountToDownbeat}"
+                                AutomationProperties.Name="Count to downbeat"
+                                ToolTip.Tip="Count bars down to the recording downbeat instead of up from 1." />
                     </StackPanel>
                   </Flyout>
                 </FlyoutBase.AttachedFlyout>
-                <Panel>
-                  <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}" IsVisible="{Binding !IsCountingIn}">
-                    <PathIcon Classes="stroke" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
-                    <PathIcon Classes="stroke lit" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
-                  </controls:LedFade>
-                  <!-- While counting in, the lamp shows the count-in bar being played instead of its glyph. -->
-                  <TextBlock Classes="countInBar" Text="{Binding CountInBar}" IsVisible="{Binding IsCountingIn}" />
-                </Panel>
+                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
+                  <PathIcon Classes="stroke" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
+                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
+                </controls:LedFade>
               </ToggleButton>
 
               <StackPanel x:Name="KeysGroup" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center"
@@ -408,6 +407,12 @@
                 </Button>
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="8,0" VerticalAlignment="Center">
+                <ToggleButton Classes="tool glyph" IsChecked="{Binding IsPlayheadSnapEnabled}" ToolTip.Tip="Snap the playhead to the grid (hold ⌘/Ctrl while clicking the ruler to ignore it)" AutomationProperties.Name="Snap playhead">
+                  <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.Magnet}" Width="14" Height="14" />
+                  </controls:LedFade>
+                </ToggleButton>
+                <Border Classes="separator" Height="16" />
                 <Button Classes="tool glyph" Command="{Binding ZoomOutCommand}" ToolTip.Tip="Zoom out (Ctrl/Cmd+−). Or drag down in the beat ruler" AutomationProperties.Name="Zoom out">
                   <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
                     <PathIcon Classes="stroke" Data="{StaticResource Icon.ZoomOut}" Width="13" Height="13" />
@@ -430,7 +435,7 @@
           <!-- Ruler row -->
           <Border Grid.Row="1" Background="{StaticResource Lane.Ruler}" BorderBrush="{StaticResource Line.Divider}" BorderThickness="0,0,1,1" />
           <controls:RulerView x:Name="Ruler" Grid.Row="1" Grid.Column="1" Project="{Binding Project}" PixelsPerQuarter="{Binding Zoom}"
-                              IsRecording="{Binding IsRecording}" AutomationProperties.Name="Bar ruler. Click to move the playhead; drag up or down to zoom and sideways to scroll. In the loop strip on top, drag to draw, move, or resize the loop; double-click it to turn looping on or off. When the ruler has focus, the arrow keys nudge the loop." />
+                              IsRecording="{Binding IsRecording}" SnapsPlayhead="{Binding IsPlayheadSnapEnabled}" AutomationProperties.Name="Bar ruler. Click to move the playhead; drag up or down to zoom and sideways to scroll. In the loop strip on top, drag to draw, move, or resize the loop; double-click it to turn looping on or off. When the ruler has focus, the arrow keys nudge the loop." />
 
           <!-- Track headers, scrolled with the lanes -->
           <ScrollViewer x:Name="TrackHeaderScroller" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden"
@@ -813,7 +818,7 @@
               </StackPanel>
             </Border>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
-              <controls:PianoRollView x:Name="PianoRoll" Project="{Binding Project}" IsRecording="{Binding IsRecording}"
+              <controls:PianoRollView x:Name="PianoRoll" Project="{Binding Project}" IsRecording="{Binding IsRecording}" SnapsPlayhead="{Binding IsPlayheadSnapEnabled}"
                                       AutomationProperties.Name="Piano roll. Arrow keys move and transpose the selected notes." />
               <ScrollBar x:Name="PianoRollVertical" Grid.Column="1" Orientation="Vertical" AllowAutoHide="False" />
               <ScrollBar x:Name="PianoRollHorizontal" Grid.Row="1" Orientation="Horizontal" AllowAutoHide="False" />

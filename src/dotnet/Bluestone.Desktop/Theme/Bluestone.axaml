@@ -980,7 +980,7 @@
   </Style>
 
   <!-- All interactive lamps keep a real 24-DIP target, semantic button behavior, and a visible focus ring. -->
-  <Style Selector="Border.transportBar :is(Button)">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox))">
     <Setter Property="MinWidth" Value="{StaticResource Width.TransportLamp}" />
     <Setter Property="Width" Value="{StaticResource Width.TransportLamp}" />
     <Setter Property="MinHeight" Value="{StaticResource Height.Control}" />
@@ -996,17 +996,17 @@
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="FocusAdorner" Value="{x:Null}" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):pointerover /template/ ContentPresenter">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.Hover}" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):pressed /template/ ContentPresenter">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.Pressed}" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):disabled">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):disabled">
     <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
     <Setter Property="Opacity" Value="0.45" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):disabled /template/ ContentPresenter">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):disabled /template/ ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
@@ -1331,15 +1331,6 @@
   <Style Selector="Border.transportBar ToggleButton.mode.countingIn controls|LedFade">
     <Setter Property="LightColor" Value="{DynamicResource Transport.RecordForegroundColor}" />
   </Style>
-  <Style Selector="TextBlock.countInBar">
-    <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
-    <Setter Property="FontSize" Value="{StaticResource FontSize.Small}" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Foreground" Value="{StaticResource Transport.RecordForeground}" />
-    <Setter Property="HorizontalAlignment" Value="Center" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-
   <!-- The LCD: a recessed display of position, time, tempo, and meter. -->
   <Style Selector="Border.lcd">
     <Setter Property="Background" Value="{StaticResource Lcd}" />
@@ -1873,7 +1864,7 @@
     <Setter Property="BorderBrush" Value="{StaticResource Accent.Hover}" />
     <Setter Property="BorderThickness" Value="1" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):focus-visible /template/ ContentPresenter">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):focus-visible /template/ ContentPresenter">
     <Setter Property="BorderBrush" Value="{StaticResource State.Focus}" />
     <Setter Property="BorderThickness" Value="2" />
   </Style>

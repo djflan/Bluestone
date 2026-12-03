@@ -186,10 +186,11 @@ public sealed class DawFirstTrackTests
         var browser = app.ViewModel.Browser;
         var action = app.Find<Button>("ActionButton");
 
-        // No track: a device has no chain to go into, a profile no track to go on.
+        // A device can create the first track; a hardware profile still needs an existing track.
         browser.SelectedItem = browser.Items.First(i => i.Kind == BrowserItemKind.Device);
         app.Settle();
-        Assert.False(action.IsEffectivelyEnabled);
+        Assert.True(action.IsEffectivelyEnabled);
+        Assert.Equal("Creates a new track with it", browser.TargetText);
         browser.ShowCategory(BrowserCategory.Hardware);
         browser.SelectedItem = browser.Items.Single();
         app.Settle();

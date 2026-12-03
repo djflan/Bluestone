@@ -22,6 +22,7 @@ public sealed class RulerView : Control
     public static readonly StyledProperty<double> ScrollXProperty = AvaloniaProperty.Register<RulerView, double>(nameof(ScrollX));
     public static readonly StyledProperty<long> PlayheadTickProperty = AvaloniaProperty.Register<RulerView, long>(nameof(PlayheadTick));
     public static readonly StyledProperty<bool> IsRecordingProperty = AvaloniaProperty.Register<RulerView, bool>(nameof(IsRecording));
+    public static readonly StyledProperty<bool> SnapsPlayheadProperty = AvaloniaProperty.Register<RulerView, bool>(nameof(SnapsPlayhead), true);
 
     private const double EdgeGrip = 5;
     private const double DragThreshold = 3;
@@ -75,7 +76,14 @@ public sealed class RulerView : Control
         set => SetValue(IsRecordingProperty, value);
     }
 
-    /// <summary>Raised with the tick under the pointer when the user clicks the beat ruler.</summary>
+    /// <summary>Whether a click moves the playhead to the nearest visible grid line rather than the exact pointer position.</summary>
+    public bool SnapsPlayhead
+    {
+        get => GetValue(SnapsPlayheadProperty);
+        set => SetValue(SnapsPlayheadProperty, value);
+    }
+
+    /// <summary>Raised with the tick under the pointer (snapped when <see cref="SnapsPlayhead"/>) when the user clicks the beat ruler.</summary>
     public event EventHandler<long>? SeekRequested;
 
     /// <summary>Raised while the beat ruler is dragged, with the zoom and scroll the view should take.</summary>
@@ -213,7 +221,9 @@ public sealed class RulerView : Control
         else if (_navigation is { IsNavigating: false })
         {
             // A click in the beat ruler moves the playhead (on release, so a drag never jumps it first).
-            SeekRequested?.Invoke(this, TickAt(_pressPoint.X));
+            var tick = TickAt(_pressPoint.X);
+            var snap = SnapsPlayhead && Project is not null && !e.KeyModifiers.HasFlag(TimeGrid.CommandModifier);
+            SeekRequested?.Invoke(this, snap ? Snap(tick) : tick);
         }
 
         EndGesture(e.Pointer);
