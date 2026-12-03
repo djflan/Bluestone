@@ -632,6 +632,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(IsTransportRolling), nameof(IsRecordLampLit), nameof(PlayButtonText), nameof(TransportBeatsFlash))]
     public partial bool IsCountingIn { get; private set; }
 
+    /// <summary>The count-in bar being played, from 1, while <see cref="IsCountingIn"/>.</summary>
+    [ObservableProperty]
+    public partial int CountInBar { get; private set; } = 1;
+
     /// <summary>True for a moment after MIDI input arrives, for the activity indicator.</summary>
     [ObservableProperty]
     public partial bool HasInputActivity { get; private set; }
@@ -1023,6 +1027,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             var elapsed = now - _countInDisplayStartedAt;
             var beatIndex = _countInDisplayBeatLength.Ticks > 0 ? Math.Max(0, elapsed.Ticks / _countInDisplayBeatLength.Ticks) : 0;
             displayBeat = (int)(beatIndex % _countInDisplayBeatCount) + 1;
+            CountInBar = (int)(beatIndex / Math.Max(1, _countInDisplayBeatCount)) + 1;
             if (!_wasCountingIn || beatIndex != _lastCountInBeatIndex)
             {
                 _transportBeatPulse++;

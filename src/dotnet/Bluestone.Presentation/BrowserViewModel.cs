@@ -272,6 +272,13 @@ public sealed partial class BrowserViewModel : ObservableObject
             return;
         }
 
+        if (SelectedItem?.Definition is not null && _owner.Tracks.Count == 0)
+        {
+            HasTarget = true;
+            TargetText = "Creates a new track with it";
+            return;
+        }
+
         var target = _owner.Workspace?.InsertionTarget;
         HasTarget = target is not null;
         TargetText = target is null ? (_owner.SelectedTracks.Count > 1 ? "Select one track to insert into it" : "Open a Device View on a track to insert")
@@ -291,7 +298,10 @@ public sealed partial class BrowserViewModel : ObservableObject
         Filter();
     }
 
-    /// <summary>Inserts <paramref name="item"/> into the last Device View used, after its selected device. Never guesses a target.</summary>
+    /// <summary>
+    /// Inserts <paramref name="item"/> into the last Device View used, after its selected device; with no tracks yet, a
+    /// device starts a new track instead. Never guesses a target otherwise.
+    /// </summary>
     public bool InsertIntoActive(BrowserItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -315,6 +325,12 @@ public sealed partial class BrowserViewModel : ObservableObject
         if (item.Definition is not { } definition)
         {
             return false;
+        }
+
+        if (_owner.Tracks.Count == 0)
+        {
+            _ = _owner.DropDeviceAsync(definition, null);
+            return true;
         }
 
         if (_owner.Workspace.InsertionTarget is not { } target)

@@ -247,10 +247,14 @@
                     </StackPanel>
                   </Flyout>
                 </FlyoutBase.AttachedFlyout>
-                <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}">
-                  <PathIcon Classes="stroke" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
-                  <PathIcon Classes="stroke lit" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
-                </controls:LedFade>
+                <Panel>
+                  <controls:LedFade IsLit="{Binding $parent[ToggleButton].IsChecked}" IsVisible="{Binding !IsCountingIn}">
+                    <PathIcon Classes="stroke" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
+                    <PathIcon Classes="stroke lit" Data="{StaticResource Icon.CountIn}" Width="15" Height="15" />
+                  </controls:LedFade>
+                  <!-- While counting in, the lamp shows the count-in bar being played instead of its glyph. -->
+                  <TextBlock Classes="countInBar" Text="{Binding CountInBar}" IsVisible="{Binding IsCountingIn}" />
+                </Panel>
               </ToggleButton>
 
               <StackPanel x:Name="KeysGroup" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center"
@@ -385,6 +389,7 @@
           <Border x:Name="TrackViewHeader" Grid.ColumnSpan="2" Classes="header">
             <Grid ColumnDefinitions="252,*,Auto">
               <StackPanel Orientation="Horizontal" Spacing="2" Margin="8,0" VerticalAlignment="Center">
+                <PathIcon Classes="stroke dockGlyph" Data="{StaticResource Icon.Tracks}" />
                 <TextBlock Text="Tracks" Classes="trackListTitle" VerticalAlignment="Center" />
                 <Button Classes="tool glyph" Command="{Binding AddTrackCommand}" ToolTip.Tip="New track (Ctrl/Cmd+T)" AutomationProperties.Name="New track">
                   <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}">
