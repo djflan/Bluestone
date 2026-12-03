@@ -199,10 +199,7 @@ internal static class EngineProbes
         using var rig = Rig.Create(path, testAudio: false);
         using var project = AudioProject.Create(rig, clips: 4, notes: true);
         rig.Start();
-        if (!project.Open(deviceId, buffer, report, options.OutputHost()))
-        {
-            return;
-        }
+        project.Open(deviceId, buffer, report, options.OutputHost());
 
         project.Session.Execute(LoopCommands.SetRange(new TickRange(Tick.Zero, new Tick(480 * 2 * 8)), enable: true));
         project.Controller.RefreshAsync().GetAwaiter().GetResult();
@@ -285,7 +282,8 @@ internal static class EngineProbes
         using var keys = KeySource.Create(keyInput);
         using var project = AudioProject.Create(rig, clips: 0, notes: false, keys.Providers);
         rig.Start();
-        if (!project.Open(deviceId, buffer, report, options.OutputHost()) || !project.Monitor())
+        project.Open(deviceId, buffer, report, options.OutputHost());
+        if (!project.Monitor())
         {
             throw new ArgumentException("The reference sine is not played at depth 1, or the keys do not reach it.");
         }
@@ -434,10 +432,10 @@ internal static class EngineProbes
         using var keys = KeySource.Create(keyInput);
         using var project = AudioProject.Create(rig, clips: 0, notes: false, keys.Providers);
         rig.Start();
-        if (!project.Open(output.Id, buffer, report, host) || !project.Monitor() || !keys.Connect(project))
+        project.Open(output.Id, buffer, report, host);
+        if (!project.Monitor() || !keys.Connect(project))
         {
-            Console.WriteLine("The reference sine is not played at depth 1, or the keys do not reach it.");
-            return;
+            throw new ArgumentException("The reference sine is not played at depth 1, or the keys do not reach it.");
         }
 
         var onsets = new ConcurrentQueue<long>();
@@ -1012,41 +1010,36 @@ internal static class EngineProbes
             }
         }
 
-        /// <summary>Opens the device in the engine, in direct mode, and waits for the graph to play; false (and a note) when it did not open.</summary>
-        public bool Open(string? deviceId, int buffer, TimingReport report, string? host)
+        /// <summary>Opens the device in the engine, in direct mode, and waits for the graph to play; throws when it did not, so the run fails instead of passing untested.</summary>
+        public void Open(string? deviceId, int buffer, TimingReport report, string? host)
         {
             Devices.SyncAsync(Session.Project).GetAwaiter().GetResult();
             Controller.RefreshAsync().GetAwaiter().GetResult();
             Audio.Start(new AudioSettings(true, deviceId, SampleRate, buffer) { EngineQueuedFrames = 0, Host = host });
             if (!Wait(() => Audio.IsRunning, TimeSpan.FromSeconds(10)))
             {
-                Console.WriteLine($"The engine did not open the device: {Audio.Problem}");
-                return false;
+                throw new ArgumentException($"The engine did not open the device: {Audio.Problem}");
             }
 
             if (Audio.IsOnFallback)
             {
-                Console.WriteLine($"The requested device fell back: {Audio.Problem}");
-                return false;
+                throw new ArgumentException($"The requested device fell back: {Audio.Problem}");
             }
 
             // Plugins follow the stream's rate; the graph is described for it once they run.
             if (!Wait(() => Devices.InstanceOf(Session.Project.ChainOf(Synth)!.Devices[0].Id) is { Status.State: PluginInstanceState.Running } instance
                     && (int)instance.Request.SampleRate == Audio.Stream?.SampleRate, TimeSpan.FromSeconds(20)))
             {
-                Console.WriteLine("The reference sine did not start at the device's rate.");
-                return false;
+                throw new ArgumentException("The reference sine did not start at the device's rate.");
             }
 
             Audio.Rebuild();
             if (!Wait(() => Audio.PlayingGraph >= Audio.DescribedGraph && Audio.GraphProblems.IsEmpty, TimeSpan.FromSeconds(10)))
             {
-                Console.WriteLine($"The engine did not play the graph: {string.Join("; ", Audio.GraphProblems)}");
-                return false;
+                throw new ArgumentException($"The engine did not play the graph: {string.Join("; ", Audio.GraphProblems)}");
             }
 
             report.Settings["device-rate"] = Audio.Stream!.SampleRate.ToString(CultureInfo.InvariantCulture);
-            return true;
         }
 
         /// <summary>Makes the synth track the thru track: the engine plays its instrument at depth 1. Whether it did.</summary>
