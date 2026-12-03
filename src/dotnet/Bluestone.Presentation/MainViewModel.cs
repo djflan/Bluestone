@@ -981,7 +981,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var tick = engine.Position;
         var loopWraps = engine.LoopWraps;
         IsPlaying = engine.State == TransportState.Playing;
-        IsCountingIn = engine.IsCountingIn;
+        IsCountingIn = engine.IsCountingIn && engine.CountInUntil > TimeSpan.Zero;
         RefreshSignals(tick.Value, System.Diagnostics.Stopwatch.GetTimestamp());
         IsRecording = _playback.Recorder.IsRecording;
         if (IsRecording && _playback.Recorder.RecordingTrack is { } recording)
@@ -1024,10 +1024,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             var now = engine.Clock.Now;
             if (!_wasCountingIn || _lastCountInDisplayGeneration != _countInDisplayGeneration)
             {
-                _countInDisplayStartedAt = now;
-                _countInDisplayBeatLength = _transportBeatLength;
-                _countInDisplayBeatCount = meter.Numerator;
-                _countInDisplayTicksPerBeat = ticksPerBeat.Value;
+                var durationTicks = _countInDisplayBeatLength.Ticks * _countInDisplayBeatCount * _countInDisplayBars;
+                _countInDisplayStartedAt = engine.CountInUntil - TimeSpan.FromTicks(durationTicks);
                 _lastCountInBeatIndex = -1;
                 _lastCountInDisplayGeneration = _countInDisplayGeneration;
             }
@@ -1356,13 +1354,28 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var options = new RecordOptions(IsCountInEnabled ? CountInBars : 0, IsReplaceRecording);
         if (options.CountInBars > 0)
         {
-            _countInDisplayBars = options.CountInBars;
+            CaptureCountInDisplay(_playback.Transport.Position, options.CountInBars);
             _countInDisplayGeneration++;
         }
 
         await RunAsync("Record", () => _playback.RecordAsync(target.Id, options));
         ApplyThru();
         IsRecording = _playback.Recorder.IsRecording;
+    }
+
+    private void CaptureCountInDisplay(Tick start, int bars)
+    {
+        var sequence = Project.Sequence;
+        var signature = sequence.MeterMap.SignatureAt(start);
+        _countInDisplayBeatCount = signature.Numerator;
+        _countInDisplayBars = bars;
+        _countInDisplayTicksPerBeat = signature.TryGetTicksPerBeat(sequence.TempoMap.Ppqn, out var beatTicks)
+            ? beatTicks.Value
+            : sequence.TempoMap.Ppqn.TicksPerQuarterNote;
+        var tempo = sequence.TempoMap.TempoAt(start);
+        var beatLengthTicks = (long)tempo.MicrosecondsPerQuarterNote * 10 * _countInDisplayTicksPerBeat
+            / sequence.TempoMap.Ppqn.TicksPerQuarterNote;
+        _countInDisplayBeatLength = TimeSpan.FromTicks(beatLengthTicks);
     }
 
     /// <summary>Arms <paramref name="track"/> for recording, or disarms it if it is armed.</summary>

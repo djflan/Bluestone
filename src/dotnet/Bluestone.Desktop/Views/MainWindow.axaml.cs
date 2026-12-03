@@ -1425,7 +1425,7 @@ public partial class MainWindow : Window
                 Delete();
                 e.Handled = true;
                 break;
-            case Key.Return or Key.Enter when modifiers == KeyModifiers.None && !IsEditorFocused:
+            case Key.Return or Key.Enter when modifiers == KeyModifiers.None && !IsEditorFocused && !IsBrowserFocused:
                 BeginRename();
                 e.Handled = true;
                 break;
@@ -1447,6 +1447,8 @@ public partial class MainWindow : Window
                 break;
         }
     }
+
+    private bool IsBrowserFocused => BrowserDock.IsKeyboardFocusWithin;
 
     private bool IsTransportPopoverOpen() =>
         TempoMeterButton.Flyout?.IsOpen == true

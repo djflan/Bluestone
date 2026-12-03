@@ -442,6 +442,24 @@ public sealed class MainViewModelTests : IAsyncLifetime
             changed.OrderBy(name => name));
     }
 
+    [Fact]
+    public async Task OnFrame_FirstCountInDisplay_UsesTheAppliedStartAfterAFrameDelay()
+    {
+        await ImportAsync();
+        _vm.IsCountInEnabled = true;
+        _vm.CountInBars = 1;
+
+        await _vm.RecordCommand.ExecuteAsync(null);
+        _playback.Engine.Pump();
+        _clock.Advance(TimeSpan.FromMilliseconds(750));
+        _playback.Engine.Pump();
+        _vm.OnFrame();
+
+        Assert.True(_vm.IsCountingIn);
+        Assert.Equal("1.2.240", _vm.PositionText);
+        Assert.Equal(0, _vm.PlayheadTick);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
