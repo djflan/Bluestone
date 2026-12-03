@@ -167,6 +167,9 @@ Bluestone's role and carrying the `--pressure` load. Publish the NativeAOT engin
 dotnet publish src/dotnet/Bluestone.Engine -c Release -r osx-arm64 -o src/dotnet/artifacts/engine-aot
 ```
 
+Use `-r win-x64` on Windows. Release configuration alone does not make the engine NativeAOT: the copied JIT engine
+still compiles methods during startup, which can dominate the lifetime render maximum.
+
 (`src/dotnet/artifacts/` is ignored by git; `--engine-path PATH` names another build. Without either, the probes use
 the JIT build copied beside them and say that it is not the shipping configuration.) Put the seconds right after the
 probe's name:
@@ -178,8 +181,18 @@ $P --live 60 --engine --pressure app --buffer 128 --device "NAME"    # keys into
 $P --audio-loopback 60 --engine --pressure app --buffer 128          # BlackHole 2ch by default; skipped if it is missing
 ```
 
-Run each with `--pressure none`, `app`, and `edit` (and `churn`/`full` for stress), at 64 and 128 frames, with
-`--repeat 3`. Every engine report also has the engine's collections, pauses (ADR 0043: none over 1 ms while playing),
+Run each with `--pressure none`, `app`, and `edit` (and `churn`/`full` for stress), with `--repeat 3`, at every buffer
+size the device actually offers (64 and 128 frames where it does) and at `--buffer 0`, the device's automatic size. A
+device can give a different size than requested (WASAPI shared mode often gives 480 frames for any request), so these
+probes report `audio.device-buffer` and use that size for the period and added latency, never the request; a run at a
+size the device did not give is not evidence for that size. The engine playback probe's render maximum includes
+startup and is judged against the reported period. The live probe reports its lifetime render maximum without a
+target because it includes graph setup and warm-up; late callbacks during measurement still have a zero target.
+The engine callback-count difference is an estimate, not a zero-missing-callback verdict: status snapshots arrive
+asynchronously and the backend's reported period does not guarantee every callback has that frame count. Audio
+problems reported during a live run fail `live.audio-problems`, independently of the final deadline-miss counter.
+An invalid device/graph run stops with an error; ordinary target misses are saved and do not stop `--repeat`.
+Every engine report also has the engine's collections, pauses (ADR 0043: none over 1 ms while playing),
 allocation rate, and JIT count (0 for the NativeAOT build), and the probe process's own collections and pauses
 (`probe.gc.*`), so an outlier on a path that crosses the probe can be attributed. `--live-input midi` (the default on
 macOS and Windows) plays keys from a child process through a Core MIDI or WinMM input endpoint the engine opens, as a keyboard;

@@ -47,6 +47,7 @@ internal static class PluginPipelineProbe
                 return;
             }
 
+            var link = instance.Link ?? throw new InvalidOperationException("The running instrument has no worker exchange.");
             using var stop = new CancellationTokenSource();
             var threads = options.StartPressure(stop.Token);
             Thread.Sleep(threads.Count > 0 ? 1000 : 200);
@@ -59,6 +60,8 @@ internal static class PluginPipelineProbe
             var warmUp = (int)Math.Ceiling(0.1 * SampleRate / frames);
             var startupMisses = 0;
             var steadyMisses = 0;
+            var withdrawnBefore = link.Exchange.Withdrawn;
+            var startupWithdrawn = withdrawnBefore;
             var thread = new Thread(() =>
             {
                 options.ThreadSetup()?.Invoke();
@@ -71,6 +74,11 @@ internal static class PluginPipelineProbe
                 var position = 0L;
                 for (var b = 0; b < blocks; b++)
                 {
+                    if (b == warmUp)
+                    {
+                        startupWithdrawn = link.Exchange.Withdrawn;
+                    }
+
                     next += step;
                     while (Stopwatch.GetTimestamp() < next - (Stopwatch.Frequency / 2000))
                     {
@@ -113,6 +121,11 @@ internal static class PluginPipelineProbe
             { IsBackground = true, Priority = ThreadPriority.Highest, Name = "probe audio" };
             thread.Start();
             thread.Join();
+            if (warmUp >= blocks)
+            {
+                startupWithdrawn = link.Exchange.Withdrawn;
+            }
+
             gc.AddTo(report);
             stop.Cancel();
             foreach (var t in threads)
@@ -120,16 +133,26 @@ internal static class PluginPipelineProbe
                 t.Join();
             }
 
+            if (!ReferenceEquals(instance.Link, link))
+            {
+                throw new InvalidOperationException("The instrument's worker exchange changed during the timing run.");
+            }
+
             var processed = outcomes.GetValueOrDefault(ProcessOutcome.Processed);
             var priming = outcomes.GetValueOrDefault(ProcessOutcome.Priming);
+            var (startupWithdrawnCount, steadyWithdrawnCount) = SplitWithdrawn(withdrawnBefore, startupWithdrawn, link.Exchange.Withdrawn);
             report.Add(new Metric("plugin.period", "ms", period.TotalMilliseconds));
             report.Add(new Metric("plugin.added-latency", "ms", (depth - 1) * period.TotalMilliseconds));
             report.Add(new Metric("plugin.processed", "blocks", processed));
             // A new instance's worker starts cold (asleep, untouched pages), so its first blocks are reported apart.
             report.Add(new Metric("plugin.not-processed", "blocks", steadyMisses, Target: 0));
             report.Add(new Metric("plugin.startup-not-processed", "blocks", startupMisses));
+            report.Add(new Metric("plugin.withdrawn", "blocks", steadyWithdrawnCount));
+            report.Add(new Metric("plugin.startup-withdrawn", "blocks", startupWithdrawnCount));
+            report.Add(new Metric("plugin.late-results-discarded", "blocks", link.Exchange.LateResultsDiscarded));
             report.Add(new Metric("plugin.call", "ms", Distribution: Distribution.Of(durations[warmUp..]), Target: period.TotalMilliseconds));
             report.Add(new Metric("plugin.call-start-lateness", "ms", Distribution: Distribution.Of(lateness)));
+            report.Notes.Add("withdrawn blocks were still submitted when reclaimed after observed collect expiry; late-results-discarded includes startup.");
             report.Notes.Add("outcomes: " + string.Join(", ", outcomes.Select(o => $"{o.Key} {o.Value}")));
             if (missed.Count > 0)
             {
@@ -141,5 +164,9 @@ internal static class PluginPipelineProbe
         {
             manager.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
+
     }
+
+    internal static (long Startup, long Steady) SplitWithdrawn(long before, long atWarmUp, long after) =>
+            (Math.Max(0, atWarmUp - before), Math.Max(0, after - atWarmUp));
 }
