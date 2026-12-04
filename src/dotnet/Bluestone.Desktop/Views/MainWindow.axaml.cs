@@ -1365,6 +1365,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (e.Key is Key.Return or Key.Enter or Key.Space && modifiers == KeyModifiers.None
+            && FocusManager?.GetFocusedElement() is { } snapFocus
+            && ReferenceEquals(snapFocus, PlayheadSnapButton))
+        {
+            return;
+        }
+
         // Enter activates toolbar and transport controls rather than renaming a track. Space remains the play shortcut.
         if (e.Key is Key.Return or Key.Enter && modifiers == KeyModifiers.None
             && FocusManager?.GetFocusedElement() is { } focused

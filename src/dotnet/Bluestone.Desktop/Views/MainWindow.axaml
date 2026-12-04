@@ -407,7 +407,7 @@
                 </Button>
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="8,0" VerticalAlignment="Center">
-                <ToggleButton Classes="tool glyph" IsChecked="{Binding IsPlayheadSnapEnabled}" ToolTip.Tip="Snap the playhead to the grid (hold ⌘/Ctrl while clicking the ruler to ignore it)" AutomationProperties.Name="Snap playhead">
+                <ToggleButton x:Name="PlayheadSnapButton" Classes="tool glyph" IsChecked="{Binding IsPlayheadSnapEnabled}" ToolTip.Tip="Snap the playhead to the grid (hold ⌘/Ctrl while clicking the ruler to ignore it)" AutomationProperties.Name="Snap playhead">
                   <controls:LedFade FadeDuration="{StaticResource Motion.LampRelease}" IsLit="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
                     <PathIcon Classes="stroke" Data="{StaticResource Icon.Magnet}" Width="14" Height="14" />
                   </controls:LedFade>

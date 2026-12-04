@@ -461,6 +461,30 @@ public sealed class WorkspaceToolbarTests
     });
 
     [Fact]
+    public Task PlayheadSnap_EnterAndSpaceToggleWithoutRenamingOrPlayback() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await AppUnderTest.OpenAsync();
+        app.ViewModel.AddTrackCommand.Execute(null);
+        app.Settle();
+
+        var snap = app.Find<ToggleButton>("PlayheadSnapButton");
+        var tracks = app.Find<ListBox>("TrackList");
+        var trackName = tracks.ContainerFromItem(app.ViewModel.SelectedTrack!)!
+            .GetVisualDescendants().OfType<TextBox>().First();
+        var initial = app.ViewModel.IsPlayheadSnapEnabled;
+        Assert.True(snap.Focus(NavigationMethod.Tab));
+
+        app.Press(Key.Enter);
+        Assert.Equal(!initial, app.ViewModel.IsPlayheadSnapEnabled);
+        Assert.False(trackName.IsFocused);
+
+        app.Press(Key.Space);
+        Assert.Equal(initial, app.ViewModel.IsPlayheadSnapEnabled);
+        app.Playback.Engine.Pump();
+        Assert.Equal(TransportState.Stopped, app.Playback.Engine.State);
+    });
+
+    [Fact]
     public Task ToolbarKeys_PreserveDisabledStatePlaybackShortcutsAndTrackRename() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await AppUnderTest.OpenAsync();
