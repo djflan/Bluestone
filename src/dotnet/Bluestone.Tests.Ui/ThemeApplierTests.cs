@@ -14,7 +14,7 @@ using Bluestone.Presentation;
 namespace Bluestone.Tests.Ui;
 
 /// <summary>
-/// Themes (ADR 0053): Dark Sodalite is read from Tokens.axaml and App.axaml, a theme replaces every color the application
+/// Themes (ADR 0053): Slate Studio is read from Tokens.axaml and App.axaml, a theme replaces every color the application
 /// draws with (every token brush, every gradient stop and shadow, the stock controls' palette, and every color the code
 /// palette reads), and Settings ▸ Display resets the theme only after asking.
 /// </summary>
@@ -115,10 +115,10 @@ public sealed partial class ThemeApplierTests : IDisposable
     private static readonly ImmutableArray<string> ComputedPaletteFields = ["JunctionLamp"];
 
     [Fact]
-    public Task DarkSodalite_IsEveryColorInTokensAndTheFluentPalette_ReadAtStartup() => HeadlessApp.RunAsync(() =>
+    public Task SlateStudio_IsEveryColorInTokensAndTheFluentPalette_ReadAtStartup() => HeadlessApp.RunAsync(() =>
     {
         var shipped = Desktop.App.ShippedTheme ?? throw new InvalidOperationException("The app records the shipped theme as it starts.");
-        Assert.Equal(ThemeDefinition.DarkSodaliteName, shipped.Name);
+        Assert.Equal(ThemeDefinition.SlateStudioName, shipped.Name);
         Assert.Equal(Presentation.ThemeVariant.Dark, shipped.Variant);
         Assert.Same(shipped, Desktop.App.AppliedTheme);
 
@@ -266,7 +266,7 @@ public sealed partial class ThemeApplierTests : IDisposable
             ThemeApplier.Apply(shipped);
         }
 
-        // And back: Dark Sodalite as it shipped.
+        // And back: Slate Studio as it shipped.
         Assert.Equal(shipped.Colors, ThemeApplier.Colors(tokens, app));
         Assert.All(brushes, b => Assert.Same(b.Value, tokens[b.Key]));
         Assert.Equal(Avalonia.Styling.ThemeVariant.Dark, app.RequestedThemeVariant);
@@ -321,8 +321,8 @@ public sealed partial class ThemeApplierTests : IDisposable
             var reset = AppUnderTest.Within<TextKey>(page, k => k.Name == "ResetThemeKey");
             var confirm = AppUnderTest.Within<Border>(page, b => b.Name == "ResetThemeConfirm");
             var note = AppUnderTest.Within<TextBlock>(page, t => t.Name == "RestartNote");
-            Assert.Equal("Dark Sodalite", AppUnderTest.Within<TextBlock>(page, t => t.Name == "ThemeNameText").Text);
-            Assert.Equal("Theme: Dark Sodalite", AutomationProperties.GetName(AppUnderTest.Within<TextBlock>(page, t => t.Name == "ThemeNameText")));
+            Assert.Equal("Slate Studio", AppUnderTest.Within<TextBlock>(page, t => t.Name == "ThemeNameText").Text);
+            Assert.Equal("Theme: Slate Studio", AutomationProperties.GetName(AppUnderTest.Within<TextBlock>(page, t => t.Name == "ThemeNameText")));
             Assert.True(reset.IsEffectivelyEnabled, "A changed theme can be reset.");
             Assert.False(confirm.IsVisible);
             Assert.False(note.IsVisible, "The colors in use are the file's: nothing waits for a restart.");
@@ -331,7 +331,7 @@ public sealed partial class ThemeApplierTests : IDisposable
             app.Click(reset);
             Assert.True(confirm.IsEffectivelyVisible);
             Assert.True(page.IsConfirmingThemeReset);
-            Assert.Equal("Reset Dark Sodalite to its shipped colors, gradients, MIDI color, and peak marker color?", AppUnderTest.Within<TextBlock>(page, t => t.Name == "ResetThemeQuestion").Text);
+            Assert.Equal("Reset Slate Studio to its shipped colors, gradients, MIDI color, and peak marker color?", AppUnderTest.Within<TextBlock>(page, t => t.Name == "ResetThemeQuestion").Text);
             var cancel = AppUnderTest.Within<Button>(page, b => b.Name == "CancelResetThemeButton");
             Assert.True(cancel.IsFocused, "Cancel is focused, so Enter keeps the theme.");
             app.Click(cancel);

@@ -4,11 +4,11 @@
         xmlns:theme="using:Bluestone.Desktop.Theme"
         xmlns:views="using:Bluestone.Desktop.Views">
   <!--
-    Bluestone's styles for the "Machined & Precision Milled" design language (docs/design-language.md, ADR 0052),
+    Bluestone's styles for the "Signal & Surface" design language (docs/design-language.md, ADR 0052),
     layered on Fluent: cool slate surfaces divided by hairlines (no floating cards), recessed gutters and wells, compact
     controls, a monochrome 16-unit icon set, and color reserved for meaning (selection and focus in the aqua accent,
     state, track identity, record, cycle, mute and solo, and the kind of signal a device works on). Styles take every
-    color from the tokens in Tokens.axaml, whose values are the active theme's (Dark Sodalite unless the theme file
+    color from the tokens in Tokens.axaml, whose values are the active theme's (Slate Studio unless the theme file
     changes them, ADR 0053); never write a raw color here.
   -->
   <Styles.Resources>
@@ -120,7 +120,7 @@
     <Setter Property="BorderThickness" Value="0,0,0,1" />
   </Style>
   <!--
-    Track-owned mixer, the Machined console: narrow slate strips on a dark bed, each band cut into the panel (recessed
+    Track-owned mixer, the Signal & Surface console: narrow slate strips on a dark bed, each band cut into the panel (recessed
     insert well and readouts, gain LEDs in their gutter beside the fader, the LED ladder meter in its well), with the
     track-colour name plate at the foot. A selected strip lifts slightly and takes a thin accent outline (its panel).
     Master is pinned at the right past a dark seam.
@@ -626,7 +626,7 @@
   </Style>
 
   <!--
-    Bars (Machined): slate chrome. Glyph buttons sit in recessed gutters (GutterPanel) with no chrome of their own: plain
+    Bars (Signal & Surface): slate chrome. Glyph buttons sit in recessed gutters (GutterPanel) with no chrome of their own: plain
     Text.Secondary glyphs that turn aqua with a faint, realistic glow when on; record is red. Values sit in recessed wells.
   -->
   <Style Selector="Border.topBar">
@@ -896,7 +896,7 @@
     <Setter Property="Foreground" Value="{StaticResource Accent}" />
   </Style>
 
-  <!-- Track headers (Machined): a colour edge, the name over a quiet subtitle, and compact square keys. -->
+  <!-- Track headers (Signal & Surface): a colour edge, the name over a quiet subtitle, and compact square keys. -->
   <Style Selector="controls|SquareKey.trackKey">
     <Setter Property="Margin" Value="1,0" />
     <Setter Property="VerticalAlignment" Value="Center" />
@@ -1433,7 +1433,7 @@
   </Style>
 
   <!-- Lower pane tabs -->
-  <!-- Tabs (Machined): text cells, usually in a recessed gutter; the current one is an aqua-tinted cell with a lit rim. -->
+  <!-- Tabs (Signal & Surface): text cells, usually in a recessed gutter; the current one is an aqua-tinted cell with a lit rim. -->
   <Style Selector="RadioButton.tab">
     <Setter Property="Template">
       <ControlTemplate>

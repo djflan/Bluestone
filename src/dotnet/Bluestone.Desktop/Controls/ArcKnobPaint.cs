@@ -5,7 +5,7 @@ using Bluestone.Desktop.Theme;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// The Machined knob, shared by every drawn knob: a dark track ring over 270°, a coloured value arc with a restrained
+/// The arc-ring knob, shared by every drawn knob: a dark track ring over 270°, a coloured value arc with a restrained
 /// glow and a thin highlight, a satin-metal cap with a soft shadow, and a short dark pointer. Bipolar knobs draw
 /// the arc from their zero point (the top centre for pan). Brushes, pens and glow layers come from the shared caches; the arc geometries are
 /// rebuilt only when the value or size changes (<see cref="ArcKnobCache"/>).

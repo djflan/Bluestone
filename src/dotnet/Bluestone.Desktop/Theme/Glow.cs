@@ -7,7 +7,7 @@ using Avalonia.VisualTree;
 namespace Bluestone.Desktop.Theme;
 
 /// <summary>
-/// The Machined glow: light a lit lamp, arc, or key throws on its surroundings, drawn as stacked low-alpha shapes (no
+/// The Signal &amp; Surface glow: light a lit lamp, arc, or key throws on its surroundings, drawn as stacked low-alpha shapes (no
 /// blur) whose composite falls off as α·e^(−r/τ), with τ a third of the reach. The tier scales the base alpha
 /// (<see cref="Palette.GlowAlpha"/>) for brighter or quieter light. Layer opacities and the brushes and pens that paint
 /// them are cached per colour and tier, so drawing a halo allocates nothing after the first time. UI thread only.

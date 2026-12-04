@@ -10,7 +10,7 @@ namespace Bluestone.Desktop.Theme;
 /// </summary>
 public sealed class ThemedTokens : ResourceDictionary
 {
-    /// <summary>The tokens file, as shipped: Dark Sodalite's colors.</summary>
+    /// <summary>The tokens file, as shipped: Slate Studio's colors.</summary>
     public static readonly Uri Source = new("avares://Bluestone.Desktop/Theme/Tokens.axaml");
 
     public ThemedTokens()

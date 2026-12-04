@@ -10,7 +10,7 @@ namespace Bluestone.Desktop.Theme;
 /// <summary>
 /// Puts a theme's colors (ADR 0053) into the application. Every color is a <see cref="Color"/> resource in
 /// Theme/Tokens.axaml (or a "Fluent.*" color of the stock controls' palette in App.axaml); the shipped values are read from
-/// there, so Tokens.axaml stays the one source of Dark Sodalite. <see cref="ThemedTokens"/> applies the theme as the tokens
+/// there, so Tokens.axaml stays the one source of Slate Studio. <see cref="ThemedTokens"/> applies the theme as the tokens
 /// load, before any style, window, or code-drawn control reads a color.
 /// </summary>
 /// <remarks>
@@ -90,7 +90,7 @@ internal static class ThemeApplier
     internal static ResourceDictionary? Tokens { get; private set; }
 
     /// <summary>
-    /// Applies the startup theme to <paramref name="tokens"/> as they load: Dark Sodalite is read from them (and the stock
+    /// Applies the startup theme to <paramref name="tokens"/> as they load: Slate Studio is read from them (and the stock
     /// controls' palette), and the application chooses the theme to use over it (App.ChooseTheme: the theme file, or the
     /// shipped theme under test).
     /// </summary>
@@ -99,7 +99,7 @@ internal static class ThemeApplier
         ArgumentNullException.ThrowIfNull(tokens);
         Tokens = tokens;
         var app = CurrentApp;
-        var shipped = ThemeDefinition.DarkSodalite(Colors(tokens, app));
+        var shipped = ThemeDefinition.SlateStudio(Colors(tokens, app));
         var theme = (app as App)?.ChooseTheme(shipped) ?? shipped;
         Apply(theme, tokens, app);
     }
@@ -107,7 +107,7 @@ internal static class ThemeApplier
     /// <summary>
     /// Every color in <paramref name="tokens"/> and the stock controls' palette, by theme key: each <see cref="Color"/>
     /// resource by its key, and each of <see cref="FluentColors"/> as "Fluent.&lt;name&gt;". Read before a theme is applied,
-    /// these are Dark Sodalite.
+    /// these are Slate Studio.
     /// </summary>
     internal static ImmutableSortedDictionary<string, string> Colors(ResourceDictionary tokens, Avalonia.Application app)
     {

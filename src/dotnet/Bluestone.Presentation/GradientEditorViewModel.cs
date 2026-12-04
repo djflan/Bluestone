@@ -35,7 +35,7 @@ public sealed partial class GradientEditorViewModel : ObservableObject
     /// <summary>Whether stop positions are shown and edited in dB rather than percent.</summary>
     public bool UsesDbScale { get; }
 
-    /// <summary>Colours offered as one-click swatches: the Machined meter and signal colours. Clip red is the clip lamp's alone.</summary>
+    /// <summary>Colours offered as one-click swatches: the Slate Studio meter and signal colours. Clip red is the clip lamp's alone.</summary>
     public static IReadOnlyList<string> Swatches { get; } =
         ["#34C6F4", "#3FE0D8", "#4FB3B0", "#4CB873", "#3D5BFF", "#7C6BFF", "#B65CFF", "#E070C8", "#FF2E93", "#E0A43A", "#E3C345", "#DADCE0"];
 

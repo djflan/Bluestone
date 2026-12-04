@@ -2,6 +2,7 @@
 
 Consequential, hard-to-reverse decisions are recorded here as short ADRs. An ADR is never edited to
 change its decision; a later ADR supersedes it and the superseded record is marked as such.
+Dated amendments retain the original decision text as history; read the affected wording with its amendment.
 
 | ADR | Title | Status |
 | --- | ----- | ------ |
@@ -56,8 +57,8 @@ change its decision; a later ADR supersedes it and the superseded record is mark
 | [0049](0049-audio-thread-priority-and-automatic-format.md) | Audio and plugin-worker scheduling, and Automatic sample rate and block size | Accepted; amends 0032 and 0046 |
 | [0050](0050-track-owned-professional-mixer.md) | Track-owned mixer strips, routable Effect tracks, and Master processing | Accepted |
 | [0051](0051-settings-popover.md) | Settings as a popover over the workspace | Accepted; supersedes the Settings-hosting portion of 0038 |
-| [0052](0052-design-language.md) | Design language: Machined & Precision Milled | Accepted; amends 0036 |
-| [0053](0053-themes.md) | Themes | Accepted; amends 0036 |
+| [0052](0052-design-language.md) | Design language: Signal & Surface | Accepted; amends 0036; naming and studio-first framing amended 2026-12-04 |
+| [0053](0053-themes.md) | Themes: Slate Studio default | Accepted; amends 0036; theme name and file identity amended 2026-12-04 (no old-file migration) |
 | [0054](0054-f7-brand-identity.md) | F7 brand identity | Accepted |
 | [0055](0055-out-mini-strip-pre-post-fader-boundary.md) | The Device View Out marks the pre-/post-fader boundary | Accepted |
 

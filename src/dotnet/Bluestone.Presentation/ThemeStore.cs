@@ -228,7 +228,7 @@ public sealed class ThemeStore
         return null;
     }
 
-    // Only what differs from the shipped theme is written (with the name, variant, and version), so members the musician
+    // Only what differs from the shipped theme is written (with stable identity metadata, variant, and version), so members the musician
     // never changed follow the shipped theme when a later Bluestone improves it.
     private static byte[] Write(ThemeDefinition theme, ThemeDefinition shipped)
     {
@@ -237,6 +237,8 @@ public sealed class ThemeStore
         {
             writer.WriteStartObject();
             writer.WriteString("name", theme.Name);
+            writer.WriteString("description", theme.Description);
+            writer.WriteString("author", theme.Author);
             writer.WriteString("variant", theme.Variant.ToString().ToLowerInvariant());
             writer.WriteNumber("version", Version);
             writer.WriteString("about", $"Your changes to {theme.Name}, written by Bluestone's Settings. Editing this file by hand is at your own risk: a file Bluestone can't read falls back to the default theme.");

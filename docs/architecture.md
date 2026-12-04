@@ -686,9 +686,28 @@ versioned JSON in the settings folder, with window bounds per display configurat
 restores a window off-screen; a detached Device View whose monitor is missing is docked as a detail tab
 (`IsAwaitingDisplay`) while keeping its saved window, and is detached again when that monitor returns. A Device
 View saved as collapsed by an older layout is also docked as a tab on restore. Colors, type, spacing, and device-panel geometry are design tokens in `Theme/Tokens.axaml`, following
-the "Machined & Precision Milled" design language ([guide](design-language.md), ADR 0052). Colors, the meter
-gradients, and the MIDI and peak marker colors form a theme (ADR 0053): Dark Sodalite, the default, ships with the token values; the
-user's copy is `themes/dark-sodalite.json` in the settings folder, applied at startup by `Theme/ThemeApplier`. Shared custom controls (`SquareKey`, `TextKey`, `PowerGlyph`,
+the **Signal & Surface** design language ([guide](design-language.md), ADR 0052, amended 2026-12-04).
+Bluestone is the professional studio/environment, not itself one instrument; hardware, plugins, and Bluestone
+devices remain peers within it. Language rules stay separate from theme values. Colors, the meter gradients,
+and the MIDI and peak marker colors form a theme (ADR 0053): **Slate Studio**, the default (`dark`), ships with
+the token values. The user's copy is `themes/slate-studio.json` in the settings folder, applied at startup by
+`Theme/ThemeApplier`. The owner accepts the single-user break: the former `themes/dark-sodalite.json` is not
+read or migrated, so custom values stored only there must be set again in Settings ▸ Display; a missing new
+file uses the shipped defaults. The naming change does not change palette values or runtime visual behavior.
+
+`Bluestone.Presentation` owns theme data and persistence (`ThemeDefinition`, `ThemeStore`). The generated
+`themes/slate-studio.json` also persists stable shipped string metadata on creation and every save, including
+after Reset theme: `name` is `Slate Studio`, `description` is
+`Dark slate surfaces and vivid signal accents for a professional studio workspace.`, and `author` is
+`Dan Flanigan` (the theme's author, not the user editing colors). These are not editable Settings preferences
+or sparse color overrides; missing metadata uses the shipped metadata. The separate JSON `about` member is
+the Settings hand-editing/fallback warning, not a theme description. ADR 0053's metadata amendment retains
+theme format `version: 1`: this additive descriptive metadata does not change color interpretation, sparse
+overrides, reset behavior, or rendering. The version identifies the JSON format, not a theme-content revision;
+this is not a promise that older writers preserve the new fields. The no-migration decision for the old theme
+file remains unchanged.
+
+Shared custom controls (`SquareKey`, `TextKey`, `PowerGlyph`,
 `Knob` arc rings, `RecessedWell`, `GutterPanel`, `DeviceCardPanel`) draw its keys, wells, and gutters; custom-drawn glows
 use `Theme/Glow`'s exponential falloff.
 

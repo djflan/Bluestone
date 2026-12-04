@@ -1,13 +1,15 @@
-# Machined & Precision Milled: the Bluestone design language
+# Signal & Surface: the Bluestone design language
 
-Bluestone's interface is designed as one instrument, not a collection of screens. This guide is the written form of
-that design: the principles, roles, controls, and rules every visible change follows. It is normative for visible UI
-([ADR 0052](adr/0052-design-language.md)). The values (colors, gradients) live in the theme and
-`src/dotnet/Bluestone.Desktop/Theme/Tokens.axaml`; this guide names them by token key and never repeats them.
+Bluestone is a studio for making music, ready for the session. The device chain presents instruments, processors,
+plugins, and hardware as distinct pieces of working gear, with their signal paths and controls clear at a glance.
+This guide defines the visual language that gives every device a considered presence while making the whole
+workspace feel like one professional studio. Signal & Surface describes the relationship: signal is visible and
+meaningful; surfaces are precise, legible, and ready for hands-on work.
 
-The name says what we aim for. Every surface should look **machined and precision milled**: cut cleanly, aligned
-exactly, finished to a professional standard, and built to be trusted for hours. The default theme is
-**Dark Sodalite** ([ADR 0053](adr/0053-themes.md)).
+This guide is normative for visible UI ([ADR 0052](adr/0052-design-language.md)). Colors and gradients live in the
+theme and `src/dotnet/Bluestone.Desktop/Theme/Tokens.axaml`; this guide names them by token key and never repeats
+their values. **Slate Studio** is the default color theme ([ADR 0053](adr/0053-themes.md)), separate from the
+Signal & Surface design language.
 
 ![Current workspace with the top-bar transport and a populated device chain](images/identity-r6/workspace-current.png)
 
@@ -43,8 +45,9 @@ Before you open a pull request with a visible change, check each item:
 
 1. **Lit means live.** Light reports real state: signal, notes held, armed, selected, latched, clipping. A musician who
    learns that light always means something never misses the light that says "you're clipping."
-2. **Calm until touched.** Surfaces stay quiet so the music, the meters, and the selection are the brightest things on
-   screen. Eight hours in, the eyes should not be tired.
+2. **Ready for the session.** The musician opens into a working studio, not a setup task. Devices, signal paths, and
+   familiar controls are ready to use. Real signal and active state bring the workspace to life; its hierarchy and
+   legibility hold up through long sessions.
 3. **Hardware honesty.** Controls behave like what they look like and report the truth: measured levels, real units,
    no faders that do nothing. When something can't work, say so in words.
 4. **Fixed geometry, muscle memory.** Panels, strips, rows, and keys keep their size and place, and numbers keep their
@@ -53,7 +56,7 @@ Before you open a pull request with a visible change, check each item:
    and controls. A Bluestone-only studio looks exactly as finished as one full of gear.
 6. **Precision you can read.** Monospaced values, labeled scales, dense but legible layouts. Fine adjustment is
    always available (Shift-drag, arrow keys, and a typed value where a field is offered).
-7. **Progressive depth.** The common path is calm and obvious; deeper control is one clear step away, never in the way
+7. **Progressive depth.** The common path is immediate and clear; deeper control is one clear step away, never in the way
    ([product vision](product-vision.md#progressive-depth)).
 8. **A professional finish everywhere.** Edges align to the pixel grid, spacing follows the scale, every state is
    designed. A small dialog gets the same care as the mixer.
@@ -93,7 +96,7 @@ Color is reserved for meaning. Every hue on screen answers "what does this tell 
 | Level | the theme's meter gradients; `Console.Clip` | Signal level, low to high; the clip lamp is one fixed color, never part of a gradient |
 | Text | `Text.Primary`, `Text.Secondary`, `Text.Muted`, `Text.Disabled` | Hierarchy: primary content, supporting labels, optional detail, unavailable |
 
-![Dark Sodalite's color roles](images/design-language/design-specimen-colors.png)
+![Slate Studio's color roles](images/design-language/design-specimen-colors.png)
 
 Rules:
 
@@ -430,10 +433,10 @@ light color, the peak-marker color, the Fluent palette colors, and a **variant**
 describes its overall scheme. It can't change roles,
 geometry, type, or any rule in this guide.
 
-- **Dark Sodalite** is the default and the only theme Bluestone ships, variant Dark: cool slate surfaces divided by
-  hairlines, with a few points of light, like the stone. Its shipped values are the colors in `Tokens.axaml` and the
-  gradient and MIDI defaults.
-- A theme is a JSON file in the settings folder (`themes/dark-sodalite.json`) holding only what differs from the
+- **Slate Studio** is the default and the only theme Bluestone ships, variant Dark: cool slate surfaces divided by
+  hairlines, with a few points of light. Its shipped values are the colors in `Tokens.axaml` and the gradient and MIDI
+  defaults.
+- A theme is a JSON file in the settings folder (`themes/slate-studio.json`) holding only what differs from the
   shipped theme, so improvements to the shipped colors reach everything nobody changed. Settings writes it: editing a
   gradient or the MIDI light saves into the theme, and **Reset theme** puts every member back. The file is Bluestone's;
   editing it by hand is at your own risk, and a file Bluestone can't read falls back to the default theme.

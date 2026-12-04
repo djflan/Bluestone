@@ -1037,7 +1037,7 @@ public sealed class TimelineView : Control
         var color = Palette.Track(colorLane);
         var selected = SelectedClips.Contains(clip.Id);
         var muted = track.IsMuted || (track.Group is not null && Project is { } project && GroupTracks.IsMutedByGroup(project.Sequence, track));
-        // Machined clips: a face of the track colour sunk 55% into the desk, a solid colour header strip, a darker rim.
+        // Timeline clips: a face of the track colour sunk 55% into the desk, a solid colour header strip, a darker rim.
         var fill = Palette.Mix(Palette.Lane, color, muted ? 0.25 : selected ? 0.6 : 0.45);
         var header = muted ? Palette.Mix(Palette.Lane, color, 0.4) : selected ? Palette.Lighten(color, 0.12) : color;
         var edge = selected ? new Pen(Brushes.White, 1.5) : new Pen(new SolidColorBrush(Palette.Darken(color, 0.4)), 1);

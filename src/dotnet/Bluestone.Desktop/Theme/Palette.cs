@@ -73,7 +73,7 @@ internal static class Palette
     public static readonly Color MixerMeterUnavailable = Token("MixerMeter.UnavailableColor");
     public static readonly Color JunctionLamp = Lighten(MeterLow, 0.25);
 
-    // The Machined console (Console.* tokens): recessed gutters and wells, square-key faces, and the lamps they hold.
+    // The Signal & Surface console (Console.* tokens): recessed gutters and wells, square-key faces, and the lamps they hold.
     public static readonly Color PanelHeader = Token("Console.PanelHeaderColor");
     public static readonly Color Gutter = Token("Console.GutterColor");
     public static readonly Color Well = Token("Console.WellColor");

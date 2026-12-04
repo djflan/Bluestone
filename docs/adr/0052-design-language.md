@@ -1,7 +1,10 @@
-# 0052. Design language: Machined & Precision Milled
+# 0052. Design language: Signal & Surface
 
-- Status: Accepted; amends 0036
+- Status: Accepted; amends 0036; naming and framing amended 2026-12-04
 - Date: 2026-11-27
+
+The original title and decision below are retained as history. The current language is **Signal & Surface**;
+the [2026-12-04 amendment](#amendment-2026-12-04-signal--surface) governs its name and studio-first framing.
 
 ## Context
 
@@ -11,7 +14,7 @@ ADR 0036 says views use tokens, not raw values; it does not say which token a vi
 behaves in each state, or what the accessibility floor is. Open-source contributors and agents building UI need one
 written, reviewable language to work from, and reviewers need rules to cite instead of taste.
 
-## Decision
+## Original decision (amended 2026-12-04)
 
 ### One named language, one normative guide
 
@@ -52,3 +55,16 @@ for those tokens and controls. Token ownership, `Palette`, and the control libra
 - Known contrast and focus-visibility gaps are listed in the guide's Known gaps and in
   `docs/engineering-handoff.md` §7, for a follow-up material UI change. The guide records them; it does not fix
   them.
+
+## Amendment (2026-12-04): Signal & Surface
+
+The owner approved **Signal & Surface** as the design-language name, replacing **Machined & Precision Milled**
+and its short name **Machined**. Bluestone is the professional studio/environment in which musicians work,
+not itself one instrument. The name joins signal activity and its legible presentation with the surfaces of the
+workspace and its controls, rather than making a machining metaphor the product's identity.
+
+**Slate Studio** is the default color theme (ADR 0053), not another name for the language. Signal & Surface
+defines the rules; the theme supplies color values. This is a naming and framing amendment, not a visual
+redesign: palette values, control behavior, LED state semantics, accessibility rules, ownership, and the
+separation between language rules and theme values remain unchanged. Hardware, plugins, and Bluestone devices
+remain peers within the studio.

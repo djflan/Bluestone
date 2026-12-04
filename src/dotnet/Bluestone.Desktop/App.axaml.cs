@@ -40,10 +40,10 @@ public partial class App : Avalonia.Application
     /// <summary>Why the theme's file could not be used at startup, for the Messages pane, or null.</summary>
     private static string? _themeProblem;
 
-    /// <summary>The theme applied at startup (ADR 0053): Dark Sodalite as shipped, with the theme file's changes.</summary>
+    /// <summary>The theme applied at startup (ADR 0053): Slate Studio as shipped, with the theme file's changes.</summary>
     internal static ThemeDefinition? AppliedTheme { get; private set; }
 
-    /// <summary>Dark Sodalite as it ships: the colors in Tokens.axaml and App.axaml, read before the theme was applied.</summary>
+    /// <summary>Slate Studio as it ships: the colors in Tokens.axaml and App.axaml, read before the theme was applied.</summary>
     internal static ThemeDefinition? ShippedTheme { get; private set; }
 
     public override void Initialize()
@@ -70,7 +70,7 @@ public partial class App : Avalonia.Application
 
     /// <summary>
     /// Chooses the theme while the design tokens load (Theme/ThemedTokens.cs), before any style, window, or code-drawn
-    /// control reads a color (ADR 0053). <paramref name="shipped"/> is Dark Sodalite as Tokens.axaml and App.axaml hold it;
+    /// control reads a color (ADR 0053). <paramref name="shipped"/> is Slate Studio as Tokens.axaml and App.axaml hold it;
     /// the theme file in the settings folder (written by Settings) overrides it. A file
     /// that can't be used is reported in the Messages pane once the workspace is up, never fatal. Under test (no desktop
     /// lifetime) the shipped theme is used and nothing is read or written.
@@ -385,7 +385,7 @@ public partial class App : Avalonia.Application
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bluestone")
             : Path.GetFullPath(configuredDirectory);
 
-    /// <summary>Themes (ADR 0053), e.g. ~/Library/Application Support/Bluestone/themes/dark-sodalite.json on macOS.</summary>
+    /// <summary>Themes (ADR 0053), e.g. ~/Library/Application Support/Bluestone/themes/slate-studio.json on macOS.</summary>
     public static string ThemeDirectory => Path.Combine(SettingsDirectory, "themes");
 
     /// <summary>Where the audio settings are kept, e.g. ~/Library/Application Support/Bluestone/audio-settings.json on macOS.</summary>

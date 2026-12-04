@@ -7,7 +7,7 @@ using Bluestone.Desktop.Theme;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// The Machined signal meter: a stereo pair of LED columns in a recessed dark well. Each column is 3 DIP cells on a
+/// The signal meter: a stereo pair of LED columns in a recessed dark well. Each column is 3 DIP cells on a
 /// 4 DIP pitch, coloured from the floor up by the <see cref="MeterGradient"/> its <see cref="GradientTarget"/> names; while the LED glow is on
 /// (<see cref="Glow"/>) every lit cell shows a hot core and throws a little baked light (<see cref="LedLight"/>) drawn under all the
 /// cells, so the column stays crisp and saturated and its light pools on the well (the held peak and clip lamp brighter). The top three lit cells, the crest, are lighter toward the top, the top one with a hotter core and its own wider light; the ramp shows with the glow off too; unlit cells stay dark at <see cref="Palette.UnlitAlpha"/> of their colour, and the held peak

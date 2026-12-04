@@ -13,13 +13,13 @@ public static class LedColours
 {
     private static readonly IImmutableSolidColorBrush?[] MidiLamps = new IImmutableSolidColorBrush?[LedLevels.Steps + 1];
 
-    /// <summary>The MIDI LED's default: Dark Sodalite's <see cref="ThemeDefinition.DefaultMidiColor"/>, the accent.</summary>
+    /// <summary>The MIDI LED's default: Slate Studio's <see cref="ThemeDefinition.DefaultMidiColor"/>, the accent.</summary>
     public static Color DefaultMidi { get; } = Color.Parse(ThemeDefinition.DefaultMidiColor);
 
     /// <summary>The colour of a lit MIDI LED.</summary>
     public static Color Midi { get; private set; } = DefaultMidi;
 
-    /// <summary>The peak marker's default: Dark Sodalite's <see cref="ThemeDefinition.DefaultPeakMarkerColor"/>.</summary>
+    /// <summary>The peak marker's default: Slate Studio's <see cref="ThemeDefinition.DefaultPeakMarkerColor"/>.</summary>
     public static Color DefaultPeakMarker { get; } = Color.Parse(ThemeDefinition.DefaultPeakMarkerColor);
 
     /// <summary>The colour of the current-peak marker inside a Peak + RMS meter's lit RMS body.</summary>
