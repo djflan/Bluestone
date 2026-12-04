@@ -46,6 +46,7 @@
     <StreamGeometry x:Key="Icon.Undo">M6,3.5 L3,6.5 L6,9.5 M3.5,6.5 H10 A3,3 0 0 1 10,12.5 H7</StreamGeometry>
     <StreamGeometry x:Key="Icon.Redo">M10,3.5 L13,6.5 L10,9.5 M12.5,6.5 H6 A3,3 0 0 0 6,12.5 H9</StreamGeometry>
     <StreamGeometry x:Key="Icon.Inspector">M2.5,3 H13.5 V13 H2.5 Z M6.5,3 V13 M3.8,5.5 H5.2 M3.8,7.5 H5.2</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Tracks">M2.5,3 H13.5 V13 H2.5 Z M2.5,6.3 H13.5 M2.5,9.7 H13.5 M5.5,3 V13</StreamGeometry>
     <StreamGeometry x:Key="Icon.EditorPane">M2.5,3 H13.5 V13 H2.5 Z M2.5,8.5 H13.5 M4.5,10.5 H7 M8.5,11.2 H11.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.Arrow">M4,1.8 V13 L6.9,10.3 L8.8,14.3 L10.6,13.5 L8.7,9.6 L12.5,9.4 Z</StreamGeometry>
     <StreamGeometry x:Key="Icon.Pencil">M10.5,2.5 L13.5,5.5 L5.5,13.5 H2.5 V10.5 Z M9,4 L12,7</StreamGeometry>
@@ -979,7 +980,7 @@
   </Style>
 
   <!-- All interactive lamps keep a real 24-DIP target, semantic button behavior, and a visible focus ring. -->
-  <Style Selector="Border.transportBar :is(Button)">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox))">
     <Setter Property="MinWidth" Value="{StaticResource Width.TransportLamp}" />
     <Setter Property="Width" Value="{StaticResource Width.TransportLamp}" />
     <Setter Property="MinHeight" Value="{StaticResource Height.Control}" />
@@ -995,17 +996,17 @@
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="FocusAdorner" Value="{x:Null}" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):pointerover /template/ ContentPresenter">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.Hover}" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):pressed /template/ ContentPresenter">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource State.Pressed}" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):disabled">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):disabled">
     <Setter Property="Foreground" Value="{StaticResource Text.Disabled}" />
     <Setter Property="Opacity" Value="0.45" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):disabled /template/ ContentPresenter">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):disabled /template/ ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
@@ -1330,7 +1331,6 @@
   <Style Selector="Border.transportBar ToggleButton.mode.countingIn controls|LedFade">
     <Setter Property="LightColor" Value="{DynamicResource Transport.RecordForegroundColor}" />
   </Style>
-
   <!-- The LCD: a recessed display of position, time, tempo, and meter. -->
   <Style Selector="Border.lcd">
     <Setter Property="Background" Value="{StaticResource Lcd}" />
@@ -1864,7 +1864,7 @@
     <Setter Property="BorderBrush" Value="{StaticResource Accent.Hover}" />
     <Setter Property="BorderThickness" Value="1" />
   </Style>
-  <Style Selector="Border.transportBar :is(Button):focus-visible /template/ ContentPresenter">
+  <Style Selector="Border.transportBar :is(Button):not(:is(CheckBox)):focus-visible /template/ ContentPresenter">
     <Setter Property="BorderBrush" Value="{StaticResource State.Focus}" />
     <Setter Property="BorderThickness" Value="2" />
   </Style>
@@ -2053,7 +2053,6 @@
   <!-- Out: a narrow card holding the chain's output ladder, scale and peak well. -->
   <Style Selector="Border.chainNode.output">
     <Setter Property="Width" Value="{StaticResource DevicePanel.OutWidth}" />
-    <Setter Property="Margin" Value="6,0,0,0" />
   </Style>
   <!-- The Out card's title row, as tall as a device's header so the cards line up. -->
   <Style Selector="Border.outHeader">
@@ -2217,13 +2216,14 @@
   <!-- The seam between devices (ADR 0037): the gap a panel apart, as tall as a panel. The seam draws the level ladder
        down the body and the round MIDI LED at its foot. -->
   <Style Selector="Border.chainLink">
-    <Setter Property="Width" Value="{StaticResource DevicePanel.Gap}" />
+    <Setter Property="Width" Value="{StaticResource DevicePanel.LinkWidth}" />
+    <Setter Property="Padding" Value="{StaticResource DevicePanel.LinkInset}" />
     <Setter Property="Height" Value="{StaticResource DevicePanel.Height}" />
     <Setter Property="VerticalAlignment" Value="Top" />
     <Setter Property="Background" Value="Transparent" />
   </Style>
   <Style Selector="Border.chainLink.trail">
-    <Setter Property="Width" Value="16" />
+    <Setter Property="Width" Value="{StaticResource DevicePanel.TrailLinkWidth}" />
   </Style>
   <Style Selector="Border.chainLink.bypassed controls|ChainJunction">
     <Setter Property="Opacity" Value="0.7" />

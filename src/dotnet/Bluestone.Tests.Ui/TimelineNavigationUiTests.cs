@@ -120,6 +120,30 @@ public sealed class TimelineNavigationUiTests
     });
 
     [Fact]
+    public Task AClickInTheBeatRuler_SnapsThePlayheadToTheGrid_UnlessSnapIsOffOrCommandIsHeld() => HeadlessApp.RunAsync(async () =>
+    {
+        await using var app = await OpenAsync();
+        var ruler = app.Find<RulerView>("Ruler");
+        var timeline = app.Find<TimelineView>("Timeline");
+        var sequence = app.Session.Project.Sequence;
+        var x = Enumerable.Range(150, 200).First(x => TimeGrid.SnapAdaptive(timeline.XToTick(x), sequence, app.ViewModel.Zoom) != timeline.XToTick(x));
+        var free = timeline.XToTick(x);
+
+        Assert.True(app.ViewModel.IsPlayheadSnapEnabled);
+        app.ClickAt(ruler, new Point(x, BeatRulerY));
+        Assert.Equal(TimeGrid.SnapAdaptive(free, sequence, app.ViewModel.Zoom), app.ViewModel.PlayheadTick);
+
+        app.ClickAt(ruler, new Point(x, BeatRulerY), AppUnderTest.Command);
+        Assert.Equal(free, app.ViewModel.PlayheadTick);
+
+        app.ViewModel.IsPlayheadSnapEnabled = false;
+        app.Settle();
+        app.ClickAt(ruler, new Point(10, BeatRulerY));
+        app.ClickAt(ruler, new Point(x, BeatRulerY));
+        Assert.Equal(free, app.ViewModel.PlayheadTick);
+    });
+
+    [Fact]
     public Task ADragSidewaysScrolls_WithoutZooming_OrMovingThePlayhead() => HeadlessApp.RunAsync(async () =>
     {
         await using var app = await OpenAsync();

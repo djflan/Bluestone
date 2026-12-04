@@ -366,7 +366,35 @@ public sealed class PlaybackController : IAsyncDisposable
     /// playhead; from a stop, playback starts at the playhead after the count-in.
     /// </summary>
     /// <exception cref="InvalidOperationException">The engine process is not ready (starting or restarting).</exception>
-    public async Task RecordAsync(TrackId track, RecordOptions? options = null, CancellationToken cancellationToken = default)
+    /// <param name="track">The track that receives the recording.</param>
+    /// <param name="options">Recording and count-in options.</param>
+    /// <param name="cancellationToken">Cancels while waiting for engine readiness or refresh.</param>
+    public Task RecordAsync(TrackId track, RecordOptions? options = null, CancellationToken cancellationToken = default) =>
+        RecordCoreAsync(track, options, countInPrepared: null, cancellationToken);
+
+    /// <summary>
+    /// Starts recording and reports the count-in built after engine readiness and refresh.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The engine process is not ready (starting or restarting).</exception>
+    /// <param name="track">The track that receives the recording.</param>
+    /// <param name="options">Recording and count-in options.</param>
+    /// <param name="countInPrepared">Called with the actual count-in after readiness and refresh, before it is sent to the transport.</param>
+    /// <param name="cancellationToken">Cancels while waiting for engine readiness or refresh.</param>
+    public Task RecordWithCountInAsync(
+        TrackId track,
+        RecordOptions? options,
+        Action<CountIn> countInPrepared,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(countInPrepared);
+        return RecordCoreAsync(track, options, countInPrepared, cancellationToken);
+    }
+
+    private async Task RecordCoreAsync(
+        TrackId track,
+        RecordOptions? options,
+        Action<CountIn>? countInPrepared,
+        CancellationToken cancellationToken)
     {
         var request = Interlocked.Read(ref _startRequests);
         await EnsureReadyAsync(cancellationToken).ConfigureAwait(false);
@@ -400,6 +428,11 @@ public sealed class PlaybackController : IAsyncDisposable
             var from = Transport.Position;
             var sequence = _session.Project.Sequence;
             var countIn = _recordOptions.CountInBars > 0 ? CountIn.Bars(sequence.TempoMap, sequence.MeterMap, from, _recordOptions.CountInBars) : null;
+            if (countIn is not null)
+            {
+                countInPrepared?.Invoke(countIn);
+            }
+
             Recorder.Start(track, from);
             ApplyMetronome();
             ApplyThru();

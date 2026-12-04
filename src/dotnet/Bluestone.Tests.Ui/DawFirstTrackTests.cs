@@ -1,5 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
@@ -186,10 +187,11 @@ public sealed class DawFirstTrackTests
         var browser = app.ViewModel.Browser;
         var action = app.Find<Button>("ActionButton");
 
-        // No track: a device has no chain to go into, a profile no track to go on.
+        // A device can create the first track; a hardware profile still needs an existing track.
         browser.SelectedItem = browser.Items.First(i => i.Kind == BrowserItemKind.Device);
         app.Settle();
-        Assert.False(action.IsEffectivelyEnabled);
+        Assert.True(action.IsEffectivelyEnabled);
+        Assert.Equal("Creates a new track with it", browser.TargetText);
         browser.ShowCategory(BrowserCategory.Hardware);
         browser.SelectedItem = browser.Items.Single();
         app.Settle();
@@ -204,6 +206,33 @@ public sealed class DawFirstTrackTests
         app.Settle();
         Assert.True(action.IsEffectivelyEnabled);
     });
+
+    [Fact]
+    public Task EnterOnAFocusedBrowserResult_CreatesTheFirstTrackInsteadOfRenaming()
+        => HeadlessApp.RunAsync(async () =>
+        {
+            await using var app = await AppUnderTest.OpenAsync();
+            Assert.Empty(app.ViewModel.Tracks);
+            app.ViewModel.Workspace.Browser.ShowCommand.Execute(null);
+            app.ViewModel.Browser.ShowCategory(BrowserCategory.All);
+            app.Settle();
+
+            var browser = app.Find<BrowserView>("DockedBrowser");
+            var list = AppUnderTest.Within<ListBox>(browser, control => control.Name == "ItemList");
+            var item = app.ViewModel.Browser.Items.First(i => i.Definition is not null);
+            app.ViewModel.Browser.SelectedItem = item;
+            app.Settle();
+            var row = list.ContainerFromItem(item) as ListBoxItem ?? throw new InvalidOperationException("The selected Browser result is not realized.");
+            row.Focus();
+            Assert.True(browser.IsKeyboardFocusWithin);
+            Assert.True(app.Find<Panel>("BrowserDock").IsKeyboardFocusWithin);
+
+            app.Press(Key.Enter);
+
+            var track = Assert.Single(app.ViewModel.Tracks);
+            Assert.Equal(item.Name, track.Name);
+            Assert.Equal(item.Definition!.Id, Assert.Single(app.Session.Project.ChainOf(track.Id)!.Devices).Definition.Id);
+        });
 
     [Fact]
     public Task DetachedViews_AreBroughtForwardWhereTheyAre_NotDockedAgainOrDuplicated() => HeadlessApp.RunAsync(async () =>

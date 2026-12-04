@@ -222,15 +222,35 @@ public sealed class WorkspaceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheBrowser_DoesNotGuess_WhenNoDeviceViewShowsAChain()
+    public async Task TheBrowser_CreatesTheFirstTrack_WhenNoDeviceViewShowsAChain()
     {
         _session.Execute(ProjectCommands.RemoveTracks([Keys.Id, Bass.Id]));
         await Settle();
 
-        Assert.False(_vm.Browser.HasTarget);
-        Assert.False(_vm.Browser.InsertIntoActive(Item("Transpose")));
-        Assert.Empty(_session.Project.Chains);
-        Assert.Contains(_vm.Messages, m => m.Text.Contains("was not inserted", StringComparison.Ordinal));
+        _vm.Browser.SelectedItem = Item("Transpose");
+        Assert.True(_vm.Browser.HasTarget);
+        Assert.True(_vm.Browser.InsertIntoActive(_vm.Browser.SelectedItem));
+        await Settle();
+        Assert.Equal("Transpose", Assert.Single(_vm.Tracks).Name);
+        Assert.Same(_vm.Tracks[0], _vm.SelectedTrack);
+        Assert.Equal(["Transpose"], First.Devices.Select(d => d.Name));
+    }
+
+    [Fact]
+    public async Task TheBrowser_InsertsIntoAnOpenMasterView_EvenWithNoTracks()
+    {
+        _session.Execute(ProjectCommands.RemoveTracks([Keys.Id, Bass.Id]));
+        _vm.MixerConsole.Master.OpenChainCommand.Execute(null);
+        await Settle();
+        _vm.Browser.ShowCategory(BrowserCategory.AudioEffects);
+        var effect = _vm.Browser.Items.First(i => i.Definition is not null);
+        _vm.Browser.SelectedItem = effect;
+
+        Assert.Contains("Master", _vm.Browser.TargetText, StringComparison.Ordinal);
+        Assert.True(_vm.Browser.InsertIntoActive(effect));
+        await Settle();
+        Assert.Empty(_vm.Tracks);
+        Assert.Single(DeviceViewViewModel.MasterChainOf(_session.Project)!.Devices);
     }
 
     [Fact]

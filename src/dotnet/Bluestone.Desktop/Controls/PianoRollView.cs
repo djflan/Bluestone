@@ -36,6 +36,7 @@ public sealed class PianoRollView : Control
     public static readonly StyledProperty<Project?> ProjectProperty = AvaloniaProperty.Register<PianoRollView, Project?>(nameof(Project));
     public static readonly StyledProperty<long> PlayheadTickProperty = AvaloniaProperty.Register<PianoRollView, long>(nameof(PlayheadTick));
     public static readonly StyledProperty<bool> IsRecordingProperty = AvaloniaProperty.Register<PianoRollView, bool>(nameof(IsRecording));
+    public static readonly StyledProperty<bool> SnapsPlayheadProperty = AvaloniaProperty.Register<PianoRollView, bool>(nameof(SnapsPlayhead), true);
     public static readonly StyledProperty<UInt128> SoundingNotesProperty = AvaloniaProperty.Register<PianoRollView, UInt128>(nameof(SoundingNotes));
     public static readonly StyledProperty<IReadOnlyList<RecordingNote>> RecordingPreviewProperty = AvaloniaProperty.Register<PianoRollView, IReadOnlyList<RecordingNote>>(nameof(RecordingPreview), []);
 
@@ -136,6 +137,13 @@ public sealed class PianoRollView : Control
     {
         get => GetValue(IsRecordingProperty);
         set => SetValue(IsRecordingProperty, value);
+    }
+
+    /// <summary>Whether a ruler click moves the playhead to the nearest grid line rather than the exact pointer position.</summary>
+    public bool SnapsPlayhead
+    {
+        get => GetValue(SnapsPlayheadProperty);
+        set => SetValue(SnapsPlayheadProperty, value);
     }
 
     /// <summary>Keys drawn pressed because they are playing or held on an input, one bit per note number.</summary>
@@ -599,7 +607,13 @@ public sealed class PianoRollView : Control
         EndAudition();
         if (gesture == Gesture.Seek && _navigation is { IsNavigating: false })
         {
-            SeekRequested?.Invoke(this, TickAt(_press.X));
+            var tick = TickAt(_press.X);
+            if (SnapsPlayhead && Project is { } project && !e.KeyModifiers.HasFlag(TimeGrid.CommandModifier))
+            {
+                tick = MusicalGrid.Snap(tick, editor.Snap.Division, project.Sequence.MeterMap);
+            }
+
+            SeekRequested?.Invoke(this, tick);
         }
 
         _navigation = null;

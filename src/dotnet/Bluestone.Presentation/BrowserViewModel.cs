@@ -94,6 +94,7 @@ public sealed partial class BrowserViewModel : ObservableObject
     private readonly MainViewModel _owner;
     private readonly List<BrowserItem> _all = [];
     private bool _dragging;
+    private Task<bool>? _firstTrack;
 
     internal BrowserViewModel(MainViewModel owner)
     {
@@ -273,6 +274,13 @@ public sealed partial class BrowserViewModel : ObservableObject
         }
 
         var target = _owner.Workspace?.InsertionTarget;
+        if (target is null && SelectedItem?.Definition is not null && _owner.Tracks.Count == 0)
+        {
+            HasTarget = true;
+            TargetText = "Creates a new track with it";
+            return;
+        }
+
         HasTarget = target is not null;
         TargetText = target is null ? (_owner.SelectedTracks.Count > 1 ? "Select one track to insert into it" : "Open a Device View on a track to insert")
             : target.InsertionText;
@@ -291,7 +299,10 @@ public sealed partial class BrowserViewModel : ObservableObject
         Filter();
     }
 
-    /// <summary>Inserts <paramref name="item"/> into the last Device View used, after its selected device. Never guesses a target.</summary>
+    /// <summary>
+    /// Inserts <paramref name="item"/> into the last Device View used, after its selected device; with no tracks yet, a
+    /// device starts a new track instead. Never guesses a target otherwise.
+    /// </summary>
     public bool InsertIntoActive(BrowserItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -317,7 +328,19 @@ public sealed partial class BrowserViewModel : ObservableObject
             return false;
         }
 
-        if (_owner.Workspace.InsertionTarget is not { } target)
+        var target = _owner.Workspace.InsertionTarget;
+        if (target is null && _owner.Tracks.Count == 0)
+        {
+            // A plugin loads before its track exists, so ignore repeats until the first track is in.
+            if (_firstTrack is not { IsCompleted: false })
+            {
+                _firstTrack = _owner.DropDeviceAsync(definition, null);
+            }
+
+            return true;
+        }
+
+        if (target is null)
         {
             _owner.AddMessage(MessageSeverity.Info, "Browser", $"{item.Name} was not inserted: there is no Device View showing a track or rack. Drag it onto a Device View instead.");
             return false;

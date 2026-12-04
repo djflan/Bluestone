@@ -28,14 +28,14 @@ public partial class BrowserView : UserControl
                 e.Handled = true;
             }
         };
-        ItemList.KeyDown += (_, e) =>
+        ItemList.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.Enter && ViewModel is { SelectedItem: { } item } vm)
+            if (e.Key is Key.Enter or Key.Return && ViewModel is { SelectedItem: { } item } vm)
             {
                 vm.InsertIntoActive(item);
                 e.Handled = true;
             }
-        };
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
         SearchBox.KeyDown += (_, e) =>
         {
             if (ViewModel is not { } vm)
@@ -45,7 +45,7 @@ public partial class BrowserView : UserControl
 
             switch (e.Key)
             {
-                case Key.Enter:
+                case Key.Enter or Key.Return:
                     if ((vm.SelectedItem ?? vm.Items.FirstOrDefault()) is { } item)
                     {
                         vm.SelectedItem = item;

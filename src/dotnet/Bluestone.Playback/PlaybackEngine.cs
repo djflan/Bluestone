@@ -92,6 +92,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     private long _commandsQueued;
     private long _commandsApplied;
     private long _countInUntil;
+    private long _appliedCountInUntil;
     private long _loopWraps;
     private ChaseMessage[] _stoppedChase = [];
 
@@ -166,6 +167,9 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
 
     /// <summary>True while a count-in requested by <see cref="Play"/> is still running.</summary>
     public bool IsCountingIn => State == TransportState.Playing && _clock.Now.Ticks < Volatile.Read(ref _countInUntil);
+
+    /// <summary>The applied count-in deadline, or zero when no count-in is active.</summary>
+    public TimeSpan CountInUntil => TimeSpan.FromTicks(Volatile.Read(ref _appliedCountInUntil));
 
     /// <summary>Always ready: commands take effect at once.</summary>
     public Task<bool> WhenReadyAsync(TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(true);
@@ -364,7 +368,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     public TransportSnapshot ReadTransport()
     {
         ReadAnchors(out var current, out var previous, out var version);
-        return new TransportSnapshot(State, Position, LoopWraps, TimeSpan.FromTicks(Volatile.Read(ref _countInUntil)), current, previous, version);
+        return new TransportSnapshot(State, Position, LoopWraps, TimeSpan.FromTicks(Volatile.Read(ref _appliedCountInUntil)), current, previous, version);
     }
 
     /// <summary>How many plans the playback thread has switched to so far; a plan given to <see cref="Load"/> before that many is no longer read by it.</summary>
@@ -414,6 +418,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     {
         Volatile.Write(ref _positionTick, position.Value);
         Volatile.Write(ref _countInUntil, 0);
+        Volatile.Write(ref _appliedCountInUntil, 0);
         var plan = Volatile.Read(ref _latestPlan);
         Enqueue(new SeekCommand(position.Value, ChaseState.Compute(plan, position.Value), StoppedChase(plan, position.Value)));
     }
@@ -558,6 +563,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
                 _countIn = play.CountIn?.Clicks ?? [];
                 _countInStart = now;
                 Volatile.Write(ref _countInUntil, play.CountIn is null ? 0 : startAt.Ticks);
+                Volatile.Write(ref _appliedCountInUntil, play.CountIn is null ? 0 : startAt.Ticks);
                 _countInIndex = 0;
                 _playing = true;
                 Volatile.Write(ref _state, (int)TransportState.Playing);
@@ -588,6 +594,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
                 _playing = false;
                 _countIn = [];
                 Volatile.Write(ref _countInUntil, 0);
+                Volatile.Write(ref _appliedCountInUntil, 0);
                 Volatile.Write(ref _state, (int)TransportState.Stopped);
                 PublishAnchor(playing: false);
                 break;

@@ -53,6 +53,18 @@ public interface IAudioMetronome
 /// </summary>
 public sealed record CountIn(TimeSpan Duration, ImmutableArray<CountInClick> Clicks)
 {
+    /// <summary>The bar count used to build this count-in, when created by <see cref="Bars"/>.</summary>
+    public int BarCount { get; init; }
+
+    /// <summary>The numerator of the time signature used to build this count-in.</summary>
+    public int BeatsPerBar { get; init; }
+
+    /// <summary>The number of musical ticks in each beat, when created by <see cref="Bars"/>.</summary>
+    public long TicksPerBeat { get; init; }
+
+    /// <summary>The beat duration used to build this count-in.</summary>
+    public TimeSpan BeatLength { get; init; }
+
     /// <summary>
     /// Counts in <paramref name="bars"/> bars of the meter and tempo in effect at <paramref name="start"/>.
     /// </summary>
@@ -70,6 +82,12 @@ public sealed record CountIn(TimeSpan Duration, ImmutableArray<CountInClick> Cli
             clicks.Add(new CountInClick(beat * i, i % signature.Numerator == 0));
         }
 
-        return new CountIn(beat * clicks.Count, clicks.MoveToImmutable());
+        return new CountIn(beat * clicks.Count, clicks.MoveToImmutable())
+        {
+            BarCount = bars,
+            BeatsPerBar = signature.Numerator,
+            TicksPerBeat = beatTicks,
+            BeatLength = beat,
+        };
     }
 }

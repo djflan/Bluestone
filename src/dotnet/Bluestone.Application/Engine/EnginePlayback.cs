@@ -64,6 +64,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
     private Mirror _mirror = Mirror.Stopped(0);
     private long _position;
     private long _countInUntil;
+    private long _appliedCountInUntil;
 
     // The last transport command sent, by sequence number. A report from the engine that has not applied it yet is
     // older than what Bluestone already shows, so it is ignored. Numbers keep rising across engine restarts.
@@ -135,6 +136,9 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
 
     public bool IsCountingIn => State == TransportState.Playing && Clock.Now.Ticks < Interlocked.Read(ref _countInUntil);
 
+    /// <summary>The applied count-in deadline, or zero when no count-in is active.</summary>
+    public TimeSpan CountInUntil => TimeSpan.FromTicks(Interlocked.Read(ref _appliedCountInUntil));
+
     /// <summary>Whether the engine opens <paramref name="endpoint"/> itself.</summary>
     public bool Owns(EndpointDescriptor endpoint) => _options.IsEngineEndpoint(endpoint ?? throw new ArgumentNullException(nameof(endpoint)));
 
@@ -192,6 +196,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         }
 
         Interlocked.Exchange(ref _countInUntil, countIn is null ? 0 : (Clock.Now + countIn.Duration).Ticks);
+        Interlocked.Exchange(ref _appliedCountInUntil, 0);
         var spec = countIn is null ? null : new CountInSpec(countIn.Duration.Ticks, [.. countIn.Clicks.Select(c => new CountInClickSpec(c.Offset.Ticks, c.Downbeat))]);
         lock (_gate)
         {
@@ -213,6 +218,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         {
             Interlocked.Exchange(ref _position, position.Value);
             Interlocked.Exchange(ref _countInUntil, 0);
+            Interlocked.Exchange(ref _appliedCountInUntil, 0);
             _link?.Send(new TransportSeek(position.Value, ++_transportSequence));
         }
     }
@@ -389,6 +395,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                         Anchor(status.Previous)));
                     Interlocked.Exchange(ref _position, status.Position);
                     Interlocked.Exchange(ref _countInUntil, status.CountInUntil);
+                    Interlocked.Exchange(ref _appliedCountInUntil, status.CountInUntil);
                 }
 
                 TransportChanged?.Invoke(this, EventArgs.Empty);
