@@ -164,7 +164,7 @@ public sealed class Knob : Control
             return;
         }
 
-        // The Machined arc-ring knob (ArcKnobPaint): a dark track ring, the value arc in the accent with a restrained glow, a
+        // The arc-ring knob (ArcKnobPaint): a dark track ring, the value arc in the accent with a restrained glow, a
         // satin cap and a short pointer. A bipolar range draws its arc from its zero point.
         var center = new Point(Math.Round(Bounds.Width / 2), Math.Round(Bounds.Height / 2));
         var radius = (size / 2) - 1;

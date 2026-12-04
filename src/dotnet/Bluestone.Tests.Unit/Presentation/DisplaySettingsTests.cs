@@ -9,11 +9,11 @@ public sealed class DisplaySettingsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
-    private static readonly ThemeDefinition Shipped = ThemeDefinition.DarkSodalite([new("Surface.BaseColor", "#12151A"), new("Accent.Color", "#3CCBF4")]);
+    private static readonly ThemeDefinition Shipped = ThemeDefinition.SlateStudio([new("Surface.BaseColor", "#12151A"), new("Accent.Color", "#3CCBF4")]);
 
     private string File(string name = "display-settings.json") => Path.Combine(_directory, name);
 
-    private string ThemeFile => Path.Combine(_directory, "dark-sodalite.json");
+    private string ThemeFile => Path.Combine(_directory, "slate-studio.json");
 
     private ThemeStore Themes() => new(_directory, Shipped);
 

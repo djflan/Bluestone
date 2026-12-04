@@ -6,7 +6,7 @@ using Bluestone.Desktop.Theme;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// A strip's pan as a small Machined arc-ring knob (<see cref="ArcKnobPaint"/>): the value arc grows from the top centre
+/// A strip's pan as a small arc-ring knob (<see cref="ArcKnobPaint"/>): the value arc grows from the top centre
 /// toward the side the signal is panned to. −1 is hard left, 0 centre, +1 hard right. Drag sideways (Shift for fine), use
 /// the keys or wheel, or double-click (or Home) to centre. The knob draws at the left of its bounds, so the view can set
 /// a caption and value beside it inside the same hit target.

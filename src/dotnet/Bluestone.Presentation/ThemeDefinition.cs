@@ -11,7 +11,7 @@ public enum ThemeVariant
     /// <summary>Mid-gray surfaces.</summary>
     Midtoned,
 
-    /// <summary>Dark surfaces, light text (Dark Sodalite).</summary>
+    /// <summary>Dark surfaces, light text (Slate Studio).</summary>
     Dark,
 }
 
@@ -23,16 +23,28 @@ public enum ThemeVariant
 public sealed record ThemeDefinition
 {
     /// <summary>The theme Bluestone ships with, and the default.</summary>
-    public const string DarkSodaliteName = "Dark Sodalite";
+    public const string SlateStudioName = "Slate Studio";
 
-    /// <summary>The MIDI LED color Dark Sodalite ships with: the accent.</summary>
+    /// <summary>The description stored with Slate Studio.</summary>
+    public const string SlateStudioDescription = "Dark slate surfaces and vivid signal accents for a professional studio workspace.";
+
+    /// <summary>The author stored with Slate Studio.</summary>
+    public const string SlateStudioAuthor = "Dan Flanigan";
+
+    /// <summary>The MIDI LED color Slate Studio ships with: the accent.</summary>
     public const string DefaultMidiColor = "#3CCBF4";
 
-    /// <summary>The peak marker color Dark Sodalite ships with: white, brighter than any lit cell.</summary>
+    /// <summary>The peak marker color Slate Studio ships with: white, brighter than any lit cell.</summary>
     public const string DefaultPeakMarkerColor = "#FFFFFF";
 
-    /// <summary>The theme's name, for example "Dark Sodalite".</summary>
+    /// <summary>The theme's name, for example "Slate Studio".</summary>
     public required string Name { get; init; }
+
+    /// <summary>A stable description of the theme.</summary>
+    public required string Description { get; init; }
+
+    /// <summary>The theme's author.</summary>
+    public required string Author { get; init; }
 
     /// <summary>The overall scheme.</summary>
     public ThemeVariant Variant { get; init; } = ThemeVariant.Dark;
@@ -55,15 +67,17 @@ public sealed record ThemeDefinition
     /// <summary>The color of the current-peak marker inside a Peak + RMS meter's lit RMS body, "#RRGGBB".</summary>
     public string PeakMarkerColor { get; init; } = DefaultPeakMarkerColor;
 
-    /// <summary>Dark Sodalite with <paramref name="colors"/> (the values in Theme/Tokens.axaml) and the shipped gradients.</summary>
-    public static ThemeDefinition DarkSodalite(IEnumerable<KeyValuePair<string, string>> colors) => new()
+    /// <summary>Slate Studio with <paramref name="colors"/> (the values in Theme/Tokens.axaml) and the shipped gradients.</summary>
+    public static ThemeDefinition SlateStudio(IEnumerable<KeyValuePair<string, string>> colors) => new()
     {
-        Name = DarkSodaliteName,
+        Name = SlateStudioName,
+        Description = SlateStudioDescription,
+        Author = SlateStudioAuthor,
         Variant = ThemeVariant.Dark,
         Colors = NormalizeColors(colors),
     };
 
-    /// <summary>The file a theme is saved in: its name in lower case, words joined by hyphens ("dark-sodalite.json").</summary>
+    /// <summary>The file a theme is saved in: its name in lower case, words joined by hyphens ("slate-studio.json").</summary>
     public static string FileName(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -87,6 +101,8 @@ public sealed record ThemeDefinition
     public bool Equals(ThemeDefinition? other) =>
         other is not null
         && Name == other.Name
+        && Description == other.Description
+        && Author == other.Author
         && Variant == other.Variant
         && SameColorsAs(other)
         && MixerGradient == other.MixerGradient
@@ -95,7 +111,21 @@ public sealed record ThemeDefinition
         && MidiColor == other.MidiColor
         && PeakMarkerColor == other.PeakMarkerColor;
 
-    public override int GetHashCode() => HashCode.Combine(Name, Variant, Colors.Count, MixerGradient, ChainGradient, GainGradient, MidiColor, PeakMarkerColor);
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Name);
+        hash.Add(Description);
+        hash.Add(Author);
+        hash.Add(Variant);
+        hash.Add(Colors.Count);
+        hash.Add(MixerGradient);
+        hash.Add(ChainGradient);
+        hash.Add(GainGradient);
+        hash.Add(MidiColor);
+        hash.Add(PeakMarkerColor);
+        return hash.ToHashCode();
+    }
 
     internal static ImmutableSortedDictionary<string, string> NormalizeColors(IEnumerable<KeyValuePair<string, string>> colors)
     {

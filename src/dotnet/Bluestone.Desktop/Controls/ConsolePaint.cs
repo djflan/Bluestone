@@ -7,7 +7,7 @@ using Bluestone.Desktop.Theme;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// Shared painting for the Machined console controls: cached brushes, pens and gradients, hairlines on the pixel grid,
+/// Shared painting for the Signal &amp; Surface console controls: cached brushes, pens and gradients, hairlines on the pixel grid,
 /// and the recessed surfaces (gutter, well) that hold glyphs, LEDs and readouts. Everything is cached by value, so a
 /// control's render allocates nothing after its first frame. UI thread only.
 /// </summary>

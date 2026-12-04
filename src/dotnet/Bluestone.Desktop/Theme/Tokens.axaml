@@ -6,11 +6,11 @@
     geometry, icon sizes, and motion are defined. Styles and views use these keys, never raw values. Custom-drawn
     controls read the colors through Theme/Palette.cs, which reads these resources.
 
-    The colors here are "Dark Sodalite", the shipped and default theme of the "Machined & Precision Milled" design
+    The colors here are "Slate Studio", the shipped and default theme of the "Signal & Surface" design
     language (docs/design-language.md, ADR 0052 and ADR 0053): cool slate surfaces divided by hairlines, recessed
     gutters and wells, an aqua accent with a restrained, realistic glow, and color reserved for meaning (selection,
     state, track identity, and the kind of signal a device works on). Every color is a Color resource, so the theme file
-    (<settings>/themes/dark-sodalite.json) can override each one by its key; Theme/ThemeApplier.cs applies it at
+    (<settings>/themes/slate-studio.json) can override each one by its key; Theme/ThemeApplier.cs applies it at
     startup and keeps every brush below following its color. Geometry, type, spacing, and motion are the language's and
     are not themed.
   -->
@@ -80,7 +80,7 @@
   <Color x:Key="Junction.LampColor">#6DD6FF</Color>
 
   <!--
-    Console surfaces (the Machined language): the darker panel header, recessed gutters and wells that hold glyphs, LEDs,
+    Console surfaces (Signal & Surface): the darker panel header, recessed gutters and wells that hold glyphs, LEDs,
     and readouts, the key face of square keys, the overhead sheen on a panel, and the fader slot. Lit things glow with
     Console.GlowAlpha at Console.GlowReach (Theme/Glow.cs); unlit LEDs and cells keep Console.UnlitAlpha of their color.
   -->

@@ -1,7 +1,13 @@
 # 0053. Themes
 
-- Status: Accepted; amends 0036
+- Status: Accepted; amends 0036; theme identity and metadata amended 2026-12-04
 - Date: 2026-11-27
+
+The original decision below is retained as history. The current default color theme is **Slate Studio**, under
+the **Signal & Surface** design language (ADR 0052); the
+[2026-12-04 amendment](#amendment-2026-12-04-slate-studio) governs the theme name and file identity.
+The [metadata amendment](#amendment-2026-12-04-stable-theme-metadata) adds descriptive fields without changing
+the theme format version.
 
 ## Context
 
@@ -11,7 +17,7 @@ user preference: the signal gradients and the MIDI color are edited in Settings 
 two persistence rules, and the name "Machined" referred to the theme. ADR 0052 gives that name to the design
 language, which separates the rules (the guide) from the values (a theme).
 
-## Decision
+## Original decision (amended 2026-12-04)
 
 ### A theme is a JSON file
 
@@ -80,3 +86,52 @@ come from the theme) and its Identity R6 amendment (meter colors are theme membe
 - A user with custom gradients from an earlier build loses them once; they are set again in Settings ▸ Display.
 - Adding a theme later is a data file plus a picker, not a format change; switching without a restart needs
   `DynamicResource` throughout and is its own decision.
+
+## Amendment (2026-12-04): Slate Studio
+
+The owner approved **Slate Studio** as the name of the one shipped default color theme (variant `dark`),
+replacing **Dark Sodalite**. The name supports Bluestone's professional studio/environment framing, rather than
+presenting Bluestone as one instrument. The design language is **Signal & Surface** (ADR 0052): its rules are
+separate from the theme's color values.
+
+The user's copy is now `<settings folder>/themes/slate-studio.json`, with **Slate Studio** as its `name`.
+There is deliberately no migration or compatibility lookup for `themes/dark-sodalite.json`: the old file is not
+read or carried forward. The owner explicitly accepts this single-user break; custom values stored only in the
+old file are not restored and must be set again in Settings ▸ Display. Without the new file, the shipped defaults
+apply under the existing missing-file behavior.
+
+This amendment changes only the theme name and file identity. It does not change palette values, the JSON
+format or version, sparse overrides, reset behavior, or when colors apply. It adds no theme or picker, and it
+does not change control behavior or the separation between language rules and theme values. The earlier
+no-migration decision for color keys in `display-settings.json` remains separate and unchanged.
+
+## Amendment (2026-12-04): Stable theme metadata
+
+The default theme carries stable string metadata alongside its `name`:
+
+- `description`: `Dark slate surfaces and vivid signal accents for a professional studio workspace.`
+  Describes Slate Studio's visual character within the **Signal & Surface** design language.
+- `author`: `Dan Flanigan`. Credits the theme's author, not the user changing colors or the Settings code
+  writing the file.
+
+These are shipped theme metadata, not editable Settings preferences or sparse color overrides.
+`Bluestone.Presentation` owns their definition and persistence through `ThemeDefinition` and `ThemeStore`;
+Desktop continues to own applying the theme's visual values. The generated user copy at
+`<settings folder>/themes/slate-studio.json` includes `name`, `description`, and `author` on creation and
+subsequent saves, including after **Reset theme**, even when there are no color overrides. Missing metadata
+uses the shipped metadata; it does not change color fallback or rendering. There is no metadata editor in
+Settings, and hand editing remains unsupported.
+
+The existing JSON `about` member remains separate: it is the Settings-generated warning about hand editing
+and fallback behavior, not the theme description or author credit. It is not replaced by `description`.
+
+Retain theme format `version: 1`. The original decision defines `version` as the theme format version but
+does not prescribe an increment for every additive field. These descriptive fields do not change the
+interpretation of existing color values, sparse overrides, or reset behavior; the existing reader ignores
+unrecognized top-level metadata and uses shipped defaults when it is absent. This is an additive metadata
+extension, not a new theme format or a theme-content revision counter. It does not promise that older writers
+preserve the added fields, nor establish a general compatibility rule for future format changes.
+
+This amendment leaves the Slate Studio name and file identity, palette values, and application timing
+unchanged. In particular, the owner-approved decision not to read or migrate `themes/dark-sodalite.json`
+still applies; adding metadata does not introduce a compatibility lookup or migration.

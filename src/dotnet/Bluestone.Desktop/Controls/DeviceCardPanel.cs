@@ -7,8 +7,8 @@ using Bluestone.Desktop.Theme;
 namespace Bluestone.Desktop.Controls;
 
 /// <summary>
-/// The Machined device card: a slate panel with a soft drop shadow, a 32 DIP header row lit from above, and a dark rim.
-/// The selected card is lit (Lit Desk): an aqua rim with a wide soft halo, a pool of light on the desk under it, an
+/// The device card: a slate panel with a soft drop shadow, a 32 DIP header row lit from above, and a dark rim.
+/// The selected card is lit: an aqua rim with a wide soft halo, a pool of light on the desk under it, an
 /// aqua-tinted header, and light falling from the header onto the face. Content sits on top; the card draws nothing over it.
 /// </summary>
 public class DeviceCardPanel : Decorator, ICustomHitTest

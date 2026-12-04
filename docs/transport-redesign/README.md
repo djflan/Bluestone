@@ -80,8 +80,8 @@ width bands below. These checks validate the portable references only, not the u
 ## User decisions and hard constraints
 
 The transport is too cluttered and takes too much space. Move it to the **top bar** as one consolidated unit,
-inspired by the consolidated-display workflow of other DAWs while retaining Bluestone's "Machined & Precision
-Milled" visual language.
+inspired by the consolidated-display workflow of other DAWs while retaining Bluestone's "Signal & Surface" visual
+language (then named "Machined & Precision Milled").
 
 The user rejected the early designs because they did not consolidate enough, omitted playhead controls, and
 left metronome and computer-keyboard MIDI as separate buttons. The final selection replaces raised inner

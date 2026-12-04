@@ -5,7 +5,7 @@ namespace Bluestone.Tests.Unit.Presentation;
 /// <summary>Themes (ADR 0053): a JSON file of every color, the meter gradients, and the MIDI color, over its shipped defaults.</summary>
 public sealed class ThemeStoreTests : IDisposable
 {
-    private static readonly ThemeDefinition Shipped = ThemeDefinition.DarkSodalite(
+    private static readonly ThemeDefinition Shipped = ThemeDefinition.SlateStudio(
     [
         new("Surface.BaseColor", "#12151a"),
         new("Accent.Color", "#3CCBF4"),
@@ -18,14 +18,16 @@ public sealed class ThemeStoreTests : IDisposable
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
-    private string ThemeFile => Path.Combine(_directory, "dark-sodalite.json");
+    private string ThemeFile => Path.Combine(_directory, "slate-studio.json");
 
     private ThemeStore Store() => new(_directory, Shipped);
 
     [Fact]
-    public void DarkSodalite_IsTheDarkDefault_WithTheShippedGradientsAndMidiColor()
+    public void SlateStudio_IsTheDarkDefault_WithTheShippedGradientsAndMidiColor()
     {
-        Assert.Equal("Dark Sodalite", Shipped.Name);
+        Assert.Equal("Slate Studio", Shipped.Name);
+        Assert.Equal("Dark slate surfaces and vivid signal accents for a professional studio workspace.", Shipped.Description);
+        Assert.Equal("Dan Flanigan", Shipped.Author);
         Assert.Equal(ThemeVariant.Dark, Shipped.Variant);
         Assert.Equal("#12151A", Shipped.Colors["Surface.BaseColor"]);
         Assert.Equal(["#B2E0F4", "#3FE0D8", "#34C6F4", "#7C6BFF", "#B65CFF", "#FF2E93"], Shipped.MixerGradient.Stops.Select(s => s.Colour));
@@ -33,8 +35,8 @@ public sealed class ThemeStoreTests : IDisposable
         Assert.Equal(Shipped.MixerGradient, Shipped.ChainGradient);
         Assert.Equal(["#6B4BE0", "#A45CF2", "#E070C8", "#FFA3C4"], Shipped.GainGradient.Stops.Select(s => s.Colour));
         Assert.Equal("#3CCBF4", Shipped.MidiColor);
-        Assert.Equal("dark-sodalite.json", ThemeDefinition.FileName(Shipped.Name));
-        Assert.Throws<ArgumentException>(() => ThemeDefinition.DarkSodalite([new("Surface.BaseColor", "slate")]));
+        Assert.Equal("slate-studio.json", ThemeDefinition.FileName(Shipped.Name));
+        Assert.Throws<ArgumentException>(() => ThemeDefinition.SlateStudio([new("Surface.BaseColor", "slate")]));
     }
 
     [Fact]
@@ -45,12 +47,27 @@ public sealed class ThemeStoreTests : IDisposable
         Assert.Null(loaded.Problem);
         Assert.Equal(Shipped, loaded.Theme);
         var text = File.ReadAllText(ThemeFile);
-        Assert.Contains("\"name\": \"Dark Sodalite\"", text, StringComparison.Ordinal);
+        Assert.Contains("\"name\": \"Slate Studio\"", text, StringComparison.Ordinal);
+        Assert.Contains("\"description\": \"Dark slate surfaces and vivid signal accents for a professional studio workspace.\"", text, StringComparison.Ordinal);
+        Assert.Contains("\"author\": \"Dan Flanigan\"", text, StringComparison.Ordinal);
         Assert.Contains("\"variant\": \"dark\"", text, StringComparison.Ordinal);
         Assert.Contains("\"colors\": {}", text, StringComparison.Ordinal);
         Assert.DoesNotContain("#12151A", text, StringComparison.Ordinal);
-        Assert.Equal(["dark-sodalite.json"], Directory.GetFiles(_directory).Select(Path.GetFileName));
+        Assert.Equal(["slate-studio.json"], Directory.GetFiles(_directory).Select(Path.GetFileName));
         Assert.Equal(Shipped, Store().Load().Theme);
+    }
+
+    [Fact]
+    public void TheOldThemePath_IsNotLoadedOrMigrated()
+    {
+        var oldPath = Path.Combine(_directory, "dark-sodalite.json");
+        File.WriteAllText(oldPath, """{ "colors": { "Accent.Color": "#FF8800" } }""");
+
+        var loaded = Store().Load();
+
+        Assert.Equal(Shipped, loaded.Theme);
+        Assert.Equal("""{ "colors": { "Accent.Color": "#FF8800" } }""", File.ReadAllText(oldPath));
+        Assert.True(File.Exists(ThemeFile));
     }
 
     [Fact]
@@ -58,6 +75,8 @@ public sealed class ThemeStoreTests : IDisposable
     {
         Store().Save(Shipped with { Colors = Shipped.Colors.SetItem("Accent.Color", "#FF8800"), ChainGradient = Red });
         var text = File.ReadAllText(ThemeFile);
+        Assert.Contains("\"description\": \"Dark slate surfaces and vivid signal accents for a professional studio workspace.\"", text, StringComparison.Ordinal);
+        Assert.Contains("\"author\": \"Dan Flanigan\"", text, StringComparison.Ordinal);
         Assert.Contains("\"Accent.Color\": \"#FF8800\"", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Surface.BaseColor", text, StringComparison.Ordinal);
         Assert.DoesNotContain("\"mixer\"", text, StringComparison.Ordinal);
@@ -107,7 +126,7 @@ public sealed class ThemeStoreTests : IDisposable
 
         var loaded = Store().Load();
 
-        Assert.Equal("7 values in dark-sodalite.json couldn't be used, so they use their shipped color and are removed from the file the next time a theme change is saved: Accent.Color, Made.UpColor, variant, midiColor, peakMarkerColor, gradients.mixer, gradients.gain.", loaded.Problem);
+        Assert.Equal("7 values in slate-studio.json couldn't be used, so they use their shipped color and are removed from the file the next time a theme change is saved: Accent.Color, Made.UpColor, variant, midiColor, peakMarkerColor, gradients.mixer, gradients.gain.", loaded.Problem);
         Assert.Equal(Shipped with
         {
             Colors = Shipped.Colors.SetItem("Surface.BaseColor", "#010203").SetItem("Overlay.ScrimColor", "#80FFFFFF"),
@@ -129,7 +148,7 @@ public sealed class ThemeStoreTests : IDisposable
 
         Assert.Equal(Shipped, loaded.Theme);
         Assert.Contains("couldn't be read", loaded.Problem, StringComparison.Ordinal);
-        var aside = Assert.Single(Directory.GetFiles(_directory, "dark-sodalite.unreadable-*.json"));
+        var aside = Assert.Single(Directory.GetFiles(_directory, "slate-studio.unreadable-*.json"));
         Assert.Equal(text, File.ReadAllText(aside));
         Assert.Contains(Path.GetFileName(aside), loaded.Problem, StringComparison.Ordinal);
         Assert.Equal(Shipped, Store().Load().Theme);
@@ -299,7 +318,7 @@ public sealed class ThemeStoreTests : IDisposable
         store.Save(changed);
         var display = new DisplayViewModel();
         display.UseTheme(store, store.Load().Theme);
-        Assert.Equal("Dark Sodalite", display.ThemeName);
+        Assert.Equal("Slate Studio", display.ThemeName);
         Assert.Equal(Red, display.Gain.Gradient);
         Assert.Equal("#7C6BFF", display.MidiColour);
         Assert.True(display.IsThemeChanged);

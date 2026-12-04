@@ -363,9 +363,9 @@ public sealed partial class DisplayViewModel : ObservableObject
     [RelayCommand]
     private void ResetPeakMarkerColour() => PeakMarkerColour = _themeStore?.Defaults.PeakMarkerColor ?? ThemeDefinition.DefaultPeakMarkerColor;
 
-    /// <summary>The active theme's name, for example "Dark Sodalite".</summary>
+    /// <summary>The active theme's name, for example "Slate Studio".</summary>
     [ObservableProperty]
-    public partial string ThemeName { get; private set; } = ThemeDefinition.DarkSodaliteName;
+    public partial string ThemeName { get; private set; } = ThemeDefinition.SlateStudioName;
 
     /// <summary>Whether any member of the theme (a color, a gradient, or the MIDI or peak marker color) differs from what it shipped with.</summary>
     [ObservableProperty]

@@ -15,7 +15,7 @@ using Bluestone.Presentation;
 namespace Bluestone.Tests.Ui;
 
 /// <summary>
-/// The design language's specimen sheets (docs/design-language.md): Dark Sodalite's color roles, the type ramps, and the
+/// The design language's specimen sheets (docs/design-language.md): Slate Studio's color roles, the type ramps, and the
 /// main controls in their states, drawn by the real controls and styles. Frames go to the test output; with
 /// BLUESTONE_WRITE_SPECIMENS=1 they are written to docs/images/design-language/ for the guide (and so are the Settings ▸
 /// Display frames that show the theme section, for review).
@@ -56,7 +56,7 @@ public sealed class DesignSpecimenTests : IDisposable
     [Fact]
     public Task TheColorRoles_Specimen() => HeadlessApp.RunAsync(() =>
     {
-        var sheet = Sheet("Color roles", "Dark Sodalite: every color is a token, named for its role. Views use the brush; code-drawn controls read the same token through Palette.");
+        var sheet = Sheet("Color roles", "Slate Studio: every color is a token, named for its role. Views use the brush; code-drawn controls read the same token through Palette.");
         sheet.Children.Add(Group("SURFACES  ·  DARKEST TO LIGHTEST", Swatches("Surface.Sunken", "Console.Well", "Surface.Field", "Console.Bed", "Surface.Base", "Surface.Panel", "Surface.Chrome", "Surface.Raised", "Surface.Overlay")));
         sheet.Children.Add(Group("LINES", Swatches("Line.Divider", "Line.Edge", "Line.Border", "Line.BorderStrong")));
         sheet.Children.Add(Group("TEXT", TextSwatches()));
@@ -216,7 +216,7 @@ public sealed class DesignSpecimenTests : IDisposable
             app.Click(ColourPickerTests.StageTile(page, "Device chain"));
             display.Chain.SelectedGradientStopIndex = 2;
             Assert.True(display.IsThemeChanged);
-            Assert.Equal(ThemeDefinition.DarkSodalite([]).ChainGradient, display.Chain.Gradient);
+            Assert.Equal(ThemeDefinition.SlateStudio([]).ChainGradient, display.Chain.Gradient);
             app.Window.MouseMove(new Point(4, height - 4), RawInputModifiers.None);
             await app.SettleTransitionsAsync();
             Assert.True(File.Exists(Copy(app.SaveFrame($"settings-display-{size}"))));
@@ -261,7 +261,7 @@ public sealed class DesignSpecimenTests : IDisposable
     {
         var sheet = new StackPanel { Spacing = Number("Space.XXL"), Margin = new Thickness(Number("Space.XXL") + Number("Space.M")), Width = SheetWidth };
         var heading = new StackPanel { Spacing = Number("Space.XS") };
-        heading.Children.Add(new TextBlock { Text = "MACHINED & PRECISION MILLED  ·  DARK SODALITE", FontSize = Number("FontSize.Caption"), FontWeight = FontWeight.SemiBold, LetterSpacing = 1.2, Foreground = Brush("Accent") });
+        heading.Children.Add(new TextBlock { Text = "SIGNAL & SURFACE  ·  SLATE STUDIO", FontSize = Number("FontSize.Caption"), FontWeight = FontWeight.SemiBold, LetterSpacing = 1.2, Foreground = Brush("Accent") });
         heading.Children.Add(new TextBlock { Text = title, FontSize = 22, FontWeight = FontWeight.SemiBold, Foreground = Brush("Text.Primary") });
         heading.Children.Add(new TextBlock { Text = description, FontSize = Number("FontSize.Body"), Foreground = Brush("Text.Secondary"), TextWrapping = TextWrapping.Wrap, MaxWidth = 960, HorizontalAlignment = HorizontalAlignment.Left });
         sheet.Children.Add(heading);
