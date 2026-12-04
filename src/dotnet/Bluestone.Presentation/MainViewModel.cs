@@ -130,13 +130,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private long _transportBeatPulse;
     private bool _wasCountingIn;
     private TimeSpan _countInDisplayStartedAt;
-    private TimeSpan _countInDisplayBeatLength;
-    private int _countInDisplayBeatCount = 4;
-    private long _countInDisplayTicksPerBeat;
-    private int _countInDisplayBars = 1;
+    private CountIn? _countInDisplay;
+    private CountIn? _lastCountInDisplay;
     private long _lastCountInBeatIndex = -1;
-    private long _countInDisplayGeneration;
-    private long _lastCountInDisplayGeneration = -1;
     private ProjectId _workspaceProject;
     private string? _workspacePath;
     private int _statusQueued;
@@ -981,7 +977,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var tick = engine.Position;
         var loopWraps = engine.LoopWraps;
         IsPlaying = engine.State == TransportState.Playing;
-        IsCountingIn = engine.IsCountingIn && engine.CountInUntil > TimeSpan.Zero;
+        var countInDisplay = Volatile.Read(ref _countInDisplay);
+        var countInUntil = engine.CountInUntil;
+        IsCountingIn = engine.IsCountingIn && countInUntil > TimeSpan.Zero && countInDisplay is not null;
         RefreshSignals(tick.Value, System.Diagnostics.Stopwatch.GetTimestamp());
         IsRecording = _playback.Recorder.IsRecording;
         if (IsRecording && _playback.Recorder.RecordingTrack is { } recording)
@@ -1019,25 +1017,24 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var displayPosition = barBeat;
         TransportBeatCount = meter.Numerator;
         var displayBeat = barBeat.Beat;
-        if (IsCountingIn)
+        if (IsCountingIn && countInDisplay is { } countIn)
         {
             var now = engine.Clock.Now;
-            if (!_wasCountingIn || _lastCountInDisplayGeneration != _countInDisplayGeneration)
+            if (!_wasCountingIn || !ReferenceEquals(countIn, _lastCountInDisplay))
             {
-                var durationTicks = _countInDisplayBeatLength.Ticks * _countInDisplayBeatCount * _countInDisplayBars;
-                _countInDisplayStartedAt = engine.CountInUntil - TimeSpan.FromTicks(durationTicks);
+                _countInDisplayStartedAt = countInUntil - countIn.Duration;
+                _lastCountInDisplay = countIn;
                 _lastCountInBeatIndex = -1;
-                _lastCountInDisplayGeneration = _countInDisplayGeneration;
             }
 
             var elapsed = now - _countInDisplayStartedAt;
             var elapsedTicks = Math.Max(0, elapsed.Ticks);
-            var beatLengthTicks = _countInDisplayBeatLength.Ticks;
+            var beatLengthTicks = countIn.BeatLength.Ticks;
             var beatIndex = beatLengthTicks > 0 ? elapsedTicks / beatLengthTicks : 0;
-            displayBeat = (int)(beatIndex % _countInDisplayBeatCount) + 1;
-            var barIndex = (int)(beatIndex / _countInDisplayBeatCount);
-            var displayBar = CountToDownbeat ? Math.Max(1, _countInDisplayBars - barIndex) : barIndex + 1;
-            var displayTick = beatLengthTicks > 0 ? (elapsedTicks % beatLengthTicks) * _countInDisplayTicksPerBeat / beatLengthTicks : 0;
+            displayBeat = (int)(beatIndex % countIn.BeatsPerBar) + 1;
+            var barIndex = (int)(beatIndex / countIn.BeatsPerBar);
+            var displayBar = CountToDownbeat ? Math.Max(1, countIn.BarCount - barIndex) : barIndex + 1;
+            var displayTick = beatLengthTicks > 0 ? (elapsedTicks % beatLengthTicks) * countIn.TicksPerBeat / beatLengthTicks : 0;
             displayPosition = new BarBeatTick(displayBar, displayBeat, displayTick);
             if (!_wasCountingIn || beatIndex != _lastCountInBeatIndex)
             {
@@ -1045,7 +1042,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
 
             _lastCountInBeatIndex = beatIndex;
-            TransportBeatCount = _countInDisplayBeatCount;
+            TransportBeatCount = countIn.BeatsPerBar;
         }
         else
         {
@@ -1352,31 +1349,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         var options = new RecordOptions(IsCountInEnabled ? CountInBars : 0, IsReplaceRecording);
-        if (options.CountInBars > 0)
-        {
-            CaptureCountInDisplay(_playback.Transport.Position, options.CountInBars);
-            _countInDisplayGeneration++;
-        }
 
-        await RunAsync("Record", () => _playback.RecordAsync(target.Id, options));
+        await RunAsync("Record", () => _playback.RecordWithCountInAsync(target.Id, options, CaptureCountInDisplay));
         ApplyThru();
         IsRecording = _playback.Recorder.IsRecording;
     }
 
-    private void CaptureCountInDisplay(Tick start, int bars)
-    {
-        var sequence = Project.Sequence;
-        var signature = sequence.MeterMap.SignatureAt(start);
-        _countInDisplayBeatCount = signature.Numerator;
-        _countInDisplayBars = bars;
-        _countInDisplayTicksPerBeat = signature.TryGetTicksPerBeat(sequence.TempoMap.Ppqn, out var beatTicks)
-            ? beatTicks.Value
-            : sequence.TempoMap.Ppqn.TicksPerQuarterNote;
-        var tempo = sequence.TempoMap.TempoAt(start);
-        var beatLengthTicks = (long)tempo.MicrosecondsPerQuarterNote * 10 * _countInDisplayTicksPerBeat
-            / sequence.TempoMap.Ppqn.TicksPerQuarterNote;
-        _countInDisplayBeatLength = TimeSpan.FromTicks(beatLengthTicks);
-    }
+    private void CaptureCountInDisplay(CountIn countIn) => Volatile.Write(ref _countInDisplay, countIn);
 
     /// <summary>Arms <paramref name="track"/> for recording, or disarms it if it is armed.</summary>
     public void ToggleArm(TrackViewModel track)

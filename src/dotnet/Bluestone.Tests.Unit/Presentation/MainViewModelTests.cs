@@ -1,4 +1,5 @@
 using Bluestone.Application.Editing;
+using Bluestone.Application.Engine;
 using Bluestone.Application.Sessions;
 using Bluestone.Application.Status;
 using Bluestone.Domain.Devices;
@@ -7,6 +8,7 @@ using Bluestone.Domain.Projects;
 using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
+using Bluestone.Engine.Protocol;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Files;
 using Bluestone.Midi.Timing;
@@ -458,6 +460,70 @@ public sealed class MainViewModelTests : IAsyncLifetime
         Assert.True(_vm.IsCountingIn);
         Assert.Equal("1.2.240", _vm.PositionText);
         Assert.Equal(0, _vm.PlayheadTick);
+    }
+
+    [Fact]
+    public async Task RecordAfterEngineReadiness_UsesTempoAndMeterAvailableAfterTheWait()
+    {
+        using var endpoints = new EndpointDirectory([]);
+        var session = new ProjectSession();
+        session.Execute(ProjectCommands.AddTrack(Track.Create("Keys", TrackRole.Instrument)));
+        var supervisor = new EngineSupervisor(new EngineSupervisorOptions(), new ActivityLog());
+        var planDirectory = Path.Combine(Path.GetTempPath(), $"bluestone-count-in-{Guid.NewGuid():N}");
+        var engine = new EnginePlayback(supervisor, new EnginePlaybackOptions { PlanDirectory = planDirectory });
+        var playback = new PlaybackController(session, endpoints, ProfileCatalog.Empty, engine, startLiveThread: false);
+        var vm = new MainViewModel(session, playback, endpoints, new FakeUi(), new ImmediateDispatcher());
+
+        try
+        {
+            await vm.InitializeAsync();
+            vm.Select(Assert.Single(vm.Tracks));
+            vm.IsCountInEnabled = true;
+            vm.CountInBars = 2;
+            vm.CountToDownbeat = true;
+
+            var record = vm.RecordCommand.ExecuteAsync(null);
+            Assert.False(record.IsCompleted);
+
+            vm.CommitTempo("60");
+            vm.CommitMeter("3/8");
+            Assert.Equal(60, session.Project.Sequence.TempoMap.TempoAt(Tick.Zero).BeatsPerMinute);
+            Assert.Equal(new TimeSignature(3, 8), session.Project.Sequence.MeterMap.SignatureAt(Tick.Zero));
+
+            var link = new RecordingEngineLink();
+            ((IEngineClient)engine).Connected(link, restarted: false);
+            await record;
+
+            var play = Assert.Single(link.Sent.OfType<TransportPlay>());
+            Assert.NotNull(play.CountIn);
+            Assert.Equal(TimeSpan.FromSeconds(3).Ticks, play.CountIn.Duration);
+            Assert.Equal(6, play.CountIn.Clicks.Length);
+
+            var countInUntil = engine.Clock.Now + TimeSpan.FromSeconds(1.9);
+            ((IEngineClient)engine).Received(link, new TransportStatus(
+                true,
+                0,
+                0,
+                countInUntil.Ticks,
+                default,
+                default,
+                play.Sequence));
+            vm.OnFrame();
+
+            Assert.True(vm.IsCountingIn);
+            Assert.Equal(3, vm.TransportBeatCount);
+            Assert.StartsWith("2.", vm.PositionText);
+        }
+        finally
+        {
+            await vm.DisposeAsync();
+            engine.Dispose();
+            await supervisor.DisposeAsync();
+            if (Directory.Exists(planDirectory))
+            {
+                Directory.Delete(planDirectory, recursive: true);
+            }
+        }
     }
 
     [Theory]
@@ -1594,5 +1660,16 @@ public sealed class MainViewModelTests : IAsyncLifetime
         }
 
         public Task<UnsavedChangesChoice> AskToSaveChangesAsync(string projectName) => Task.FromResult(SaveChoice);
+    }
+
+    private sealed class RecordingEngineLink : IEngineLink
+    {
+        public List<EngineMessage> Sent { get; } = [];
+
+        public bool Send(EngineMessage message)
+        {
+            Sent.Add(message);
+            return true;
+        }
     }
 }
