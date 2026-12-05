@@ -11,8 +11,8 @@ Platform support tiers and their engineering obligations are defined in [docs/pl
 Track work in GitHub issues. Before starting non-Direct work (a feature, a bug, an investigation), search for an
 existing issue (`gh issue list --state all --search "<terms>"`) and amend it, or create one with the right labels and
 milestone. Record research findings, user-confirmed decisions, and progress there as comments or body updates, and
-keep its state current: link the PR with `Fixes #<n>` so the merge closes it, and close or reopen it when the work's
-status changes. Issues hold the history (research, decisions and their reasons, test results, progress); the
+keep its state current: link the PR with `Fixes #<n>` when the merge completes the issue, or `Refs #<n>` when work
+remains that has no follow-up issue of its own, and close or reopen it when the work's status changes. Issues hold the history (research, decisions and their reasons, test results, progress); the
 repository docs hold only live reference (how the system works now, ADRs, guides). Sabrina's charter
 (`.github/agents/sabrina.agent.md`) defines the split.
 

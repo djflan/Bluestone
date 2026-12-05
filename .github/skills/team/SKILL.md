@@ -60,7 +60,8 @@ Then read the mode's playbook and follow it exactly:
   `code-review` agent type for reviewers.
 - **GitHub issue:** every non-Direct run (build, triage, and council when it decides something) has a tracking issue.
   Lucas searches for one first and amends it, or creates one, before staffing. He posts research, the user's decisions,
-  and progress there, keeps its checklist and state current, and links the PR with `Fixes #<n>`. Triage offers to
+  and progress there, keeps its checklist and state current, and links the PR with `Fixes #<n>` (or `Refs #<n>` while unticked work
+  remains without its own follow-up issue). Triage offers to
   post the plan on the issue, and creates the issue when none exists. What belongs in the issue rather than in docs:
   Sabrina's charter, "Issues or docs".
 - **Run log:** keep one at `<session folder>/files/team/<YYYYMMDD-HHMM>-<slug>.md` for non-Direct work. Direct needs
