@@ -975,7 +975,8 @@ impl Instance for Vst3Instance {
             self.processor.setProcessing(1);
             let mut adapter =
                 ChannelAdapter::new(max_frames as usize, inputs.clone(), outputs.clone())
-                    .with_sidechain_bus(self.first_aux_input(audio_in));
+                    .with_sidechain_bus(self.first_aux_input(audio_in))
+                    .without_main_input(input_channels);
             let mut input_buses = Vec::with_capacity(inputs.len());
             let mut offset = 0;
             for &count in &inputs {
@@ -1057,6 +1058,10 @@ impl Instance for Vst3Instance {
             .ok()
             .and_then(|a| a.as_ref().map(|a| a.adapter.sidechain_channels()))
             .unwrap_or(0)
+    }
+
+    fn produces_events(&self) -> bool {
+        self.bus_counts().3 > 0
     }
 
     fn save_state(&self) -> Result<Vec<u8>, String> {

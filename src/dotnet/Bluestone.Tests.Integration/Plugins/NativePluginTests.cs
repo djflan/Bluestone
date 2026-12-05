@@ -46,6 +46,9 @@ public sealed class NativePluginTests
         Assert.Equal(PluginKind.Instrument, plugins["Test Sine"].Kind);
         Assert.Equal(PluginKind.MidiEffect, plugins["Test Transpose"].Kind);
         Assert.Equal(PluginKind.AudioEffect, plugins["Test Key"].Kind);
+        Assert.Equal(PluginKind.Instrument, plugins["Test Echo"].Kind);
+        Assert.Equal(PluginKind.AudioEffect, plugins["Test Trigger"].Kind);
+        Assert.Equal(PluginKind.Instrument, plugins["Test Carrier"].Kind);
         Assert.All(plugins.Values, p => Assert.Equal(format, p.Format));
         Assert.All(plugins.Values, p => Assert.Equal("BluestoneTestPlugins", p.ModuleId));
         Assert.All(plugins.Values, p => Assert.Equal("Bluestone", p.Vendor));
@@ -86,6 +89,98 @@ public sealed class NativePluginTests
         var silent = key.ProcessBlock(Frames, input, output, default, events, new TransportState(position, 120, true));
         Assert.Equal(ProcessOutcome.Processed, silent.Outcome);
         Assert.Equal(ProcessOutcome.Processed, key.ProcessBlock(Frames, input, output, default, events, new TransportState(position + Frames, 120, true)).Outcome);
+        Assert.All(output, s => Assert.Equal(0f, s));
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task EachPlugin_ReportsWhetherItDeclaresAnEventOutput(string format)
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await ScanAsync(host, format);
+
+        async Task<bool> ProducesEvents(string name, int inputs, int outputs) =>
+            (await host.CreateRunningAsync(Request(plugins[name], format, inputs, outputs))).PluginProducesEvents;
+
+        Assert.True(await ProducesEvents("Test Echo", 0, 2), "an instrument with an event output");
+        Assert.True(await ProducesEvents("Test Trigger", 2, 2), "an audio effect with an event output");
+        Assert.True(await ProducesEvents("Test Transpose", 0, 0), "a MIDI effect");
+        Assert.False(await ProducesEvents("Test Sine", 0, 2), "an instrument without an event output");
+        Assert.False(await ProducesEvents("Test Carrier", 0, 2), "an instrument with an audio input and no event output");
+        Assert.False(await ProducesEvents("Test Gain", 2, 2), "an audio effect without an event output");
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task AnInstrumentWithAnEventOutput_PutsOutItsOwnNotes(string format)
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await ScanAsync(host, format);
+        var echo = await host.CreateRunningAsync(Request(plugins["Test Echo"], format, 0, 2));
+        var driver = new BlockDriver(echo, Frames);
+
+        driver.Process([PluginEvent.NoteOn(0, 2, 60, 100), PluginEvent.NoteOff(10, 2, 60)]);
+        driver.Process();
+
+        Assert.Equal(ProcessOutcome.Processed, driver.LastOutcome.Outcome);
+        Assert.Equal([PluginEvent.NoteOn(0, 2, 72, 100), PluginEvent.NoteOff(10, 2, 72)], driver.OutputEvents.ToArray());
+        Assert.Contains(driver.Output, s => s != 0f);
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task AnAudioEffectWithAnEventOutput_TurnsItsInputIntoNotes_AndPassesTheAudio(string format)
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await ScanAsync(host, format);
+        var trigger = await host.CreateRunningAsync(Request(plugins["Test Trigger"], format, 2, 2));
+        var driver = new BlockDriver(trigger, Frames);
+        foreach (var channel in new[] { 0, 1 })
+        {
+            driver.Input.AsSpan((channel * Frames) + 20, 20).Fill(0.8f);
+        }
+
+        Assert.Equal(ProcessOutcome.Priming, driver.Process().Outcome);
+        Assert.Equal(ProcessOutcome.Processed, driver.Process().Outcome);
+
+        Assert.Equal([PluginEvent.NoteOn(20, 0, 60, 100), PluginEvent.NoteOff(40, 0, 60)], driver.OutputEvents.ToArray());
+        Assert.Equal(driver.Input, driver.Output);
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task AnInstrumentWithAnAudioInput_HearsTheSidechain_AndOneWithoutReportsNone(string format)
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await ScanAsync(host, format);
+        var carrier = await host.CreateRunningAsync(Request(plugins["Test Carrier"], format, 0, 2) with { SidechainChannels = 2 });
+        var sine = await host.CreateRunningAsync(Request(plugins["Test Sine"], format, 0, 2) with { SidechainChannels = 2 });
+
+        Assert.Equal(2, carrier.PluginSidechainChannels);
+        Assert.Equal(0, sine.PluginSidechainChannels);
+
+        // Test Carrier puts out its (only) audio input bus, which the host feeds from the sidechain.
+        var sidechain = new float[2 * Frames];
+        var output = new float[2 * Frames];
+        var events = new PluginEvent[16];
+        sidechain.AsSpan(0, Frames).Fill(0.75f);
+        sidechain.AsSpan(Frames).Fill(-0.5f);
+        var position = 0L;
+        BlockOutcome Process(float[]? side)
+        {
+            var outcome = carrier.ProcessBlock(Frames, default, output, default, events, new TransportState(position, 120, true), side);
+            position += Frames;
+            return outcome;
+        }
+
+        Assert.Equal(ProcessOutcome.Priming, Process(sidechain).Outcome);
+        Assert.Equal(ProcessOutcome.Processed, Process(sidechain).Outcome);
+        Assert.All(output.AsSpan(0, Frames).ToArray(), s => Assert.Equal(0.75f, s));
+        Assert.All(output.AsSpan(Frames).ToArray(), s => Assert.Equal(-0.5f, s));
+
+        // Without a sidechain, the instrument's input bus hears silence.
+        Assert.Equal(ProcessOutcome.Processed, Process(null).Outcome);
+        Assert.Equal(ProcessOutcome.Processed, Process(null).Outcome);
         Assert.All(output, s => Assert.Equal(0f, s));
     }
 

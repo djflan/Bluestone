@@ -442,7 +442,7 @@ public sealed class PluginHostManager : IAsyncDisposable
                 table.SetAll(values.Values);
             }
 
-            if (!instance.Attach(new ActiveLink(worker, exchange), created.LatencyFrames, created.StateRestoreError, created.SidechainChannels))
+            if (!instance.Attach(new ActiveLink(worker, exchange), created.LatencyFrames, created.StateRestoreError, created.SidechainChannels, created.ProducesEvents))
             {
                 throw new OperationCanceledException("The instance was unloaded while starting.");
             }

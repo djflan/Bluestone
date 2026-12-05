@@ -53,7 +53,9 @@ pub struct BphProcess {
     pub position: i64,
     pub tempo: f64,
     pub playing: u32,
-    /// Channels in `sidechain` (0 for none): audio for the plugin's first auxiliary input bus (ABI version 3).
+    /// Channels in `sidechain` (0 for none): audio for the plugin's first auxiliary input bus (ABI version 3), or for
+    /// its first audio input bus, main or auxiliary, when the instance was activated without a main input (an
+    /// instrument; ABI version 5).
     pub sidechain_channels: u32,
     /// Planar float32 like `input`, `sidechain_channels` channels of `frames`; may be null when there are none.
     pub sidechain: *const f32,
@@ -191,8 +193,12 @@ pub trait Instance {
     ) -> Result<(), String>;
     fn process(&self, block: &mut BphProcess) -> bool;
     fn latency(&self) -> u32;
-    /// The channels of the plugin's sidechain (first auxiliary input bus) once activated; 0 when it has none.
+    /// The channels of the plugin's sidechain once activated; 0 when it has none. The sidechain is the first auxiliary
+    /// input bus, or the first audio input bus of any kind when activated without a main input (an instrument).
     fn sidechain_channels(&self) -> u32;
+    /// Whether the plugin declares an event (note or MIDI) output: a CLAP output note port or a VST 3 event output bus.
+    /// The host treats such a plugin's output events as replacing the events it was given. Main thread.
+    fn produces_events(&self) -> bool;
     fn save_state(&self) -> Result<Vec<u8>, String>;
     fn load_state(&self, data: &[u8]) -> Result<(), String>;
     fn idle(&self, notifications: &mut Vec<BphNotification>);
@@ -287,7 +293,8 @@ pub struct ChannelAdapter {
     output_scratch: Vec<f32>,
     pub input_pointers: Vec<*mut f32>,
     pub output_pointers: Vec<*mut f32>,
-    /// The input bus that takes the host's sidechain: by default the second bus, if there is one.
+    /// The input bus that takes the host's sidechain: by default the second bus, if there is one; the first bus when
+    /// the host has no main input for the plugin (see [`ChannelAdapter::without_main_input`]).
     sidechain_bus: Option<usize>,
 }
 
@@ -316,6 +323,15 @@ impl ChannelAdapter {
     /// have more than one main input bus); `None` for none.
     pub fn with_sidechain_bus(mut self, bus: Option<usize>) -> Self {
         self.sidechain_bus = bus.filter(|&b| b > 0 && b < self.input_buses.len());
+        self
+    }
+
+    /// When the host gives the plugin no main input (`host_input_channels` is 0, as for an instrument), its first
+    /// audio input bus, main or auxiliary, takes the host's sidechain instead; otherwise nothing changes.
+    pub fn without_main_input(mut self, host_input_channels: u32) -> Self {
+        if host_input_channels == 0 && !self.input_buses.is_empty() {
+            self.sidechain_bus = Some(0);
+        }
         self
     }
 
@@ -592,6 +608,36 @@ mod sidechain_tests {
 
         // No auxiliary bus at all: nothing is a sidechain.
         let none = ChannelAdapter::new(2, vec![2, 2], vec![2]).with_sidechain_bus(None);
+        assert_eq!(none.sidechain_channels(), 0);
+    }
+
+    #[test]
+    fn without_a_main_input_the_first_input_bus_main_or_auxiliary_gets_the_sidechain() {
+        let sidechain = [3.0f32, 3.0, 4.0, 4.0];
+        // An instrument: the host sends no main input, and the plugin's first input bus (here a main one, with an
+        // auxiliary bus after it) takes the sidechain; the later bus hears silence.
+        let mut adapter = ChannelAdapter::new(2, vec![2, 2], vec![2])
+            .with_sidechain_bus(Some(1))
+            .without_main_input(0);
+        assert_eq!(adapter.sidechain_channels(), 2);
+        let mut instrument = block(&[], &sidechain, 2, 2);
+        instrument.input_channels = 0;
+        instrument.input = std::ptr::null();
+        adapter.prepare_inputs(&instrument);
+        let read = |pointer: *mut f32| unsafe { *pointer };
+        assert_eq!(read(adapter.input_pointers[0]), 3.0);
+        assert_eq!(read(adapter.input_pointers[1]), 4.0);
+        assert_eq!(read(adapter.input_pointers[2]), 0.0);
+        assert_eq!(read(adapter.input_pointers[3]), 0.0);
+
+        // A mono-only auxiliary first bus reports its own width.
+        let aux_only = ChannelAdapter::new(2, vec![1], vec![2]).without_main_input(0);
+        assert_eq!(aux_only.sidechain_channels(), 1);
+
+        // With a main input nothing changes, and a plugin without input buses has no sidechain.
+        let effect = ChannelAdapter::new(2, vec![2, 2], vec![2]).without_main_input(2);
+        assert_eq!(effect.sidechain_bus, Some(1));
+        let none = ChannelAdapter::new(2, vec![], vec![2]).without_main_input(0);
         assert_eq!(none.sidechain_channels(), 0);
     }
 }

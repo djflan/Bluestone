@@ -20,6 +20,12 @@ internal interface IHostedPlugin
     /// <summary>The channels of the plugin's sidechain (its first auxiliary input bus) once prepared; 0 when it has none.</summary>
     int SidechainChannels => 0;
 
+    /// <summary>
+    /// Whether the plugin declares an event output (a CLAP output note port, a VST 3 event output bus, a reference
+    /// plugin that emits events); its output events then replace the events it was given downstream.
+    /// </summary>
+    bool ProducesEvents => false;
+
     /// <summary>Configures processing. Throws <see cref="NotSupportedException"/> for a channel layout the plugin cannot run.</summary>
     void Prepare(double sampleRate, int maxFrames, int inputChannels, int outputChannels);
 

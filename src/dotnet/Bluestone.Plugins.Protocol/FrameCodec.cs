@@ -172,6 +172,7 @@ public static class FrameCodec
                 w.WriteUInt32(m.Generation);
                 w.WriteOptionalString(m.StateRestoreError);
                 w.WriteInt32(m.SidechainChannels);
+                w.WriteBool(m.ProducesEvents);
                 break;
             case DestroyInstance m:
                 w.WriteGuid(m.InstanceId.Value);
@@ -383,7 +384,8 @@ public static class FrameCodec
                     var generation = ReadGeneration(ref r);
                     var error = r.ReadOptionalString();
                     var sidechain = r.ReadInt32InRange(0, ProtocolLimits.MaxChannels, "Sidechain channels");
-                    return new InstanceCreated(id, latency, parameters.MoveToImmutable(), path, generation, error) { SidechainChannels = sidechain };
+                    var producesEvents = r.ReadBool();
+                    return new InstanceCreated(id, latency, parameters.MoveToImmutable(), path, generation, error) { SidechainChannels = sidechain, ProducesEvents = producesEvents };
                 }
 
             case MessageType.DestroyInstance:

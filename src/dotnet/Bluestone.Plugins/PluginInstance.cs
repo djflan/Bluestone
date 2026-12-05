@@ -145,6 +145,12 @@ public sealed class PluginInstance : IPluginProcessor
     /// <summary>The channels of the plugin's sidechain (its first auxiliary input bus) while running; 0 when it has none.</summary>
     public int PluginSidechainChannels { get; private set; }
 
+    /// <summary>
+    /// Whether the plugin declares an event output (a CLAP output note port, a VST 3 event output bus) while running:
+    /// its output events then replace the events it was given downstream. False until the instance first ran.
+    /// </summary>
+    public bool PluginProducesEvents { get; private set; }
+
     public int PipelineDepth { get; }
 
     /// <summary>Total latency to compensate: plugin latency plus (depth - 1) blocks of <see cref="PluginInstanceRequest.MaxBlockFrames"/>.</summary>
@@ -610,7 +616,7 @@ public sealed class PluginInstance : IPluginProcessor
     }
 
     /// <summary>Connects the running worker; Starting or Restarting to Running.</summary>
-    internal bool Attach(ActiveLink link, int pluginLatency, string? stateRestoreError, int sidechainChannels = 0)
+    internal bool Attach(ActiveLink link, int pluginLatency, string? stateRestoreError, int sidechainChannels = 0, bool producesEvents = false)
     {
         lock (_statusGate)
         {
@@ -621,6 +627,7 @@ public sealed class PluginInstance : IPluginProcessor
 
             PluginLatencyFrames = pluginLatency;
             PluginSidechainChannels = sidechainChannels;
+            PluginProducesEvents = producesEvents;
             LastStateRestoreError = stateRestoreError;
             _editorOpen = false;
             Interlocked.Exchange(ref _editorGeneration, 0);

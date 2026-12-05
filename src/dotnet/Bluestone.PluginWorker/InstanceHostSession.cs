@@ -285,7 +285,7 @@ internal sealed class InstanceHostSession(
             });
         }
 
-        return new InstanceCreated(request.InstanceId, plugin.LatencyFrames, plugin.Parameters, exchange.Path, request.Generation, stateError) { SidechainChannels = plugin.SidechainChannels };
+        return new InstanceCreated(request.InstanceId, plugin.LatencyFrames, plugin.Parameters, exchange.Path, request.Generation, stateError) { SidechainChannels = plugin.SidechainChannels, ProducesEvents = plugin.ProducesEvents };
     }
 
     private void DrainNotifications(HostedInstance instance) =>

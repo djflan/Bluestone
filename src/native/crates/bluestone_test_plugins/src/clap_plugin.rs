@@ -43,6 +43,19 @@ static KEY_FEATURES: Pointers<3> = Pointers([
     std::ptr::null(),
 ]);
 
+static ECHO_FEATURES: Pointers<3> = Pointers([
+    c"instrument".as_ptr(),
+    c"synthesizer".as_ptr(),
+    std::ptr::null(),
+]);
+static TRIGGER_FEATURES: Pointers<3> = Pointers([
+    c"audio-effect".as_ptr(),
+    c"analyzer".as_ptr(),
+    std::ptr::null(),
+]);
+static CARRIER_FEATURES: Pointers<3> =
+    Pointers([c"instrument".as_ptr(), c"stereo".as_ptr(), std::ptr::null()]);
+
 const fn descriptor(
     id: &'static CStr,
     name: &'static CStr,
@@ -62,7 +75,7 @@ const fn descriptor(
     }
 }
 
-static DESCRIPTORS: [clap_plugin_descriptor; 4] = [
+static DESCRIPTORS: [clap_plugin_descriptor; Kind::ALL.len()] = [
     descriptor(
         c"com.bluestone.test.gain",
         c"Test Gain",
@@ -82,6 +95,21 @@ static DESCRIPTORS: [clap_plugin_descriptor; 4] = [
         c"com.bluestone.test.key",
         c"Test Key",
         KEY_FEATURES.0.as_ptr(),
+    ),
+    descriptor(
+        c"com.bluestone.test.echo",
+        c"Test Echo",
+        ECHO_FEATURES.0.as_ptr(),
+    ),
+    descriptor(
+        c"com.bluestone.test.trigger",
+        c"Test Trigger",
+        TRIGGER_FEATURES.0.as_ptr(),
+    ),
+    descriptor(
+        c"com.bluestone.test.carrier",
+        c"Test Carrier",
+        CARRIER_FEATURES.0.as_ptr(),
     ),
 ];
 
@@ -473,7 +501,8 @@ unsafe extern "C" fn audio_ports_get(
     }
     // SAFETY: checked non-null.
     let info = unsafe { &mut *info };
-    let sidechain = is_input && index == 1;
+    // SAFETY: as in `this`.
+    let sidechain = is_input && unsafe { this(plugin) }.kind.auxiliary_input(index);
     info.id = index;
     copy(
         if sidechain {

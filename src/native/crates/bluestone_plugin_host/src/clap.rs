@@ -667,7 +667,8 @@ impl Instance for ClapInstance {
                 return Err("The plugin could not be activated.".into());
             }
         }
-        let mut adapter = ChannelAdapter::new(max_frames as usize, inputs.clone(), outputs.clone());
+        let mut adapter = ChannelAdapter::new(max_frames as usize, inputs.clone(), outputs.clone())
+            .without_main_input(input_channels);
         let buffers = |counts: &[usize], pointers: &mut Vec<*mut f32>| -> Vec<clap_audio_buffer> {
             let mut offset = 0;
             counts
@@ -877,6 +878,17 @@ impl Instance for ClapInstance {
             .ok()
             .and_then(|a| a.as_ref().map(|a| a.adapter.sidechain_channels()))
             .unwrap_or(0)
+    }
+
+    fn produces_events(&self) -> bool {
+        // SAFETY: the plugin's note-ports extension, on the main thread.
+        unsafe {
+            self.ext
+                .note_ports
+                .as_ref()
+                .and_then(|ports| ports.count)
+                .is_some_and(|count| count(self.plugin, false) > 0)
+        }
     }
 
     fn latency(&self) -> u32 {
