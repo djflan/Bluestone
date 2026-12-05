@@ -613,4 +613,117 @@ public sealed class EditorKeyForwardingTests
         keyboard.ToggleCommand.Execute(null);
         Assert.False(keyboard.IsEnabled);
     });
+
+    [Fact]
+    public Task PolledCapsLock_FollowsTheStateWithoutKeyEvents_AndDoesNotReadAgainWhenUnchanged() => HeadlessApp.RunAsync(async () =>
+    {
+        using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(provider);
+        var caps = false;
+        var reads = 0;
+        uint time = 0;
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: keyboard, capsLockReader: () => { reads++; return caps; }, inputTimestampReader: () => ++time, pollCapsLock: true, isActive: () => true);
+        Assert.False(keyboard.IsEnabled);
+
+        var changes = 0;
+        keyboard.PropertyChanged += (_, e) => changes += e.PropertyName == nameof(ComputerKeyboardViewModel.IsEnabled) ? 1 : 0;
+
+        app.Window.PollCapsLockState();
+        Assert.False(keyboard.IsEnabled);
+        Assert.Equal(0, changes);
+
+        caps = true;
+        app.Window.PollCapsLockState();
+        Assert.True(keyboard.IsEnabled);
+        app.Window.PollCapsLockState();
+        Assert.Equal(1, changes);
+
+        caps = false;
+        app.Window.PollCapsLockState();
+        Assert.False(keyboard.IsEnabled);
+        Assert.Equal(2, changes);
+
+        var before = reads;
+        app.Window.PollCapsLockState();
+        Assert.Equal(before + 1, reads);
+    });
+
+    [Fact]
+    public Task PolledCapsLock_IsOffOutsideMacOS() => HeadlessApp.RunAsync(async () =>
+    {
+        using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(provider);
+        var caps = false;
+        uint time = 0;
+        await using var app = await AppUnderTest.OpenAsync(keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => ++time);
+
+        caps = true;
+        app.Window.PollCapsLockState();
+        Assert.False(keyboard.IsEnabled);
+    });
+
+    [Fact]
+    public Task PolledCapsLock_DoesNotReadWhileTheWindowIsInactive() => HeadlessApp.RunAsync(async () =>
+    {
+        using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(provider);
+        var caps = false;
+        var active = false;
+        var reads = 0;
+        uint time = 0;
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: keyboard, capsLockReader: () => { reads++; return caps; }, inputTimestampReader: () => ++time,
+            pollCapsLock: true, isActive: () => active);
+
+        caps = true;
+        var before = reads;
+        app.Window.PollCapsLockState();
+        Assert.Equal(before, reads);
+        Assert.False(keyboard.IsEnabled);
+
+        active = true;
+        app.Window.PollCapsLockState();
+        Assert.True(keyboard.IsEnabled);
+    });
+
+    [Fact]
+    public Task PolledCapsLock_AfterAKeyEventObservedTheChange_DoesNotToggleAgain() => HeadlessApp.RunAsync(async () =>
+    {
+        using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(provider);
+        var caps = false;
+        uint time = 0;
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => ++time, pollCapsLock: true, isActive: () => true);
+
+        var changes = 0;
+        keyboard.PropertyChanged += (_, e) => changes += e.PropertyName == nameof(ComputerKeyboardViewModel.IsEnabled) ? 1 : 0;
+        caps = true;
+        app.Window.KeyPress(Key.CapsLock, RawInputModifiers.None, PhysicalKey.CapsLock, null);
+        app.Window.KeyRelease(Key.CapsLock, RawInputModifiers.None, PhysicalKey.CapsLock, null);
+        Assert.True(keyboard.IsEnabled);
+
+        app.Window.PollCapsLockState();
+        Assert.True(keyboard.IsEnabled);
+        Assert.Equal(1, changes);
+    });
+
+    [Fact]
+    public Task PolledCapsLock_RapidFlipsWithinOneClockTick_DoNotLatchAnAmbiguousTimestamp() => HeadlessApp.RunAsync(async () =>
+    {
+        using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(provider);
+        var caps = false;
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => 1000, pollCapsLock: true, isActive: () => true);
+
+        for (var i = 0; i < 4; i++)
+        {
+            caps = !caps;
+            app.Window.PollCapsLockState();
+            Assert.Equal(caps, keyboard.IsEnabled);
+            Assert.Equal(KeyboardTimelineResult.Applied, keyboard.TimelineStatus);
+        }
+    });
 }
