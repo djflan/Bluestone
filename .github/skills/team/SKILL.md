@@ -58,6 +58,11 @@ Then read the mode's playbook and follow it exactly:
 - **Dispatching a member:** use the member's custom agent type when the client exposes it; otherwise use a
   `general-purpose` agent with the handoff prompt (which points it at its charter). Never use the built-in
   `code-review` agent type for reviewers.
+- **GitHub issue:** every non-Direct run (build, triage, and council when it decides something) has a tracking issue.
+  Lucas searches for one first and amends it, or creates one, before staffing. He posts research, the user's decisions,
+  and progress there, keeps its checklist and state current, and links the PR with `Fixes #<n>`. Triage offers to
+  post the plan on the issue, and creates the issue when none exists. What belongs in the issue rather than in docs:
+  Sabrina's charter, "Issues or docs".
 - **Run log:** keep one at `<session folder>/files/team/<YYYYMMDD-HHMM>-<slug>.md` for non-Direct work. Direct needs
   only the one-line scope/estimate and final results. Never write a run log in the repository.
 - **Progress updates:** one short line per phase: who is working, on which model, and on what. Don't narrate
