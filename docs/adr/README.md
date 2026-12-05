@@ -33,23 +33,23 @@ Dated amendments retain the original decision text as history; read the affected
 | [0025](0025-out-of-process-plugin-hosting.md) | Plugins run out of process; isolation is crash isolation, not a sandbox | Accepted; amended by 0028, 0033, and 0034 |
 | [0026](0026-native-technology-policy.md) | Native technology policy: C# first, Rust where measurements or native interfaces demand it | Accepted; amended by 0033 and 0043 |
 | [0027](0027-project-format-4.md) | Project format 4 and the migration from per-track routes | Accepted; amends 0009 |
-| [0028](0028-plugin-midi-effects-at-plan-time.md) | Plugin MIDI effects run in their worker when the plan is compiled | Accepted; amends 0022 and 0025; amended by 0035 |
+| [0028](0028-plugin-midi-effects-at-plan-time.md) | Plugin MIDI effects run in their worker when the plan is compiled | Accepted; amends 0022 and 0025; amended by 0035 and 0056 |
 | [0029](0029-rename-to-bluestone.md) | The project is renamed Bluestone, with no compatibility for Cadence files | Accepted |
 | [0030](0030-group-tracks.md) | Group tracks: mute and solo reach members, membership routes, folding is saved | Accepted; amends 0021 and engineering-handoff decision 11 |
 | [0031](0031-hardware-parameter-automation.md) | Hardware parameter automation through profile parameter maps | Accepted; amends 0007 and 0024 |
 | [0032](0032-audio-engine.md) | Audio engine: cpal output in Rust, the render graph in C#, buffered by a ring, one transport | Accepted; amended by 0035, 0043, and 0049 |
 | [0033](0033-third-party-plugin-hosting.md) | Third-party plugins: VST 3 and CLAP through a Rust host in the worker | Accepted; amends 0025 and 0026 |
 | [0034](0034-plugin-hosting-modes.md) | Plugin hosting modes: how plugins share worker processes | Accepted; amends 0025 |
-| [0035](0035-live-input-and-delay-compensation.md) | Live input through every device, a live render-ahead queue, and plugin delay compensation | Accepted; amends 0028 and 0032; amended by 0043 |
+| [0035](0035-live-input-and-delay-compensation.md) | Live input through every device, a live render-ahead queue, and plugin delay compensation | Accepted; amends 0028 and 0032; amended by 0043, 0044, and 0056 |
 | [0036](0036-semantic-workspace-and-device-view.md) | A semantic workspace, Device Views as view instances, and local layout state | Accepted; amended by 0052 and 0053 |
-| [0037](0037-parallel-signal-bundle.md) | A device chain carries a parallel signal bundle | Accepted; amends 0022 |
+| [0037](0037-parallel-signal-bundle.md) | A device chain carries a parallel signal bundle | Accepted; amends 0022; amended by 0056 |
 | [0038](0038-daw-first-tracks-and-settings.md) | DAW-first tracks: hybrid by default, heard through explicit connections; Settings in the workspace's place | Accepted; amends 0021 and 0036; amended by 0041; Settings-hosting decision superseded by [0051](0051-settings-popover.md) |
 | [0039](0039-arranger-and-clip-loops.md) | Arranger and clip loops: ranges kept apart from looping, repeats produced at plan time | Accepted; amends 0009, 0020, and 0032 |
 | [0040](0040-floating-plugin-editor-windows.md) | Floating plugin editors: follow the selection, pin, and send keys to Bluestone | Accepted; amends 0025 and 0033; amended by 0048 |
 | [0041](0041-product-direction.md) | Bluestone is a device-centric production DAW with progressive routing | Accepted; amends the product and interaction direction of 0023 and 0038; ecosystem direction amended by 0042 |
 | [0042](0042-complete-studio-in-any-configuration.md) | Bluestone is a complete studio in any configuration | Accepted; amends the device-ecosystem direction of 0041 |
 | [0043](0043-timing-targets-and-measurement.md) | Timing targets, how they are measured, and how C# meets them | Accepted; amends 0012, 0026, 0032, and 0035 |
-| [0044](0044-engine-process.md) | A separate C# engine process for real-time work | Accepted; applies ADR 0043; amended 2026-11-24 (one compacting collection before Ready) |
+| [0044](0044-engine-process.md) | A separate C# engine process for real-time work | Accepted; applies ADR 0043; amended 2026-11-24 (one compacting collection before Ready); amended by 0056 |
 | [0045](0045-winmm-midi-input.md) | Windows MIDI input and WinMM endpoint polling | Accepted |
 | [0046](0046-windows-asio-audio-host.md) | ASIO audio host on Windows x64 | Accepted; amended by 0049 |
 | [0047](0047-windows-precise-wait-and-measurements.md) | Windows precise waits and native timing evidence | Accepted |
@@ -61,6 +61,7 @@ Dated amendments retain the original decision text as history; read the affected
 | [0053](0053-themes.md) | Themes: Slate Studio default | Accepted; amends 0036; theme name and file identity amended 2026-12-04 (no old-file migration) |
 | [0054](0054-f7-brand-identity.md) | F7 brand identity | Accepted |
 | [0055](0055-out-mini-strip-pre-post-fader-boundary.md) | The Device View Out marks the pre-/post-fader boundary | Accepted |
+| [0056](0056-plugin-event-output.md) | A plugin with an event output replaces the chain's events | Accepted; amends 0028, 0035, 0037, and 0044 |
 
 ## Template
 

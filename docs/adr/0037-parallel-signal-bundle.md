@@ -1,6 +1,7 @@
 # 0037. A device chain carries a parallel signal bundle
 
-- Status: Accepted; amends 0022 and 0023
+- Status: Accepted; amends 0022 and 0023; amended by [0056](0056-plugin-event-output.md) (a plugin with an event
+  output replaces the chain's events; plugin instruments get a sidechain)
 - Date: 2026-10-11
 
 ## Context

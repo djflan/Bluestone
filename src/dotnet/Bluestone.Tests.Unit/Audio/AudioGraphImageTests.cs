@@ -239,6 +239,7 @@ public sealed class AudioGraphImageTests : IDisposable
         var gain = builder.AddNode(new DescribedNode(DescribedNodeKind.Gain, Key(), "Receiver") { Gain = 0.5f });
         builder.Connect(clips, gain);
         builder.ConnectSidechain(synth, effect);
+        builder.ConnectEvents(synth, effect, 256);
         builder.ConnectToMaster(gain);
         builder.AddMeterPoint(Key(), []);
         builder.AddMeterPoint(Key(), [synth, clips]);

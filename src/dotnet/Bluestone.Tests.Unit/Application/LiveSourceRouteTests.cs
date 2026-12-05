@@ -1,0 +1,301 @@
+using Bluestone.Application.Live;
+using Bluestone.Audio;
+using Bluestone.Audio.Plugins;
+using Bluestone.Domain.Devices;
+using Bluestone.Domain.Projects;
+using Bluestone.Midi.Endpoints;
+using Bluestone.Plugins;
+using Bluestone.Plugins.Protocol;
+using Bluestone.Plugins.Protocol.Exchange;
+using Bluestone.Signal;
+
+namespace Bluestone.Tests.Unit.Application;
+
+/// <summary>
+/// ADR 0056: a live route from a run-time source into a plugin instrument, in process. What the source puts out reaches
+/// the instrument in the same block at its own frames, every class and every note-off included; the source owns its
+/// note-offs; and the route ends what it sounds whenever the source stops handing it blocks or the binding goes.
+/// </summary>
+public sealed class LiveSourceRouteTests
+{
+    private const int Block = 64;
+
+    [Fact]
+    public void SampleOffsets_ArriveUnchanged_AtSlowTempo_AndAHighRate()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.NoteOn(1, 0, 60, 100), PluginEvent.NoteOn(2, 0, 62, 100), PluginEvent.NoteOn(17, 0, 64, 100)];
+
+        var heard = rig.Play(sampleRate: 96_000, tempo: 60);
+
+        Assert.Equal([1, 2, 17], heard.Select(e => e.SampleOffset));
+    }
+
+    [Fact]
+    public void OverlappingAndStandaloneNoteOffs_AllReachTheInstrument()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100), PluginEvent.NoteOn(4, 0, 60, 100)];
+        rig.Play();
+        rig.Emitter.Next = [PluginEvent.NoteOff(1, 0, 60), PluginEvent.NoteOff(2, 0, 60), PluginEvent.NoteOff(3, 0, 61)];
+
+        var heard = rig.Play();
+
+        Assert.Equal([(60, 1), (60, 2), (61, 3)], heard.Select(e => ((int)e.Data1, e.SampleOffset)));
+        Assert.All(heard, e => Assert.Equal(PluginEventKind.NoteOff, e.Kind));
+    }
+
+    [Fact]
+    public void EveryClass_ReachesTheInstrument_SystemExclusiveIncluded()
+    {
+        var rig = new Rig();
+        Assert.True(PluginEvent.TryCreateSystemExclusive(9, [0xF0, 0x7D, 0x01, 0xF7], out var sysEx));
+        rig.Emitter.Next = [PluginEvent.ControlChange(1, 0, 7, 99), PluginEvent.ProgramChange(2, 0, 5), PluginEvent.PitchBend(3, 0, 9000), PluginEvent.ChannelPressure(4, 0, 30), PluginEvent.PolyPressure(5, 0, 60, 20), sysEx];
+
+        var heard = rig.Play();
+
+        Assert.Equal(
+            [PluginEventKind.ControlChange, PluginEventKind.ProgramChange, PluginEventKind.PitchBend, PluginEventKind.ChannelPressure, PluginEventKind.PolyPressure, PluginEventKind.SystemExclusive],
+            heard.Select(e => e.Kind));
+        Assert.Equal([0xF0, 0x7D, 0x01, 0xF7], heard[^1].SystemExclusiveData.ToArray());
+        Assert.Equal(9, heard[^1].SampleOffset);
+    }
+
+    [Fact]
+    public void AKeyHeldAcrossAStop_KeepsSounding_UntilTheSourceEndsIt()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play(songFrame: 0);
+
+        // The transport stops (and later jumps); the source still renders, and puts out nothing: nothing is released.
+        Assert.Empty(rig.Play(playing: false, songFrame: Block));
+        Assert.Empty(rig.Play(playing: false, songFrame: 10 * Block, jumped: true));
+
+        rig.Emitter.Next = [PluginEvent.NoteOff(3, 0, 60)];
+        var off = Assert.Single(rig.Play(playing: false, songFrame: 10 * Block));
+        Assert.Equal((PluginEventKind.NoteOff, 60, 3), (off.Kind, (int)off.Data1, off.SampleOffset));
+    }
+
+    [Fact]
+    public void ASourceThatStopsRendering_HasWhatTheRouteSoundsReleased()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100), PluginEvent.NoteOn(0, 0, 60, 100), PluginEvent.ControlChange(1, 0, 64, 127)];
+        rig.Play();
+
+        var released = rig.Play(renderSource: false);
+
+        Assert.Equal([(PluginEventKind.ControlChange, 64), (PluginEventKind.NoteOff, 60), (PluginEventKind.NoteOff, 60)], released.Select(e => (e.Kind, (int)e.Data1)));
+        Assert.Empty(rig.Play(renderSource: false));
+    }
+
+    [Fact]
+    public void ADetachedRoute_NeverPlaysWhatTheSourceQueued_AndReleasesWhatItSounds()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play();
+
+        // The source has handed the route its block (a note-on) when the route is retired, before the instrument renders.
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 72, 100)];
+        var context = Rig.Context(48_000, 120, true, Block, false);
+        rig.Source.Render(context, Rig.Silence(), Rig.Silence());
+        rig.Runner.Detach();
+        rig.Target.Render(context, Rig.Silence(), Rig.Silence());
+
+        var off = Assert.Single(rig.Sink.Blocks[^1]);
+        Assert.Equal((PluginEventKind.NoteOff, 60), (off.Kind, (int)off.Data1));
+        Assert.Empty(rig.Play());
+    }
+
+    [Fact]
+    public void ASustainedSourceThatFails_HasItsPedalAndNotesReleased()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.ControlChange(0, 2, 64, 127), PluginEvent.NoteOn(1, 2, 60, 100)];
+        rig.Play();
+
+        rig.Emitter.Fail = true;
+        var released = rig.Play();
+
+        Assert.Equal([(PluginEventKind.ControlChange, 64, 0), (PluginEventKind.NoteOff, 60, 0)], released.Select(e => (e.Kind, (int)e.Data1, (int)e.Data2)));
+        Assert.All(released, e => Assert.Equal(2, e.Channel));
+    }
+
+    [Fact]
+    public void AFullInstrumentBlock_DropsNoteOnsBeforeNoteOffs()
+    {
+        var rig = new Rig(targetCapacity: 4);
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play();
+
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 61, 100), PluginEvent.NoteOn(0, 0, 62, 100), PluginEvent.NoteOn(0, 0, 63, 100), PluginEvent.NoteOn(0, 0, 64, 100), PluginEvent.NoteOff(5, 0, 60)];
+        var heard = rig.Play();
+
+        Assert.Equal(4, heard.Count);
+        Assert.Contains(heard, e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 60);
+        Assert.True(rig.Runner.Dropped > 0);
+    }
+
+    [Fact]
+    public void ARouteThatWouldCloseALoop_SendsNothing_AndReleasesWhatItSounded()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play();
+
+        // The graph found the instrument's audio reaches the source: the route is refused, never delivered a block late.
+        rig.Target.LoopingSources = [rig.Source];
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 64, 100)];
+        var heard = rig.Play();
+
+        var off = Assert.Single(heard);
+        Assert.Equal((PluginEventKind.NoteOff, 60), (off.Kind, (int)off.Data1));
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 65, 100)];
+        Assert.Empty(rig.Play());
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void APluginEffectThatPutsOutEvents_WithNoInstanceToRun_PutsOutNothing_OthersPassThrough(bool producesEvents, bool heard)
+    {
+        // ADR 0056: its output replaces its input, so while it cannot run nothing of what it handles goes on (fail-silent).
+        var effect = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.arp"),
+            Name = "Arp",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = producesEvents ? SignalKinds.Events : SignalKinds.Audio,
+            Produces = producesEvents ? SignalKinds.Events : SignalKinds.Audio,
+            Handles = producesEvents ? Bluestone.Domain.Sequencing.EventClass.Transmitted : Bluestone.Domain.Sequencing.EventClass.None,
+        };
+        var device = DeviceInstance.Create(effect.ToReference());
+        var targetId = DeviceId.New();
+        var sink = new Sink(64);
+        var target = new PluginNode(sink, "Target", Block);
+        var context = new LiveContext(Project.CreateNew(), DeviceCatalog.BuiltIn.With(effect), new Dictionary<EndpointId, IMidiOutput>(), _ => null, new Dictionary<DeviceId, PluginNode> { [targetId] = target }, null!);
+        var runner = LiveRunner.Create(new LiveRoutePlan(default, [LiveRouteStage.Run(device)], LiveTargetKind.Software, null, targetId), context, new LiveLatencyMeter());
+        target.LiveSource = runner;
+
+        runner.Enqueue(Bluestone.Signal.Live.LiveEvent.NoteOn(0, 0, 60, 100), TimeSpan.Zero);
+        target.Render(Rig.Context(48_000, 120, false, 0, false), Rig.Silence(), Rig.Silence());
+
+        Assert.Equal(heard, sink.Blocks[^1].Any(e => e.Kind == PluginEventKind.NoteOn && e.Data1 == 60));
+    }
+
+    private sealed class Rig
+    {
+        public Rig(int targetCapacity = 64)
+        {
+            var sourceId = DeviceId.New();
+            var targetId = DeviceId.New();
+            Source = new PluginNode(Emitter, "Source", Block);
+            Sink = new Sink(targetCapacity);
+            Target = new PluginNode(Sink, "Target", Block);
+            var nodes = new Dictionary<DeviceId, PluginNode> { [sourceId] = Source, [targetId] = Target };
+            var context = new LiveContext(Project.CreateNew(), DeviceCatalog.BuiltIn, new Dictionary<EndpointId, IMidiOutput>(), _ => null, nodes, null!);
+            Runner = LiveRunner.Create(new LiveRoutePlan(default, [], LiveTargetKind.Software, null, targetId, sourceId), context, new LiveLatencyMeter());
+            Source.EventOutput.Add(Runner.SourceListener!);
+            Target.LiveSource = Runner;
+        }
+
+        public Emitter Emitter { get; } = new();
+
+        public Sink Sink { get; }
+
+        public PluginNode Source { get; }
+
+        public PluginNode Target { get; }
+
+        public LiveRunner Runner { get; }
+
+        public static AudioRenderContext Context(int sampleRate, double tempo, bool playing, long songFrame, bool jumped) =>
+            new(Block, sampleRate, playing, songFrame, jumped, tempo);
+
+        public static StereoBuffer Silence() => new(new float[Block], new float[Block]);
+
+        // One block: the source first (when it renders), then the instrument; what the instrument was given.
+        public List<PluginEvent> Play(int sampleRate = 48_000, double tempo = 120, bool playing = true, long songFrame = -1, bool jumped = false, bool renderSource = true)
+        {
+            var frame = songFrame >= 0 ? songFrame : Sink.Blocks.Count * Block;
+            var context = Context(sampleRate, tempo, playing, frame, jumped);
+            if (renderSource)
+            {
+                Source.Render(context, Silence(), Silence());
+            }
+
+            Target.Render(context, Silence(), Silence());
+            return Sink.Blocks[^1];
+        }
+    }
+
+    private sealed class Emitter : IPluginProcessor
+    {
+        public event EventHandler<NotificationKind>? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public PluginEvent[] Next { get; set; } = [];
+
+        public bool Fail { get; set; }
+
+        public int MaxBlockFrames => Block;
+
+        public int InputChannels => 0;
+
+        public int OutputChannels => 2;
+
+        public int SidechainChannels => 0;
+
+        public int EventCapacity => 64;
+
+        public int ReportedLatencyFrames => 0;
+
+        public BlockOutcome ProcessBlock(int frames, ReadOnlySpan<float> input, Span<float> output, ReadOnlySpan<PluginEvent> inputEvents, Span<PluginEvent> outputEvents, in TransportState transport, ReadOnlySpan<float> sidechain = default)
+        {
+            output.Clear();
+            Next.CopyTo(outputEvents);
+            var count = Next.Length;
+            Next = [];
+            return Fail ? new BlockOutcome(ProcessOutcome.PluginError, 0, false) : new BlockOutcome(ProcessOutcome.Processed, count, false);
+        }
+
+        public bool QueueParameterChange(uint parameterId, double normalizedValue, int sampleOffset) => true;
+    }
+
+    private sealed class Sink(int capacity) : IPluginProcessor
+    {
+        public event EventHandler<NotificationKind>? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public List<List<PluginEvent>> Blocks { get; } = [];
+
+        public int MaxBlockFrames => Block;
+
+        public int InputChannels => 0;
+
+        public int OutputChannels => 2;
+
+        public int SidechainChannels => 0;
+
+        public int EventCapacity => capacity;
+
+        public int ReportedLatencyFrames => 0;
+
+        public BlockOutcome ProcessBlock(int frames, ReadOnlySpan<float> input, Span<float> output, ReadOnlySpan<PluginEvent> inputEvents, Span<PluginEvent> outputEvents, in TransportState transport, ReadOnlySpan<float> sidechain = default)
+        {
+            output.Clear();
+            Blocks.Add([.. inputEvents.ToArray()]);
+            return new BlockOutcome(ProcessOutcome.Processed, 0, false);
+        }
+
+        public bool QueueParameterChange(uint parameterId, double normalizedValue, int sampleOffset) => true;
+    }
+}

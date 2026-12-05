@@ -9,11 +9,14 @@ use vst3::{Class, ComRef, ComWrapper, uid};
 
 use crate::{Core, Input, Kind, Output};
 
-const CLASS_IDS: [TUID; 4] = [
+const CLASS_IDS: [TUID; Kind::ALL.len()] = [
     uid(0x42535447, 0x41494E00, 0x8C1A0001, 0x0B1E5701),
     uid(0x42535453, 0x494E4500, 0x8C1A0002, 0x0B1E5702),
     uid(0x42535454, 0x52414E00, 0x8C1A0003, 0x0B1E5703),
     uid(0x4253544B, 0x45590000, 0x8C1A0004, 0x0B1E5704),
+    uid(0x42535445, 0x43484F00, 0x8C1A0005, 0x0B1E5705),
+    uid(0x42535454, 0x52494700, 0x8C1A0006, 0x0B1E5706),
+    uid(0x42535443, 0x41525200, 0x8C1A0007, 0x0B1E5707),
 ];
 
 const EVENT_NOTE_ON: u16 = Event_::EventTypes_::kNoteOnEvent as u16;
@@ -113,7 +116,9 @@ impl IComponentTrait for Plugin {
             return kInvalidArgument;
         }
         let audio = media_type == MediaTypes_::kAudio as MediaType;
-        let sidechain = audio && dir == BusDirections_::kInput as BusDirection && index == 1;
+        let sidechain = audio
+            && dir == BusDirections_::kInput as BusDirection
+            && self.kind.auxiliary_input(index as u32);
         // SAFETY: checked non-null.
         let bus = unsafe { &mut *bus };
         bus.mediaType = media_type;
@@ -265,7 +270,7 @@ impl IAudioProcessorTrait for Plugin {
         arrangement: *mut SpeakerArrangement,
     ) -> tresult {
         let input = dir == BusDirections_::kInput as BusDirection;
-        let sidechain = input && index == 1 && self.kind.audio_inputs() == 2;
+        let sidechain = input && index >= 0 && self.kind.auxiliary_input(index as u32);
         if !(index == 0 || sidechain) || arrangement.is_null() {
             return kInvalidArgument;
         }
@@ -636,10 +641,10 @@ impl IPluginFactory2Trait for Factory {
         copy_c(kind.name(), &mut info.name);
         info.classFlags = 0;
         copy_c(
-            if matches!(*kind, Kind::Gain | Kind::Key) {
-                "Fx"
-            } else {
+            if kind.is_instrument() || *kind == Kind::Transpose {
                 "Instrument"
+            } else {
+                "Fx"
             },
             &mut info.subCategories,
         );

@@ -28,6 +28,12 @@ public readonly record struct LiveBlock(long StartTick, long EndTick, int Frames
         return (int)Math.Clamp(offset, 0, Frames - 1);
     }
 
+    /// <summary>
+    /// The frame inside the block where <paramref name="e"/> falls: the frame it came from (<see cref="LiveEvent.Frame"/>)
+    /// when it has one, so a run-time source's event keeps its exact frame (ADR 0056), else the frame of its tick.
+    /// </summary>
+    public int OffsetOf(in LiveEvent e) => e.Frame is { } frame && Frames > 0 ? Math.Clamp(frame, 0, Frames - 1) : OffsetOf(e.Tick);
+
     /// <summary>The tick of a frame inside the block; frame 0 is the block's first tick.</summary>
     public long TickOf(int offset)
     {

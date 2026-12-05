@@ -10,6 +10,16 @@
 //!   other MIDI messages pass through unchanged.
 //! - **Test Key** (audio effect with a sidechain): a main input bus and an auxiliary (sidechain) input bus; Mix (id 0)
 //!   blends them, `main * (1 - Mix) + sidechain * Mix`, so at its default (1) the output is exactly the sidechain.
+//! - **Test Echo** (instrument with an event output): sounds like Test Sine (Level is id 0), and puts out every note it
+//!   receives an octave up (+12; notes pushed above 127 are dropped) on its event output.
+//! - **Test Trigger** (audio effect with an event output, audio-to-MIDI): passes its input through unchanged and has no
+//!   parameters. When channel 0 rises to |x| >= 0.5 it puts out a note-on for key 60 (channel 0, velocity 100/127)
+//!   at that sample; when it falls back below 0.5 the matching note-off.
+//! - **Test Carrier** (instrument with an audio input bus): one auxiliary audio input bus, a note input, and no
+//!   parameters; it puts out its input bus unchanged (silence without one), so a host's instrument sidechain feed shows.
+//!
+//! Test Sine, Test Carrier, Test Gain, and Test Key declare no event output; Test Transpose, Test Echo, and Test
+//! Trigger declare one (a CLAP output note port, a VST 3 event output bus).
 //!
 //! State is the parameter values: `BTPS`, a little-endian u16 version (1), a u16 count, then that many f64 values.
 
@@ -28,10 +38,21 @@ pub enum Kind {
     Sine,
     Transpose,
     Key,
+    Echo,
+    Trigger,
+    Carrier,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Gain, Kind::Sine, Kind::Transpose, Kind::Key];
+    pub const ALL: [Kind; 7] = [
+        Kind::Gain,
+        Kind::Sine,
+        Kind::Transpose,
+        Kind::Key,
+        Kind::Echo,
+        Kind::Trigger,
+        Kind::Carrier,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -39,6 +60,9 @@ impl Kind {
             Kind::Sine => "Test Sine",
             Kind::Transpose => "Test Transpose",
             Kind::Key => "Test Key",
+            Kind::Echo => "Test Echo",
+            Kind::Trigger => "Test Trigger",
+            Kind::Carrier => "Test Carrier",
         }
     }
 
@@ -56,7 +80,7 @@ impl Kind {
                     steps: 1,
                 },
             ],
-            Kind::Sine => &[ParameterSpec {
+            Kind::Sine | Kind::Echo => &[ParameterSpec {
                 name: "Level",
                 default: 0.5,
                 steps: 0,
@@ -71,16 +95,31 @@ impl Kind {
                 default: 1.0,
                 steps: 0,
             }],
+            Kind::Trigger | Kind::Carrier => &[],
         }
     }
 
-    /// Audio input buses: the main one, and for Test Key a sidechain after it.
+    /// Audio input buses: the main one, and for Test Key a sidechain after it; Test Carrier's only bus is auxiliary.
     pub fn audio_inputs(self) -> u32 {
         match self {
-            Kind::Gain => 1,
+            Kind::Gain | Kind::Trigger | Kind::Carrier => 1,
             Kind::Key => 2,
             _ => 0,
         }
+    }
+
+    /// Whether audio input bus `index` is auxiliary (a sidechain) rather than main.
+    pub fn auxiliary_input(self, index: u32) -> bool {
+        match self {
+            Kind::Key => index == 1,
+            Kind::Carrier => index == 0,
+            _ => false,
+        }
+    }
+
+    /// Whether the plugin is an instrument (its format category says so).
+    pub fn is_instrument(self) -> bool {
+        matches!(self, Kind::Sine | Kind::Echo | Kind::Carrier)
     }
 
     pub fn audio_outputs(self) -> u32 {
@@ -88,7 +127,7 @@ impl Kind {
     }
 
     pub fn event_inputs(self) -> u32 {
-        if matches!(self, Kind::Gain | Kind::Key) {
+        if matches!(self, Kind::Gain | Kind::Key | Kind::Trigger) {
             0
         } else {
             1
@@ -96,7 +135,11 @@ impl Kind {
     }
 
     pub fn event_outputs(self) -> u32 {
-        if self == Kind::Transpose { 1 } else { 0 }
+        if matches!(self, Kind::Transpose | Kind::Echo | Kind::Trigger) {
+            1
+        } else {
+            0
+        }
     }
 }
 
@@ -150,6 +193,8 @@ pub struct Core {
     sample_rate: f64,
     voices: [Voice; 8],
     sounding: Vec<i16>,
+    /// Test Trigger: whether its note is on.
+    gate: bool,
 }
 
 impl Core {
@@ -164,6 +209,7 @@ impl Core {
             sample_rate: 48_000.0,
             voices: [Voice::default(); 8],
             sounding: vec![NOT_SOUNDING; 16 * 128],
+            gate: false,
         }
     }
 
@@ -251,6 +297,31 @@ impl Core {
             self.handle(events[next].0, &events[next].1, emit);
             next += 1;
         }
+        if self.kind == Kind::Trigger {
+            self.trigger(frames, inputs, emit);
+        }
+    }
+
+    /// Test Trigger: a note-on for key 60 where channel 0 rises to |x| >= 0.5, its note-off where it falls below.
+    fn trigger(&mut self, frames: usize, inputs: &[&[f32]], emit: &mut dyn FnMut(u32, Output)) {
+        let Some(input) = inputs.first() else {
+            return;
+        };
+        for (i, sample) in input.iter().enumerate().take(frames) {
+            let loud = sample.abs() >= 0.5;
+            if loud != self.gate {
+                self.gate = loud;
+                emit(
+                    i as u32,
+                    Output::Note {
+                        on: loud,
+                        channel: 0,
+                        key: 60,
+                        velocity: if loud { 100.0 / 127.0 } else { 0.0 },
+                    },
+                );
+            }
+        }
     }
 
     fn handle(&mut self, offset: u32, input: &Input, emit: &mut dyn FnMut(u32, Output)) {
@@ -265,6 +336,20 @@ impl Core {
                 velocity,
             } => match self.kind {
                 Kind::Sine => self.sine_note(on, channel, key, velocity),
+                Kind::Echo => {
+                    self.sine_note(on, channel, key, velocity);
+                    if key <= 127 - 12 {
+                        emit(
+                            offset,
+                            Output::Note {
+                                on,
+                                channel,
+                                key: key + 12,
+                                velocity,
+                            },
+                        );
+                    }
+                }
                 Kind::Transpose => {
                     if let Some((on, key)) = self.transpose(on, channel, key) {
                         emit(
@@ -278,7 +363,7 @@ impl Core {
                         );
                     }
                 }
-                Kind::Gain | Kind::Key => {}
+                Kind::Gain | Kind::Key | Kind::Trigger | Kind::Carrier => {}
             },
             Input::Midi(bytes) => {
                 let status = bytes[0] & 0xF0;
@@ -301,6 +386,12 @@ impl Core {
                     Kind::Transpose => emit(offset, Output::Midi(bytes)),
                     Kind::Sine if is_note => {
                         self.sine_note(on, channel, bytes[1], bytes[2] as f32 / 127.0)
+                    }
+                    Kind::Echo if is_note => {
+                        self.sine_note(on, channel, bytes[1], bytes[2] as f32 / 127.0);
+                        if bytes[1] <= 127 - 12 {
+                            emit(offset, Output::Midi([bytes[0], bytes[1] + 12, bytes[2]]));
+                        }
                     }
                     _ => {}
                 }
@@ -369,6 +460,14 @@ impl Core {
                     }
                 }
             }
+            Kind::Trigger | Kind::Carrier => {
+                for (c, output) in outputs.iter_mut().enumerate() {
+                    let input = inputs.get(c).or(inputs.last());
+                    for (i, sample) in output.iter_mut().enumerate().take(end).skip(start) {
+                        *sample = input.map(|x| x[i]).unwrap_or(0.0);
+                    }
+                }
+            }
             Kind::Gain => {
                 let mut gain = (self.get(0).unwrap_or(0.5) * 2.0) as f32;
                 if self.get(1).unwrap_or(0.0) >= 0.5 {
@@ -381,7 +480,7 @@ impl Core {
                     }
                 }
             }
-            Kind::Sine => {
+            Kind::Sine | Kind::Echo => {
                 let level = self.get(0).unwrap_or(0.5);
                 for i in start..end {
                     let mut sample = 0.0;

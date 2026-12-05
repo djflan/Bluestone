@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Bluestone.Application.Live;
 using Bluestone.Application.Plugins;
 using Bluestone.Domain.Devices;
+using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
 using Bluestone.Engine.Protocol;
 using Bluestone.Midi.Endpoints;
@@ -10,6 +11,7 @@ using Bluestone.Midi.Wire;
 using Bluestone.Playback;
 using Bluestone.Plugins;
 using Bluestone.Signal;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Application.Engine;
 
@@ -475,7 +477,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         }
     }
 
-    // The engine runs routes through built-in live devices, forced channels, and plugin MIDI effects, to an output it
+    // The engine runs routes through built-in live devices, forced or mapped channels, and plugin MIDI effects, to an output it
     // reaches or into a plugin instrument of its audio graph (ADR 0044 steps 5 and 7).
     bool ILiveRemote.CanRun(LiveRoutePlan plan, IMidiOutput? output) =>
         plan.Target switch
@@ -484,12 +486,12 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
             LiveTargetKind.Software => plan.Instrument is not null,
             _ => false,
         }
-        && plan.Stages.All(s => s.Channel is not null || (s.Device is { } device
+        && plan.Stages.All(s => s.Channel is not null || s.Mapping is not null || (s.Device is { } device
             && (DeviceCatalog.BuiltIn.HasLiveProcessor(device.Definition.Id) || device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal))));
 
-    int ILiveRemote.Add(LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins)
+    int ILiveRemote.Add(LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins, Func<DeviceInstance, EventClass>? handles)
     {
-        var remote = new RemoteRoute(this, plan, output, ppqn, plugins);
+        var remote = new RemoteRoute(this, plan, output, ppqn, plugins, handles);
         lock (_gate)
         {
             remote.Id = ++_nextHandle;
@@ -595,13 +597,16 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
     }
 
     /// <summary>A live route the engine runs, as Bluestone planned it, with the plugin effects it watches.</summary>
-    private sealed class RemoteRoute(EnginePlayback owner, LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins)
+    private sealed class RemoteRoute(EnginePlayback owner, LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins, Func<DeviceInstance, EventClass>? handles)
     {
+        private static readonly ImmutableArray<int> Silent = [.. Enumerable.Repeat(-1, RouteStageSpec.MapLength)];
         private readonly List<PluginInstance> _watched = [];
 
         public int Id { get; set; }
 
-        // The route as the engine runs it. A plugin effect with no instance runs nowhere and is left out (it passes events through).
+        // The route as the engine runs it. A plugin effect with no instance runs nowhere: its output replaces its input
+        // (ADR 0056), so nothing it handles passes it, system exclusive included (a silent stage with its classes stands in
+        // for it).
         public SetRoute Spec()
         {
             var stages = new List<RouteStageSpec>();
@@ -611,6 +616,10 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                 {
                     stages.Add(new RouteStageSpec(string.Empty, channel.Index, []));
                 }
+                else if (stage.Mapping is { } mapping)
+                {
+                    stages.Add(new RouteStageSpec(string.Empty, -1, [], Map: [.. LiveMappingProcessor.Table(mapping)]));
+                }
                 else if (stage.Device is { } device && DeviceCatalog.BuiltIn.HasLiveProcessor(device.Definition.Id))
                 {
                     stages.Add(new RouteStageSpec(device.Definition.Id.Value, -1, [.. (DeviceCatalog.BuiltIn.Find(device.Definition.Id)?.Parameters ?? [])
@@ -618,13 +627,18 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                 }
                 else if (stage.Device is { } effect && plugins(effect.Id) is { } instance)
                 {
-                    stages.Add(new RouteStageSpec(string.Empty, -1, [], Effect(effect, instance)));
+                    stages.Add(new RouteStageSpec(string.Empty, -1, [], Effect(effect, instance), (int)(handles?.Invoke(effect) ?? EventClass.Transmitted)));
+                }
+                else if (stage.Device is { } unavailable)
+                {
+                    var classes = (int)(handles?.Invoke(unavailable) ?? EventClass.Transmitted);
+                    stages.Add(new RouteStageSpec(string.Empty, -1, [], Handles: classes == 0 ? (int)EventClass.Transmitted : classes, Map: Silent));
                 }
             }
 
             return plan.Target == LiveTargetKind.Software
-                ? new SetRoute(Id, plan.Track.Value, -1, ppqn.TicksPerQuarterNote, [.. stages], plan.Instrument!.Value.Value)
-                : new SetRoute(Id, plan.Track.Value, ((IEngineEndpoint)output!).Handle, ppqn.TicksPerQuarterNote, [.. stages]);
+                ? new SetRoute(Id, plan.Track.Value, -1, ppqn.TicksPerQuarterNote, [.. stages], plan.Instrument!.Value.Value, plan.Source?.Value)
+                : new SetRoute(Id, plan.Track.Value, ((IEngineEndpoint)output!).Handle, ppqn.TicksPerQuarterNote, [.. stages], Source: plan.Source?.Value);
         }
 
         public void Watch()

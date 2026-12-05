@@ -114,6 +114,9 @@ public enum DescribedStepKind : byte
 
     /// <summary>Strip <c>A</c> has no ordinary output route.</summary>
     UnrouteStrip = 12,
+
+    /// <summary>Node <c>A</c>'s output events reach node <c>B</c> (<see cref="AudioGraphBuilder.ConnectEvents"/>): no audio.</summary>
+    ConnectEvents = 13,
 }
 
 /// <summary>
@@ -196,6 +199,18 @@ public sealed class AudioGraphDescriptionBuilder
         CheckNode(from);
         CheckNode(to);
         _steps.Add(new(DescribedStepKind.ConnectSidechain, from, to));
+    }
+
+    /// <summary>
+    /// Node <paramref name="from"/>'s output events reach node <paramref name="to"/> (ADR 0056), <paramref name="delayFrames"/>
+    /// later (the latency of the plugin MIDI effects between them), kept in the step's <see cref="DescribedStep.Level"/>.
+    /// </summary>
+    public void ConnectEvents(int from, int to, int delayFrames = 0)
+    {
+        CheckNode(from);
+        CheckNode(to);
+        ArgumentOutOfRangeException.ThrowIfNegative(delayFrames);
+        _steps.Add(new(DescribedStepKind.ConnectEvents, from, to, delayFrames));
     }
 
     public void Monitor(int node)

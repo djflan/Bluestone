@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
+using Bluestone.Application.Live;
 using Bluestone.Application.Plugins;
 using Bluestone.Audio;
 using Bluestone.Audio.Clips;
@@ -251,6 +252,7 @@ public sealed class ProjectAudioGraph : IDisposable
         private readonly ImmutableHashSet<DeviceId> _monitored = owner.Monitored;
         private readonly ImmutableHashSet<DeviceId> _livePlayed = owner.LivePlayed;
         private readonly Dictionary<TrackId, int> _stripIndex = [];
+        private readonly Dictionary<DeviceId, int> _pluginNodes = [];
         private int? _masterInput;
         private ImmutableArray<SignalConnection> _audio = [];
 
@@ -331,6 +333,8 @@ public sealed class ProjectAudioGraph : IDisposable
                 // Master fader, so an empty Master Device View shows what arrives.
                 _builder.AddMasterBusMeterPoint(MasterInputJunctionOf(project.Id));
             }
+
+            ConnectEventSources();
 
             // Nodes of every device and track in the project are kept, even those this graph does not play.
             var retained = project.Chains.SelectMany(c => c.Devices).Select(d => d.Id.Value).Concat(project.Sequence.Tracks.Select(t => t.Id.Value));
@@ -437,6 +441,7 @@ public sealed class ProjectAudioGraph : IDisposable
                     if (NodeOf(device) is { } plugin)
                     {
                         var node = _builder.AddNode(plugin);
+                        _pluginNodes[device.Id] = node;
                         if (_monitored.Contains(device.Id))
                         {
                             _builder.Monitor(node);
@@ -631,6 +636,36 @@ public sealed class ProjectAudioGraph : IDisposable
         private string Resolve(string location) =>
             Path.IsPathRooted(location) || directory is null ? location : Path.GetFullPath(Path.Combine(directory, location));
 
+        // A run-time source's output reaches the plugin instruments its routes play (ADR 0056): the graph renders the source
+        // first, in the same block, and counts its latency on the way to the master.
+        private void ConnectEventSources()
+        {
+            // A source in a chain no audio path reached (a rack fed only by events) still plays its routes: its chain gets
+            // its nodes here, and so does any chain (and source) that folding brings in.
+            foreach (var chain in project.Chains.Where(c => !_chains.ContainsKey(c.Id)
+                && c.Devices.Any(d => LiveRoutePlan.IsRunTimeSource(d, devices) && FeedsAnInstrument(d.Id))))
+            {
+                Fold(chain);
+            }
+
+            foreach (var (device, source) in _pluginNodes)
+            {
+                foreach (var plan in LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null, _problems))
+                {
+                    if (plan.Target == LiveTargetKind.Software && plan.Instrument is { } instrument && _pluginNodes.TryGetValue(instrument, out var target))
+                    {
+                        // The plugin MIDI effects on the way (run at depth 1) add their own latency.
+                        var delay = plan.PluginStages.Sum(stage => owner._instances(stage) is { } effect ? effect.PluginLatencyFrames : 0);
+                        _builder.ConnectEvents(source, target, delay);
+                    }
+                }
+            }
+        }
+
+        // Whether a run-time source's output is played by a plugin instrument (ADR 0056): only then is it run at depth 1.
+        private bool FeedsAnInstrument(DeviceId device) =>
+            LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null).Any(p => p.Target == LiveTargetKind.Software && p.Instrument is { } i && owner._instances(i) is not null);
+
         private DescribedNode? NodeOf(DeviceInstance device)
         {
             if (owner._instances(device.Id) is not { } instance)
@@ -655,7 +690,8 @@ public sealed class ProjectAudioGraph : IDisposable
             var parameters = signal.Parameters.FirstOrDefault(f => f.Device == device.Id);
             var schedule = Schedule(feed?.Events ?? [], parameters?.Changes ?? [], project.Sequence.TempoMap, owner._sampleRate);
             var request = instance.Request;
-            var depth = _livePlayed.Contains(device.Id) ? 1 : instance.PipelineDepth;
+            // Played live, or a run-time source whose output is played in the same block (ADR 0056): no pipelining.
+            var depth = _livePlayed.Contains(device.Id) || FeedsAnInstrument(device.Id) ? 1 : instance.PipelineDepth;
             var link = new DescribedPluginLink(
                 instance.ExchangeShape,
                 depth,

@@ -18,6 +18,7 @@ namespace Bluestone.Audio.Plugins;
 public sealed class PluginNode : AudioNode
 {
     private const int NoteSlots = 16 * 128;
+    private const int Sustain = 64;
     private readonly IPluginProcessor _instance;
     private readonly float[] _input;
     private readonly float[] _sidechain;
@@ -25,9 +26,17 @@ public sealed class PluginNode : AudioNode
     private readonly PluginEvent[] _events;
     private readonly PluginEvent[] _outputEvents;
     private readonly bool[] _sounding = new bool[NoteSlots];
+    private readonly byte[] _emitted = new byte[NoteSlots];
+    private readonly bool[] _pedals = new bool[16];
+    private readonly byte[] _owed = new byte[NoteSlots];
+    private readonly bool[] _owedPedals = new bool[16];
+    private readonly PluginEvent[] _published;
+    private int _emittedCount;
+    private int _owedCount;
     private PluginSchedule _schedule = PluginSchedule.Empty;
     private PluginSchedule? _cursorSchedule;
     private ILiveEventSource? _liveSource;
+    private PluginNode[] _loopingSources = [];
     private ILiveEventSource? _liveActive;
     private int _nextEvent;
     private int _nextParameter;
@@ -53,6 +62,10 @@ public sealed class PluginNode : AudioNode
         _output = new float[instance.OutputChannels * instance.MaxBlockFrames];
         _events = new PluginEvent[instance.EventCapacity];
         _outputEvents = new PluginEvent[instance.EventCapacity];
+
+        // Owed releases (at most a block's capacity) go out ahead of a recovered block's own events.
+        _published = new PluginEvent[2 * instance.EventCapacity];
+        EventOutput = new PluginEventOutput(_published.Length);
     }
 
     public override string Name { get; }
@@ -82,6 +95,37 @@ public sealed class PluginNode : AudioNode
     {
         get => Volatile.Read(ref _liveSource);
         set => Volatile.Write(ref _liveSource, value);
+    }
+
+    /// <summary>
+    /// Where the plugin's output events go, block by block (ADR 0056). When the plugin does not deliver a block it puts out
+    /// nothing but releases for the notes it had put out and not ended.
+    /// </summary>
+    public PluginEventOutput EventOutput { get; }
+
+    /// <summary>
+    /// Sources whose events must not reach this instrument: their route would close a loop in the graph (its audio reaches
+    /// them), so they cannot render first (ADR 0056). Set by the graph's realizer before the graph plays; any thread.
+    /// </summary>
+    public PluginNode[] LoopingSources
+    {
+        get => Volatile.Read(ref _loopingSources);
+        set => Volatile.Write(ref _loopingSources, value ?? []);
+    }
+
+    /// <summary>Whether <paramref name="source"/> is one of <see cref="LoopingSources"/>. Allocation-free.</summary>
+    public bool Loops(PluginNode source)
+    {
+        var sources = Volatile.Read(ref _loopingSources);
+        for (var i = 0; i < sources.Length; i++)
+        {
+            if (ReferenceEquals(sources[i], source))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Blocks processed.</summary>
@@ -138,10 +182,13 @@ public sealed class PluginNode : AudioNode
 
         var outcome = _instance.ProcessBlock(frames, inputAudio, outputAudio, _events.AsSpan(0, count), _outputEvents, new TransportState(context.SongFrame, context.Tempo, context.Playing), sidechainAudio);
         Interlocked.Increment(ref _blocks);
+        var delivered = outcome.Outcome is ProcessOutcome.Processed or ProcessOutcome.Priming && !outcome.Bypassed;
         if (outcome.Outcome is not (ProcessOutcome.Processed or ProcessOutcome.Priming))
         {
             Interlocked.Increment(ref _failedBlocks);
         }
+
+        PublishEvents(context, delivered, outcome.OutputEventCount);
 
         if (outputChannels >= 2)
         {
@@ -273,6 +320,126 @@ public sealed class PluginNode : AudioNode
             {
                 _sounding[slot] = false;
                 _events[count++] = PluginEvent.NoteOff(offset, slot >> 7, slot & 127);
+            }
+        }
+
+        return count;
+    }
+
+    // Keeps the notes the plugin put out and has not ended (counted per key), and the sustain pedals it holds down.
+    private int Emit(int count)
+    {
+        count = Math.Clamp(count, 0, _outputEvents.Length);
+        for (var i = 0; i < count; i++)
+        {
+            var e = _outputEvents[i];
+            if (e.Channel >= 16 || e.Data1 >= 128)
+            {
+                continue;
+            }
+
+            if (e.Kind is PluginEventKind.NoteOn or PluginEventKind.NoteOff)
+            {
+                var slot = PluginSchedule.SlotOf(e);
+                if (PluginSchedule.IsNoteOn(e))
+                {
+                    if (_emitted[slot] < byte.MaxValue)
+                    {
+                        _emitted[slot]++;
+                        _emittedCount++;
+                    }
+                }
+                else if (_emitted[slot] > 0)
+                {
+                    _emitted[slot]--;
+                    _emittedCount--;
+                }
+            }
+            else if (e.Kind == PluginEventKind.ControlChange && e.Data1 == Sustain)
+            {
+                _pedals[e.Channel] = e.Data2 >= 64;
+            }
+        }
+
+        return count;
+    }
+
+    // A block the plugin did not deliver puts out, at its start, sustain pedals up and a release for every note the plugin
+    // put out and has not ended. Those releases are owed until they go out: what does not fit in one block goes out ahead
+    // of the next block's events, delivered or not, so nothing stays sounding when the plugin recovers.
+    private void PublishEvents(in AudioRenderContext context, bool delivered, int outputCount)
+    {
+        if (!delivered)
+        {
+            OweEmitted();
+        }
+
+        var released = _owedCount > 0 ? ReleaseOwed(_published.AsSpan(0, _outputEvents.Length)) : 0;
+        if (!delivered)
+        {
+            EventOutput.Publish(context, _published.AsSpan(0, released));
+            return;
+        }
+
+        var emitted = Emit(outputCount);
+        if (released == 0)
+        {
+            EventOutput.Publish(context, _outputEvents.AsSpan(0, emitted));
+            return;
+        }
+
+        _outputEvents.AsSpan(0, emitted).CopyTo(_published.AsSpan(released));
+        EventOutput.Publish(context, _published.AsSpan(0, released + emitted));
+    }
+
+    // Moves what the plugin sounds into what is owed a release.
+    private void OweEmitted()
+    {
+        for (var channel = 0; channel < _pedals.Length; channel++)
+        {
+            if (_pedals[channel])
+            {
+                _pedals[channel] = false;
+                _owedPedals[channel] = true;
+                _owedCount++;
+            }
+        }
+
+        for (var slot = 0; _emittedCount > 0 && slot < NoteSlots; slot++)
+        {
+            var notes = _emitted[slot];
+            if (notes > 0)
+            {
+                _emitted[slot] = 0;
+                _emittedCount -= notes;
+                var owed = Math.Min(byte.MaxValue, _owed[slot] + notes);
+                _owedCount += owed - _owed[slot];
+                _owed[slot] = (byte)owed;
+            }
+        }
+    }
+
+    // Owed releases at offset 0, pedals first, while they fit.
+    private int ReleaseOwed(Span<PluginEvent> target)
+    {
+        var count = 0;
+        for (var channel = 0; channel < _owedPedals.Length && count < target.Length; channel++)
+        {
+            if (_owedPedals[channel])
+            {
+                _owedPedals[channel] = false;
+                _owedCount--;
+                target[count++] = PluginEvent.ControlChange(0, channel, Sustain, 0);
+            }
+        }
+
+        for (var slot = 0; _owedCount > 0 && slot < NoteSlots && count < target.Length; slot++)
+        {
+            while (_owed[slot] > 0 && count < target.Length)
+            {
+                _owed[slot]--;
+                _owedCount--;
+                target[count++] = PluginEvent.NoteOff(0, slot >> 7, slot & 127);
             }
         }
 

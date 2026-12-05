@@ -293,3 +293,10 @@ fn a_plugin_that_fails_to_initialize_is_destroyed_without_leaving_its_timers() {
     assert!(DESTROYED.get());
     assert_eq!(gui::timer_count(), 0);
 }
+
+#[test]
+fn a_plugin_without_the_note_ports_extension_declares_no_event_output() {
+    let instance = ClapInstance::create(module(), "test.fake").expect("the fake plugin is created");
+
+    assert!(!instance.produces_events());
+}

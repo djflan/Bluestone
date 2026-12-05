@@ -225,13 +225,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             EditorWindows = new PluginEditorWindows(this, _plugins, _dispatcher);
             _playback.UseDevices(_plugins.Extend(DeviceCatalog.BuiltIn));
             _playback.Live.UsePlugins(_plugins.InstanceOf);
-            // A plugin MIDI effect that stops or comes back changes what goes into the plan, so recompile it too.
+            // A plugin MIDI effect or event source that stops or comes back changes what goes into the plan, so recompile it too.
             _plugins.StatusChanged += (_, device) => _dispatcher.Post(() =>
             {
                 // Track rows say when their instrument is unavailable, so they are synced too, not only the selection.
                 SyncTracks();
                 if (_plugins.ShapesThePlan(device))
                 {
+                    // Its definition may have changed with it (an event output learned or lost, ADR 0056).
+                    _playback.UseDevices(_plugins.Extend(DeviceCatalog.BuiltIn));
                     _ = RefreshAsync();
                 }
             });

@@ -43,6 +43,9 @@ internal abstract class ReferencePlugin : IHostedPlugin
 
     public virtual int LatencyFrames => 0;
 
+    /// <summary>Whether the plugin's output events replace its input events downstream (a MIDI effect's do).</summary>
+    public virtual bool ProducesEvents => false;
+
     protected double SampleRate { get; private set; } = 48_000;
 
     protected int InputChannels { get; private set; }

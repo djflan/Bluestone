@@ -207,8 +207,12 @@ public static class SignalGraph
             _instruments.Add(new SoftwareInstrumentFeed(device, _currentChain, [.. events]));
             if (!events.IsEmpty)
             {
-                var name = project.FindDevice(device)?.Device.DisplayName ?? "A software instrument";
-                _diagnostics.Add(new SignalDiagnostic(SignalDiagnosticCode.NotAudible, $"{name} receives events; it sounds only if it is a plugin instrument, while audio output is on.") { Device = device });
+                var found = project.FindDevice(device)?.Device;
+                var name = found?.DisplayName ?? "A software instrument";
+                var message = found is not null && catalog.Find(found.Definition.Id) is { ProducesAudioAndEvents: true }
+                    ? $"{name} receives events; it sounds, and sends on the events it makes, only while audio output is on."
+                    : $"{name} receives events; it sounds only if it is a plugin instrument, while audio output is on.";
+                _diagnostics.Add(new SignalDiagnostic(SignalDiagnosticCode.NotAudible, message) { Device = device });
             }
         }
 
@@ -414,7 +418,7 @@ public static class SignalGraph
             var hasInstrument = false;
             foreach (var device in chain?.Devices ?? [])
             {
-                if (!device.IsBypassed && runners[chain!.Id].KindOf(device.Id) == StageKind.Instrument)
+                if (!device.IsBypassed && runners[chain!.Id].KindOf(device.Id) is StageKind.Instrument or StageKind.RunTime)
                 {
                     hasInstrument = true;
                     played |= catalog.Find(device.Definition.Id)?.Handles ?? EventClass.None;

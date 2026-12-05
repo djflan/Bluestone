@@ -19,7 +19,7 @@ namespace Bluestone.Application.Plugins;
 /// from the state and parameter values the project stores; the live instance is not touched. Positions travel as
 /// sample frames on the project's tempo map and come back as ticks: an event the plugin puts out in answer to an input
 /// takes that input's exact tick, even when several ticks share a frame. A failure (worker gone or not answering, plugin error, request over the protocol's limits) leaves the
-/// events unchanged and is reported; it never fails the plan.
+/// device silent (ADR 0056: its output replaces what it handles) and is reported; it never fails the plan.
 /// </summary>
 internal sealed class PluginEventRenderer(PluginDeviceHost host) : IOutOfProcessRenderer
 {
@@ -37,7 +37,7 @@ internal sealed class PluginEventRenderer(PluginDeviceHost host) : IOutOfProcess
         }
 
         var timeline = new Timeline(block.Tempo, instance.Request.SampleRate);
-        var sent = Encode(input, timeline, out var around);
+        var sent = Encode(input, timeline, out var unsendable);
         var parameterChanges = changes.ToArray().Select(c => new TimelineParameterChange(timeline.FrameAt(c.Position), c.Parameter.Value, c.Value.ToFraction())).ToImmutableArray();
         var lastFrame = Math.Max(sent.Count == 0 ? 0 : sent[^1].Frame, parameterChanges.IsEmpty ? 0 : parameterChanges.Max(c => c.Frame));
         var endFrame = Math.Min(lastFrame + instance.Request.MaxBlockFrames, ProtocolLimits.MaxRenderFrames);
@@ -72,6 +72,12 @@ internal sealed class PluginEventRenderer(PluginDeviceHost host) : IOutOfProcess
             messages.Add($"its saved state was rejected ({stateError}); it ran with default settings.");
         }
 
+        if (unsendable > 0)
+        {
+            // Its output replaces everything it handles (ADR 0056), so what it cannot be given does not go around it.
+            messages.Add(string.Create(CultureInfo.InvariantCulture, $"{unsendable} events could not be sent to it (such as banked program changes) and were dropped."));
+        }
+
         if (reply.Dropped > 0)
         {
             messages.Add(string.Create(CultureInfo.InvariantCulture, $"{reply.Dropped} events it put out did not fit and were dropped."));
@@ -83,15 +89,14 @@ internal sealed class PluginEventRenderer(PluginDeviceHost host) : IOutOfProcess
             messages.Add(string.Create(CultureInfo.InvariantCulture, $"{hanging} notes it started never ended; they end with its last input."));
         }
 
-        output.AddRange(around);
         return new OutOfProcessResult(output.ToImmutable(), messages.ToImmutable());
     }
 
-    // Input as plugin events in timeline order (note-offs before note-ons at one frame), and what cannot be sent.
-    private static List<Sent> Encode(ReadOnlySpan<SignalEvent> input, Timeline timeline, out List<SignalEvent> around)
+    // Input as plugin events in timeline order (note-offs before note-ons at one frame), and how many cannot be sent.
+    private static List<Sent> Encode(ReadOnlySpan<SignalEvent> input, Timeline timeline, out int unsendable)
     {
         var sent = new List<Sent>(input.Length * 2);
-        around = [];
+        unsendable = 0;
         for (var i = 0; i < input.Length; i++)
         {
             var e = input[i].Event;
@@ -126,7 +131,7 @@ internal sealed class PluginEventRenderer(PluginDeviceHost host) : IOutOfProcess
                     sent.Add(new Sent(frame, 1, sysEx, i, at));
                     break;
                 default:
-                    around.Add(input[i]);
+                    unsendable++;
                     break;
             }
         }

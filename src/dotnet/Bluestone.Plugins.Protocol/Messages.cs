@@ -139,8 +139,17 @@ public sealed record InstanceCreated(
 {
     public override MessageType Type => MessageType.InstanceCreated;
 
-    /// <summary>The channels of the plugin's sidechain (its first auxiliary input bus), or 0 when it has none.</summary>
+    /// <summary>
+    /// The channels of the plugin's sidechain, or 0 when it has none: its first auxiliary input bus, or, for a plugin
+    /// created without a main input (an instrument), its first audio input bus, main or auxiliary.
+    /// </summary>
     public int SidechainChannels { get; init; }
+
+    /// <summary>
+    /// Whether the plugin declares an event output (a CLAP output note port, a VST 3 event output bus, or a reference
+    /// plugin that emits events). Such a plugin's output events replace the events it was given downstream.
+    /// </summary>
+    public bool ProducesEvents { get; init; }
 }
 
 public sealed record DestroyInstance(PluginInstanceId InstanceId) : ProtocolMessage

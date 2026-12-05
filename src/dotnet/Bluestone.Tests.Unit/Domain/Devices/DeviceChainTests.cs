@@ -124,6 +124,17 @@ public sealed class DeviceDefinitionTests
     }
 
     [Fact]
+    public void APluginThatAlsoPutsOutEvents_KeepsItsCategory()
+    {
+        // ADR 0056: an instrument or audio effect with an event output is still what it was.
+        var instrument = TestDevices.Synth with { Produces = SignalKinds.Audio | SignalKinds.Events };
+        var audioEffect = TestDevices.Filter with { Consumes = SignalKinds.Audio | SignalKinds.Events, Produces = SignalKinds.Audio | SignalKinds.Events };
+
+        Assert.Equal(DeviceCategory.Instrument, instrument.Category);
+        Assert.Equal(DeviceCategory.AudioEffect, audioEffect.Category);
+    }
+
+    [Fact]
     public void Parameters_ConvertBetweenPlainAndStoredValues()
     {
         var cutoff = TestDevices.Filter.FindParameter(new ParameterId(1))!;

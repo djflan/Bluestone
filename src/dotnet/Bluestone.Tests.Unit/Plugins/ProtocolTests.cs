@@ -23,7 +23,7 @@ public sealed class FrameCodecTests
         new InstanceCreated(Instance, 12, [new ParameterDescriptor(0, "Gain", 0.5), new ParameterDescriptor(9, "Invert", 0, 1)], "/data/dir/file", 7, null),
         new InstanceCreated(Instance, 0, [], "p", 2, "bad state"),
         new CreateInstance(Instance, Gain, 48_000, new ExchangeOptions(256, 2, 2, 3, 64, 32, sidechainChannels: 2), 7, "/data/dir", null),
-        new InstanceCreated(Instance, 0, [], "p", 2, null) { SidechainChannels = 2 },
+        new InstanceCreated(Instance, 0, [], "p", 2, null) { SidechainChannels = 2, ProducesEvents = true },
         new DestroyInstance(Instance),
         new CaptureState(Instance),
         new StateResult(Instance, State),
@@ -241,6 +241,7 @@ public sealed class FrameCodecTests
                 break;
             case (InstanceCreated sent, InstanceCreated read):
                 Assert.Equal(sent.SidechainChannels, read.SidechainChannels);
+                Assert.Equal(sent.ProducesEvents, read.ProducesEvents);
                 break;
         }
     }

@@ -74,7 +74,7 @@ public sealed class ChainRunnerTests
     }
 
     [Fact]
-    public void APluginMidiEffect_IsNotRunInProcess_ItsEventsPassThrough_AndThatIsReported()
+    public void APluginMidiEffect_NothingCanRun_PutsOutNothingOfWhatItHandles_AndThatIsReported()
     {
         var plugin = Instance(PluginArp);
         var events = Keyed(0, Note(0), Note(10, 64));
@@ -83,8 +83,13 @@ public sealed class ChainRunnerTests
         var output = new SignalBuffer();
         runner.Run(SignalBlock.Everything, events, output);
 
-        Assert.Equal(events, output.Events.ToArray());
-        Assert.Equal(StageKind.Transparent, runner.KindOf(plugin.Id));
+        // Its output replaces its input (ADR 0056): only bypassing it would pass the notes on.
+        Assert.Empty(output.Events.ToArray());
+        Assert.Equal(StageKind.Silent, runner.KindOf(plugin.Id));
+        var bypassed = new ChainRunner(Chain(plugin with { IsBypassed = true }), Catalog, Resolution);
+        var through = new SignalBuffer();
+        bypassed.Run(SignalBlock.Everything, events, through);
+        Assert.Equal(events, through.Events.ToArray());
         var diagnostic = Assert.Single(runner.Diagnostics);
         Assert.Equal(SignalDiagnosticCode.NotProcessedHere, diagnostic.Code);
         Assert.Contains("plugin worker", diagnostic.Message, StringComparison.Ordinal);
@@ -118,7 +123,7 @@ public sealed class ChainRunnerTests
     }
 
     [Fact]
-    public void AnOutOfProcessDevice_ThatFails_PassesItsEventsThroughUnchanged_AndTheFailureIsReported()
+    public void AnOutOfProcessDevice_ThatFails_PutsOutNothingOfWhatItHandles_AndTheFailureIsReported()
     {
         var plugin = Instance(PluginArp);
         var events = Keyed(0, XgOn(), Note(0, 60), Note(240, 64));
@@ -130,11 +135,12 @@ public sealed class ChainRunnerTests
         failing.Run(SignalBlock.Everything, events, failed);
         throwing.Run(SignalBlock.Everything, events, thrown);
 
-        Assert.Equal(events, failed.Events.ToArray());
-        Assert.Equal(events, thrown.Events.ToArray());
+        // ADR 0056: a failed MIDI effect is silent; what it does not handle (the SysEx) still goes around it.
+        Assert.Equal([events[0]], failed.Events.ToArray());
+        Assert.Equal([events[0]], thrown.Events.ToArray());
         var report = Assert.Single(failing.TakeReports());
         Assert.Equal(SignalDiagnosticCode.NotProcessedHere, report.Code);
-        Assert.Equal("Plugin Arp: is not running. Events pass through it unchanged.", report.Message);
+        Assert.Equal("Plugin Arp: is not running. It puts out nothing until it runs again.", report.Message);
         Assert.Contains("could not run", Assert.Single(throwing.TakeReports()).Message, StringComparison.Ordinal);
     }
 
@@ -225,6 +231,101 @@ public sealed class ChainRunnerTests
 
         Assert.Equal([events[1]], observer.Instruments[device.Id]);
         Assert.Equal([events[0]], output);
+    }
+
+    // A plugin instrument that puts out events (ADR 0056): it plays everything it is given and its output replaces the
+    // chain's events, but only while it runs, so nothing continues in the plan after it.
+    private static readonly DeviceDefinition EventSynth = new()
+    {
+        Id = new DeviceDefinitionId("plugin:test.event-synth"),
+        Name = "Chord Synth",
+        Origin = DeviceOrigin.Plugin,
+        Consumes = SignalKinds.Events,
+        Produces = SignalKinds.Audio | SignalKinds.Events,
+        Handles = EventClass.Transmitted,
+        EventThru = EventClass.None,
+    };
+
+    private static readonly DeviceDefinition EventAudioEffect = EventSynth with
+    {
+        Id = new DeviceDefinitionId("plugin:test.event-fx"),
+        Name = "Trigger",
+        Consumes = SignalKinds.Audio | SignalKinds.Events,
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APluginThatMakesAudioAndEvents_PlaysWhatItHandles_AndNothingContinuesInThePlan(bool audioEffect)
+    {
+        var definition = audioEffect ? EventAudioEffect : EventSynth;
+        var source = Instance(definition);
+        var after = Instance(TestDevices.Synth);
+        var events = Keyed(0, XgOn(), Program(0, 1), Volume(0, 90), Note(0));
+        var observer = new CollectingObserver();
+        var runner = new ChainRunner(Chain(source, after), Catalog.With(definition), Resolution);
+        var output = new SignalBuffer();
+
+        runner.Run(SignalBlock.Everything, events, output, default, observer);
+
+        Assert.Equal(StageKind.RunTime, runner.KindOf(source.Id));
+        Assert.Equal(events, observer.Instruments[source.Id]);
+        Assert.Empty(observer.After[source.Id]);
+        Assert.Empty(observer.Instruments[after.Id]);
+        Assert.Equal(0, output.Count);
+        Assert.Empty(runner.Diagnostics);
+    }
+
+    [Fact]
+    public void AnOutOfProcessEffect_AfterARunTimeSource_IsNotRenderedAtPlanTime()
+    {
+        // The live route from the source runs the effect on what the source puts out; the plan working out the effect's
+        // own output too (an arpeggiator's steps, say) would play it twice.
+        var source = Instance(EventSynth);
+        var effect = Instance(PluginArp);
+        var renderer = new ShiftingRenderer(semitones: 5);
+        var runner = new ChainRunner(Chain(source, effect), Catalog.With(EventSynth).WithRenderer(renderer), Resolution);
+        var output = new SignalBuffer();
+
+        runner.Run(SignalBlock.Everything, Keyed(0, Note(0)), output);
+
+        Assert.Null(renderer.LastBlock);
+        Assert.Equal(0, output.Count);
+    }
+
+    [Fact]
+    public void AnOutOfProcessEffect_AfterARunTimeSource_StillRendersWhatANoteSourceBringsInAfterTheSource()
+    {
+        // [source → Note Source (another track's notes) → plugin effect]: the live route carries only the source's output,
+        // so the other track's notes must be rendered through the effect at plan time, not dropped.
+        var source = Instance(EventSynth);
+        var receiver = Instance(BuiltInDevices.NoteSource);
+        var effect = Instance(PluginArp);
+        var renderer = new ShiftingRenderer(semitones: 5);
+        var runner = new ChainRunner(Chain(source, receiver, effect), Catalog.With(EventSynth).WithRenderer(renderer), Resolution);
+        var output = new SignalBuffer();
+        var other = Keyed(1, Note(480, 67));
+
+        runner.Run(SignalBlock.Everything, Keyed(0, Note(0)), output, default, new ReceivingObserver(receiver.Id, other));
+
+        Assert.Equal(other, renderer.Received);
+        Assert.Equal([72], output.Events.ToArray().Notes().Select(n => (int)n.Note.Value));
+    }
+
+    [Fact]
+    public void ABypassedEventSource_IsPurePassThrough()
+    {
+        var source = Instance(EventSynth) with { IsBypassed = true };
+        var after = Instance(TestDevices.Synth);
+        var events = Keyed(0, XgOn(), Note(0));
+        var observer = new CollectingObserver();
+
+        var output = Run(Chain(source, after), events, Catalog.With(EventSynth), observer: observer);
+
+        Assert.False(observer.Instruments.ContainsKey(source.Id));
+        Assert.Equal(events, observer.After[source.Id]);
+        Assert.Equal([events[1]], observer.Instruments[after.Id]);
+        Assert.Equal(events, output);
     }
 
     [Fact]
@@ -345,6 +446,26 @@ public sealed class ChainRunnerTests
 
         public void InstrumentInput(DeviceId device, ReadOnlySpan<SignalEvent> events)
         {
+        }
+    }
+
+    // Hands a Note Source the events it receives.
+    private sealed class ReceivingObserver(DeviceId receiver, SignalEvent[] received) : IChainObserver, IChainReceiver
+    {
+        public void AfterDevice(DeviceId device, ReadOnlySpan<SignalEvent> events)
+        {
+        }
+
+        public void InstrumentInput(DeviceId device, ReadOnlySpan<SignalEvent> events)
+        {
+        }
+
+        public void Receive(DeviceId device, SignalBuffer output)
+        {
+            if (device == receiver)
+            {
+                output.AddRange(received);
+            }
         }
     }
 

@@ -120,6 +120,56 @@ public sealed class ProjectSidechainTests
         Assert.InRange(sounding, expected - 0.02, expected + 0.02);
     }
 
+    [Theory]
+    [InlineData("vst3")]
+    [InlineData("clap")]
+    public async Task APluginInstrumentsSidechain_IsFedFromTheRoutedJunction(string format)
+    {
+        // ADR 0056: an instrument with an audio input bus hears its sidechain. Test Carrier puts out exactly that input.
+        await using var host = new PluginTestHost();
+        var carrier = (await NativePluginTests.ScanAsync(host, format))["Test Carrier"];
+        var session = new ProjectSession();
+        var lead = Track.Create("Lead").WithRole(TrackRole.Hybrid);
+        var mutedGroup = Track.Create("Muted output", TrackRole.Group).WithAudioStrip(new AudioStrip { IsMuted = true });
+        var other = Track.FromEvents(TrackId.New(), "Other", [Note(1440)]).WithRole(TrackRole.Hybrid).WithGroup(mutedGroup.Id);
+        var carried = Plugin(carrier);
+        var otherSine = Plugin(Sine);
+        var project = session.Project with
+        {
+            Sequence = new Sequence(TempoMap.Constant(new Ppqn(480), Tempo.Default), MeterMap.Constant(new Ppqn(480), TimeSignature.CommonTime), [lead, other, mutedGroup], []),
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(lead.Id), SignalNode.Master),
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(other.Id), SignalNode.Track(mutedGroup.Id)),
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(mutedGroup.Id), SignalNode.Master),
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Device(otherSine.Id), SignalNode.DeviceInput(carried.Id, DeviceInputPort.Sidechain)) with { AudioPurpose = AudioRoutePurpose.Internal },
+            ],
+        };
+        project = project
+            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(lead.Id)) with { Devices = [carried] })
+            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(other.Id)) with { Devices = [otherSine] });
+        session.Execute(new ProjectCommand("Set up", _ => project));
+
+        await using var bridge = new PluginDeviceHost(host.Manager, session, [Sine, carrier], Rate, Block);
+        bridge.SetAvailable([Sine, carrier], new Dictionary<PluginIdentity, string> { [carrier] = NativePluginTests.ModulePath(format) }.ToImmutableDictionary());
+        await bridge.SyncAsync(session.Project, Ct);
+        host.Track(bridge.InstanceOf(carried.Id)!);
+        host.Track(bridge.InstanceOf(otherSine.Id)!);
+
+        var devices = bridge.Extend(DeviceCatalog.BuiltIn);
+        using var graphs = new ProjectAudioGraph(Rate, Block, bridge.InstanceOf);
+        var result = graphs.Build(session.Project, SignalGraph.Evaluate(session.Project, devices), devices, null);
+        Assert.Empty(result.Problems);
+        using var engine = new AudioEngine(Rate, Block, streamFromDisk: false);
+        engine.Publish(result.Graph);
+        engine.Transport.Play(0);
+        var left = new OfflineAudioDriver(engine).Render(Rate * 5 / 2, Block).Where((_, i) => i % 2 == 0).ToArray();
+
+        // The other track's note is heard only through Lead's instrument (its own output is muted).
+        Assert.True(Peak(left, 0.6, 0.95) < 0.001f, "nothing is heard before the key's note");
+        Assert.InRange(Peak(left, 1.6, 1.95), 0.23, 0.27);
+    }
+
     private static float Peak(float[] samples, double from, double to) => Window(samples, from, to).Select(Math.Abs).DefaultIfEmpty(0).Max();
 
     private static float[] Window(float[] samples, double from, double to) => samples[(int)(from * Rate)..Math.Min(samples.Length, (int)(to * Rate))];

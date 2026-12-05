@@ -598,18 +598,19 @@ internal sealed class AudioHost : IDisposable
 
         _attachProblems.Clear();
         var realized = realizer.Realize(description);
-        engine.Publish(realized.Graph);
-        _plugins.Use(graph: true, realizer.PluginNodes.Keys);
+
+        // Routes bind to the new graph's nodes before it renders, so its first block already plays them (and listens to
+        // its sources). Every plugin node takes part, whether or not its audio reaches the master: a run-time source's
+        // events may go on while its own audio goes nowhere (ADR 0056).
         var instruments = new Dictionary<Guid, (PluginNode, int)>();
         foreach (var (key, node) in realizer.PluginNodes)
         {
-            if (realized.Graph.DelayToMasterOf(node) is { } delay)
-            {
-                instruments[key] = (node, delay);
-            }
+            instruments[key] = (node, realized.Graph.DelayToMasterOf(node) ?? 0);
         }
 
         InstrumentsChanged?.Invoke(instruments);
+        engine.Publish(realized.Graph);
+        _plugins.Use(graph: true, realizer.PluginNodes.Keys);
         if (acknowledge)
         {
             var problems = realized.Problems.Concat(_attachProblems).Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);

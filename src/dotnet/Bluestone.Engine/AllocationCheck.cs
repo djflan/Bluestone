@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Bluestone.Audio;
 using Bluestone.Audio.Clips;
 using Bluestone.Audio.Devices;
@@ -20,7 +21,10 @@ namespace Bluestone.Engine;
 /// swaps in a new graph; and checks that the rendering thread allocates nothing. Last (step 7), live notes go into a
 /// plugin instrument at depth 1, from the input path into the device callback, through a block exchange that a stand-in
 /// worker thread answers. Prints the bytes allocated by each; exits 0 when there were none, the notes came out
-/// transposed, the clip was heard, and the live notes were heard and measured.
+/// transposed, the clip was heard, and the live notes were heard and measured. Step 8 (ADR 0056): live notes go into a
+/// stand-in plugin with an event output, whose audio reaches nothing, and its events go on through run-time source routes
+/// into an instrument and to a forwarded output; its worker stalls now and then, so what it sounded is released. The
+/// routes are bound before the graph that holds the source is published, and the rendering and live threads allocate nothing.
 /// </summary>
 internal static class AllocationCheck
 {
@@ -34,7 +38,8 @@ internal static class AllocationCheck
         var midi = RunMidi();
         var audio = RunAudio();
         var live = RunLive();
-        return midi && audio && live ? 0 : 1;
+        var source = RunSource();
+        return midi && audio && live && source ? 0 : 1;
     }
 
     private static bool RunMidi()
@@ -236,6 +241,164 @@ internal static class AllocationCheck
             stop.Cancel();
             answering.Join();
             Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static bool RunSource()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"bluestone-engine-check-source-{Environment.ProcessId}");
+        Directory.CreateDirectory(folder);
+        var shape = new ExchangeOptions(Block, 0, 2);
+        using var synthWorker = WorkerBlockExchange.Create(Path.Combine(folder, "synth.bsx"), shape, 1);
+        using var sourceWorker = WorkerBlockExchange.Create(Path.Combine(folder, "source.bsx"), shape, 1);
+        using var stop = new CancellationTokenSource();
+        var stall = new StrongBox<bool>();
+        var answering = new Thread(() => Answer(synthWorker, stop.Token)) { IsBackground = true, Name = "Stand-in instrument worker" };
+        var echoing = new Thread(() => Echo(sourceWorker, stall, stop.Token)) { IsBackground = true, Name = "Stand-in source worker" };
+        answering.Start();
+        echoing.Start();
+        try
+        {
+            var plugins = new PluginRegistry(restarted: false);
+            var meter = new LiveMeter();
+            using var midi = new MidiEngine(restarted: false, startThreads: false, plugins, meter);
+            using var host = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: false, startThread: false, plugins, meter);
+            var synth = new Guid(6, 0, 0, [0, 0, 0, 0, 0, 0, 0, 6]);
+            var source = new Guid(7, 0, 0, [0, 0, 0, 0, 0, 0, 0, 7]);
+            var keys = new Guid(8, 0, 0, [0, 0, 0, 0, 0, 0, 0, 8]);
+
+            // The source's node is among the bound instruments though its audio goes nowhere, and binding comes first.
+            var boundBeforePublish = true;
+            var sourceBound = false;
+            host.InstrumentsChanged = instruments =>
+            {
+                if (instruments.TryGetValue(source, out var entry))
+                {
+                    sourceBound = true;
+                    boundBeforePublish &= host.Engine?.Graph.Nodes.Contains(entry.Node) != true;
+                }
+
+                midi.UseInstruments(instruments);
+            };
+
+            host.Apply(new SetAudio(1, true, null, Rate, Block, 0, Block, false));
+            host.Apply(new LoadAudioGraph(1, SourceGraph(folder, 1, shape, synth, null), Rate, Block));
+            host.RunPending();
+            Apply(midi, new OpenOutput(1, "test", "out", "Out", Forwarded: true, Scheduled: false));
+            Apply(midi, new SetSlots([1]));
+            Apply(midi, new SetRoute(1, keys, -1, 960 * 34, [], source));
+            Apply(midi, new SetRoute(2, Guid.NewGuid(), -1, 960 * 34, [], synth, source));
+            Apply(midi, new SetRoute(3, Guid.NewGuid(), 1, 960 * 34, [], null, source));
+            host.Apply(new LoadAudioGraph(2, SourceGraph(folder, 2, shape, synth, source), Rate, Block));
+            host.RunPending();
+            var engine = host.Engine ?? throw new InvalidOperationException("The test device did not open.");
+
+            var buffer = new float[Block * 2];
+            var frame = 0L;
+            var heard = 0;
+            var forwarded = 0;
+            Render(Callbacks);
+            Drain();
+            forwarded = 0;
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Render(Callbacks);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Drain();
+            plugins.Dispose();
+            Console.WriteLine($"source: allocated {allocated} bytes in {Callbacks} callbacks; {heard} blocks heard, {forwarded} notes forwarded; source bound {sourceBound}, before publish {boundBeforePublish}");
+            return allocated == 0 && heard > 0 && forwarded > 0 && sourceBound && boundBeforePublish;
+
+            void Render(int callbacks)
+            {
+                for (var i = 0; i < callbacks; i++)
+                {
+                    if (i % 40 is 0 or 20)
+                    {
+                        midi.PostLive(keys, i % 40 == 0 ? (byte)0x90 : (byte)0x80, 60, 100, Midi.Timing.SystemMonotonicClock.Instance.Now);
+                    }
+
+                    // Now and then the source's worker misses its blocks with a key down: what it sounded is released.
+                    Volatile.Write(ref stall.Value, i % 200 is >= 5 and < 10);
+                    buffer.AsSpan().Clear();
+                    engine.Render(buffer, Block, 2, new AudioDeviceBlock(frame, Stopwatch.GetTimestamp(), TimeSpan.Zero, Rate, false));
+                    frame += Block;
+                    heard += buffer[0] > 0.4f ? 1 : 0;
+                    midi.PumpRoutes();
+                    midi.Playback.Pump();
+                    Thread.Sleep(1);
+                }
+            }
+
+            // What went to the output, outside the measured callbacks as the MIDI step does.
+            void Drain()
+            {
+                while (midi.Outbound.Drain() is { } batch)
+                {
+                    foreach (var e in batch.Events)
+                    {
+                        forwarded += e.Kind == MidiEventKind.Output && e.Bytes.Span is [0x90, 72, _] ? 1 : 0;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            answering.Join();
+            echoing.Join();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // An instrument at depth 1 into the master, and (in the second graph) a plugin with an event output whose audio goes nowhere.
+    private static string SourceGraph(string folder, int id, ExchangeOptions shape, Guid synth, Guid? source)
+    {
+        var builder = new AudioGraphDescriptionBuilder();
+        var node = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, synth, "Synth")
+        {
+            Link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(2), false, 0, new PluginDataPlane(Path.Combine(folder, "synth.bsx"), 1, shape)),
+        });
+        builder.ConnectToMaster(node);
+        List<Guid> keys = [synth];
+        if (source is { } key)
+        {
+            builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, key, "Source")
+            {
+                Link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(2), false, 0, new PluginDataPlane(Path.Combine(folder, "source.bsx"), 1, shape)),
+            });
+            keys.Add(key);
+        }
+
+        var path = Path.Combine(folder, $"graph-{id}.bsgr");
+        File.WriteAllBytes(path, AudioGraphImage.ToArray(builder.Build(0, [.. keys])));
+        return path;
+    }
+
+    // A worker with an event output: puts out each note it is given an octave up, and no audio; stalls while asked to.
+    private static void Echo(WorkerBlockExchange exchange, StrongBox<bool> stall, CancellationToken stop)
+    {
+        var e = default(PluginEvent);
+        while (!stop.IsCancellationRequested)
+        {
+            if (Volatile.Read(ref stall.Value) || !exchange.TryBeginBlock(out var block))
+            {
+                Thread.SpinWait(50);
+                continue;
+            }
+
+            for (var i = 0; i < block.InputEventCount; i++)
+            {
+                if (block.TryReadInputEvent(i, ref e) && e.Kind is PluginEventKind.NoteOn or PluginEventKind.NoteOff)
+                {
+                    block.TryWriteOutputEvent(e.Kind == PluginEventKind.NoteOn
+                        ? PluginEvent.NoteOn(e.SampleOffset, e.Channel, e.Data1 + 12, e.Data2)
+                        : PluginEvent.NoteOff(e.SampleOffset, e.Channel, e.Data1 + 12, e.Data2));
+                }
+            }
+
+            block.Output(0)[..block.Frames].Clear();
+            block.Output(1)[..block.Frames].Clear();
+            exchange.CompleteBlock(ref block, BlockStatus.Ok);
         }
     }
 

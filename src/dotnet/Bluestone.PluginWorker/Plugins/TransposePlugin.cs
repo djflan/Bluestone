@@ -24,6 +24,9 @@ internal sealed class TransposePlugin : ReferencePlugin
         Array.Fill(_sounding, NotPlaying);
     }
 
+    /// <summary>A MIDI effect: its transposed events are its output.</summary>
+    public override bool ProducesEvents => true;
+
     public static double NormalizedFor(int semitones) => (semitones + 24) / 48.0;
 
     protected override void ValidateChannels(int inputChannels, int outputChannels)

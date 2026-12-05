@@ -216,11 +216,18 @@ public sealed record DeviceDefinition
     }
 
     // Bitwise tests, not HasFlag: this is read for every device on every sync, and HasFlag boxes in unoptimized builds.
+    // Audio first, then instrument: a plugin keeps its kind when it also puts out events (ADR 0056).
     public DeviceCategory Category =>
-        (Consumes & SignalKinds.Events) == SignalKinds.Events && (Produces & SignalKinds.Events) == SignalKinds.Events ? DeviceCategory.MidiEffect
+        (Consumes & SignalKinds.Audio) == SignalKinds.Audio && (Produces & SignalKinds.Audio) == SignalKinds.Audio ? DeviceCategory.AudioEffect
         : (Consumes & SignalKinds.Events) == SignalKinds.Events && (Produces & SignalKinds.Audio) == SignalKinds.Audio ? DeviceCategory.Instrument
-        : (Consumes & SignalKinds.Audio) == SignalKinds.Audio && (Produces & SignalKinds.Audio) == SignalKinds.Audio ? DeviceCategory.AudioEffect
+        : (Consumes & SignalKinds.Events) == SignalKinds.Events && (Produces & SignalKinds.Events) == SignalKinds.Events ? DeviceCategory.MidiEffect
         : DeviceCategory.Other;
+
+    /// <summary>
+    /// The device makes audio and events together (a plugin instrument or audio effect with an event output, ADR 0056):
+    /// its events exist only while it runs, so plan compilation and live routes treat it as a run-time event source.
+    /// </summary>
+    public bool ProducesAudioAndEvents => (Produces & (SignalKinds.Audio | SignalKinds.Events)) == (SignalKinds.Audio | SignalKinds.Events);
 
     public ParameterDescriptor? FindParameter(ParameterId id)
     {

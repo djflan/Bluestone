@@ -1,6 +1,10 @@
 using Bluestone.Application.Engine;
+using Bluestone.Application.Live;
 using Bluestone.Application.Sessions;
 using Bluestone.Application.Status;
+using Bluestone.Domain.Devices;
+using Bluestone.Domain.Midi;
+using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
 using Bluestone.Engine.Protocol;
@@ -265,6 +269,42 @@ public sealed class EnginePlaybackTests : IAsyncDisposable
         Assert.Equal(1, interrupted);
         Assert.NotNull(controller.FinishRecording());
         Assert.False(controller.Recorder.IsRecording);
+    }
+
+    [Fact]
+    public void TheEngine_RunsARouteThroughAConnectionsChannelMapping()
+    {
+        // ADR 0056: a channel-mapped route into a plugin instrument of the engine's graph must run there, not fall back to
+        // a live runner in Bluestone that has no plugin nodes when the engine plays the audio.
+        var mapping = new ChannelMapping { Only = [MidiChannel.FromNumber(1)] };
+        var plan = new LiveRoutePlan(TrackId.New(), [LiveRouteStage.Map(mapping)], LiveTargetKind.Software, null, DeviceId.New());
+
+        Assert.True(((ILiveRemote)_playback).CanRun(plan, null));
+    }
+
+    [Fact]
+    public void APluginEffectWithNoInstance_GoesToTheEngineAsASilentStage_ForEveryClassItHandles_SystemExclusiveIncluded()
+    {
+        var effect = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.arp"),
+            Name = "Arp",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Events,
+            Handles = EventClass.Transmitted,
+        };
+        var device = DeviceInstance.Create(effect.ToReference());
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        var plan = new LiveRoutePlan(TrackId.New(), [LiveRouteStage.Run(device)], LiveTargetKind.Software, null, DeviceId.New());
+
+        ((ILiveRemote)_playback).Add(plan, null, Resolution, _ => null, _ => EventClass.Transmitted);
+
+        var stage = Assert.Single(link.Sent.OfType<SetRoute>().Last().Stages);
+        Assert.Null(stage.Plugin);
+        Assert.Equal(EventClass.Transmitted, (EventClass)stage.Handles);
+        Assert.True(((EventClass)stage.Handles).HasFlag(EventClass.SystemExclusive));
     }
 
     private sealed class RecordingLink : IEngineLink

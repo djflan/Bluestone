@@ -40,6 +40,8 @@ internal sealed class NativePlugin : IHostedPlugin, IDisposable
 
     public int SidechainChannels => (int)Math.Min(NativeMethods.PluginSidechainChannels(_handle), ProtocolLimits.MaxChannels);
 
+    public bool ProducesEvents => NativeMethods.PluginProducesEvents(_handle) != 0;
+
     public string StateFormat { get; }
 
     /// <summary>Loads <paramref name="modulePath"/> and creates an instance of <paramref name="identity"/>. Main thread.</summary>

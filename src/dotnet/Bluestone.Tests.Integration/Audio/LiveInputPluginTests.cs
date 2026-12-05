@@ -47,12 +47,13 @@ public sealed class LiveInputPluginTests
         Assert.True(rig.Live.Post(rig.Track, ChannelMessage.NoteOn(MidiChannel.FromIndex(0), new NoteNumber(60), new Velocity(127)), rig.Clock.Now));
         var left = Left(rig.Driver.Render(Rate / 2, Block));
 
-        // In the next block the effect gets the key; a block later the instrument gets its note; a block after that it sounds.
+        // In the next block the effect gets the key and, at depth 1 as in the engine (ADR 0056), the instrument its note in
+        // the same block; a block after that it sounds.
         var first = Array.FindIndex(left, s => s != 0f);
-        Assert.InRange(first, 2 * Block, (2 * Block) + 2);
+        Assert.InRange(first, Block, Block + 2);
         var latency = rig.Live.Latency.Read();
         Assert.Equal(1, latency.Count);
-        var expected = TimeSpan.FromMilliseconds(5) + TimeSpan.FromSeconds(2.0 * Block / Rate);
+        var expected = TimeSpan.FromMilliseconds(5) + TimeSpan.FromSeconds(1.0 * Block / Rate);
         Assert.InRange(latency.Min, expected - TimeSpan.FromMicroseconds(1), expected + TimeSpan.FromMicroseconds(1));
 
         // G4 (392 Hz): about 39 upward zero crossings in 0.1 s.
@@ -142,6 +143,11 @@ public sealed class LiveInputPluginTests
 
         // The effect's note is released when its worker dies; the key's own release then finds nothing sounding.
         Assert.Equal(["904164", "804140"], synth.Sent.Select(m => Convert.ToHexString(m.Bytes)));
+
+        // ADR 0056: while it is down the effect is silent; a new key does not pass through it untransposed.
+        controller.Live.Post(track.Id, ChannelMessage.NoteOn(MidiChannel.FromIndex(0), new NoteNumber(62), new Velocity(100)), clock.Now);
+        Pump(controller, clock, milliseconds: 10);
+        Assert.Equal(["904164", "804140"], synth.Sent.Select(m => Convert.ToHexString(m.Bytes)));
     }
 
     [Fact]
@@ -158,6 +164,14 @@ public sealed class LiveInputPluginTests
 
         await rig.Instrument.RestartAsync(Ct);
         host.Track(rig.Instrument);
+
+        // The effect shares the worker; while it is down it is silent (ADR 0056), so it comes back too.
+        if (rig.EffectInstance.Status.State != PluginInstanceState.Running)
+        {
+            await rig.EffectInstance.RestartAsync(Ct);
+            host.Track(rig.EffectInstance);
+        }
+
         rig.Live.Post(rig.Track, ChannelMessage.NoteOff(MidiChannel.FromIndex(0), new NoteNumber(60), Velocity.DefaultRelease), rig.Clock.Now);
         rig.Driver.Render(8 * Block, Block);
         Assert.All(rig.Driver.Render(8 * Block, Block), s => Assert.Equal(0f, s));
@@ -271,6 +285,8 @@ public sealed class LiveInputPluginTests
         public DeviceInstance Effect { get; private set; } = null!;
 
         public PluginInstance Instrument { get; private set; } = null!;
+
+        public PluginInstance EffectInstance => _bridge.InstanceOf(Effect.Id)!;
 
         public static async Task<Rig> CreateAsync(PluginTestHost host, int transpose, DeviceInstance? arpeggiator = null)
         {

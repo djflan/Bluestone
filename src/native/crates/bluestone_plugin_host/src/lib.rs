@@ -39,7 +39,7 @@ use std::time::Duration;
 use common::Instance;
 pub use common::{BphEvent, BphNotification, BphParamChange, BphProcess};
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 
 pub const FORMAT_VST3: u32 = 1;
 pub const FORMAT_CLAP: u32 = 2;
@@ -398,8 +398,8 @@ pub unsafe extern "C" fn bph_plugin_latency(plugin: *mut PluginHandle) -> u32 {
         .unwrap_or(0)
 }
 
-/// The channels of the plugin's sidechain (its first auxiliary input bus) once activated, or 0 when it has none.
-/// Main thread.
+/// The channels of the plugin's sidechain once activated, or 0 when it has none: its first auxiliary input bus, or
+/// (activated without a main input, as an instrument is; ABI version 5) its first audio input bus. Main thread.
 ///
 /// # Safety
 /// `plugin` must be a live handle.
@@ -408,6 +408,19 @@ pub unsafe extern "C" fn bph_plugin_sidechain_channels(plugin: *mut PluginHandle
     // SAFETY: per the contract above.
     unsafe { self::plugin(plugin) }
         .map(|p| p.instance.sidechain_channels())
+        .unwrap_or(0)
+}
+
+/// Whether the plugin declares an event output (a CLAP output note port, a VST 3 event output bus): 1 when it does, 0
+/// when it does not or `plugin` is null. Main thread. (ABI version 5.)
+///
+/// # Safety
+/// `plugin` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bph_plugin_produces_events(plugin: *mut PluginHandle) -> i32 {
+    // SAFETY: per the contract above.
+    unsafe { self::plugin(plugin) }
+        .map(|p| p.instance.produces_events() as i32)
         .unwrap_or(0)
 }
 

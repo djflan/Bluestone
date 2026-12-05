@@ -131,4 +131,167 @@ public sealed class LiveRoutePlanTests
 
         Assert.Single(LiveRoutePlan.FindAll(project, keys.Id, Catalog, (_, _) => null));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APluginThatMakesAudioAndEvents_IsPlayed_NeverRunAsAStage_AndEndsTheRoute(bool audioEffect)
+    {
+        var definition = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.chords"),
+            Name = "Chords",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = audioEffect ? SignalKinds.Audio | SignalKinds.Events : SignalKinds.Events,
+            Produces = SignalKinds.Audio | SignalKinds.Events,
+            Handles = EventClass.Transmitted,
+            EventThru = EventClass.None,
+        };
+        var source = Of(definition);
+        var b = Of(SynthB);
+        var (project, track) = TrackWith(source, b);
+        var instrument = ExternalInstrument.Create("Hardware", new EndpointReference("loopback", "hw", "Hardware"));
+        project = project with
+        {
+            Instruments = [instrument],
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.ExternalPart(instrument.Id))],
+        };
+
+        var plans = LiveRoutePlan.FindAll(project, track.Id, Catalog.With(definition), (_, _) => Hardware);
+
+        var only = Assert.Single(plans);
+        Assert.Equal(LiveTargetKind.Software, only.Target);
+        Assert.Equal(source.Id, only.Instrument);
+        Assert.Empty(only.Stages);
+    }
+
+    [Fact]
+    public void ABypassedPluginNoteEffect_IsNotAStage()
+    {
+        var arp = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.arp"),
+            Name = "Plugin Arp",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Events,
+            Handles = EventClass.Transmitted,
+            EventThru = EventClass.None,
+        };
+        var a = Of(SynthA);
+        var (project, track) = TrackWith(Of(arp) with { IsBypassed = true }, a);
+
+        var only = Assert.Single(LiveRoutePlan.FindAll(project, track.Id, Catalog.With(arp), (_, _) => null));
+
+        Assert.Equal(a.Id, only.Instrument);
+        Assert.Empty(only.Stages);
+    }
+
+    private static readonly DeviceDefinition Chords = new()
+    {
+        Id = new DeviceDefinitionId("plugin:test.chords"),
+        Name = "Chords",
+        Origin = DeviceOrigin.Plugin,
+        Consumes = SignalKinds.Events,
+        Produces = SignalKinds.Audio | SignalKinds.Events,
+        Handles = EventClass.Transmitted,
+        EventThru = EventClass.None,
+    };
+
+    [Fact]
+    public void FromARunTimeSource_RoutesStartAfterIt_ThroughBuiltIns_ToTheNextInstrument_AndAlongConnections()
+    {
+        // ADR 0056: [Synth A, Chords, Transpose, Synth B]; Chords' output, not the track's input, reaches Transpose and Synth B.
+        var a = Of(SynthA);
+        var source = Of(Chords);
+        var transpose = Of(BuiltInDevices.Transpose);
+        var b = Of(SynthB);
+        var (project, _) = TrackWith(a, source, transpose, b);
+        var instrument = ExternalInstrument.Create("Hardware", new EndpointReference("loopback", "hw", "Hardware"));
+        project = project with
+        {
+            Instruments = [instrument],
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.Device(transpose.Id), SignalNode.ExternalPart(instrument.Id))],
+        };
+
+        var plans = LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords), (_, _) => Hardware);
+
+        Assert.Equal(2, plans.Length);
+        Assert.All(plans, p => Assert.Equal(source.Id, p.Source));
+        Assert.All(plans, p => Assert.Equal(default, p.Track));
+        Assert.Equal(LiveTargetKind.Software, plans[0].Target);
+        Assert.Equal(b.Id, plans[0].Instrument);
+        Assert.Equal([transpose.Id], plans[0].Stages.Select(s => s.Device!.Id));
+        Assert.Equal(LiveTargetKind.External, plans[1].Target);
+        Assert.Equal([transpose.Id], plans[1].Stages.Select(s => s.Device!.Id));
+    }
+
+    [Fact]
+    public void FromADeviceThatIsNotARunTimeSource_ThereAreNoRoutes()
+    {
+        var source = Of(Chords);
+        var b = Of(SynthB);
+        var (project, _) = TrackWith(Of(SynthA), source, b);
+        var bypassed = project.WithChain(project.Chains[0] with { Devices = [project.Chains[0].Devices[0], source with { IsBypassed = true }, b] });
+
+        Assert.Empty(LiveRoutePlan.FindFrom(project, project.Chains[0].Devices[0].Id, Catalog.With(Chords), (_, _) => null));
+        Assert.Empty(LiveRoutePlan.FindFrom(bypassed, source.Id, Catalog.With(Chords), (_, _) => null));
+        Assert.Single(LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords), (_, _) => null));
+    }
+    [Fact]
+    public void ARunTimeSourcesConnection_IsMappedAsItSays_AndARejectedConnectionIsNotFollowed()
+    {
+        var source = Of(Chords);
+        var (project, _) = TrackWith(Of(SynthA), source);
+        var kept = ExternalInstrument.Create("Kept", new EndpointReference("loopback", "hw", "Hardware"));
+        var refused = ExternalInstrument.Create("Refused", new EndpointReference("loopback", "hw", "Hardware"));
+        var mapping = new ChannelMapping { Only = [MidiChannel.FromNumber(1), MidiChannel.FromNumber(2)], Remap = [new ChannelRemap(MidiChannel.FromNumber(2), MidiChannel.FromNumber(10))] };
+        var invalid = new ChannelMapping { Force = MidiChannel.FromNumber(4), Remap = [new ChannelRemap(MidiChannel.FromNumber(2), MidiChannel.FromNumber(10))] };
+        project = project with
+        {
+            Instruments = [kept, refused],
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.ExternalPart(kept.Id)) with { Mapping = mapping },
+                SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.ExternalPart(refused.Id)) with { Mapping = invalid },
+            ],
+        };
+
+        var plan = Assert.Single(LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords), (_, _) => Hardware));
+
+        Assert.Equal(LiveTargetKind.External, plan.Target);
+        Assert.Equal(mapping, Assert.Single(plan.Stages).Mapping);
+    }
+
+    [Fact]
+    public void ARouteLeftOutBecauseItsPluginEffectRunsForAnother_IsReported()
+    {
+        var arp = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.arp"),
+            Name = "Arp",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Events,
+            Handles = EventClass.Notes,
+            EventThru = EventClass.None,
+        };
+        var source = Of(Chords);
+        var effect = Of(arp);
+        var (project, _) = TrackWith(source, effect, Of(SynthA));
+        var rack = DeviceChain.Create(ChainOwner.Rack, "Other") with { Devices = [Of(SynthB)] };
+        project = project.WithChain(rack) with
+        {
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.Device(effect.Id), SignalNode.Rack(rack.Id))],
+        };
+        var problems = new List<string>();
+
+        var plans = LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords).With(arp), (_, _) => null, problems);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(SynthA.Id, project.FindDevice(plan.Instrument!.Value)!.Value.Device.Definition.Id);
+        var problem = Assert.Single(problems);
+        Assert.Contains("Synth B", problem, StringComparison.Ordinal);
+        Assert.Contains("Arp", problem, StringComparison.Ordinal);
+    }
 }

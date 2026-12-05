@@ -11,7 +11,7 @@ namespace Bluestone.PluginWorker.Native;
 internal static unsafe partial class NativeMethods
 {
     public const string Library = "bluestone_plugin_host";
-    public const uint AbiVersion = 4;
+    public const uint AbiVersion = 5;
     public const uint FormatVst3 = 1;
     public const uint FormatClap = 2;
 
@@ -71,6 +71,10 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Library, EntryPoint = "bph_plugin_sidechain_channels")]
     public static partial uint PluginSidechainChannels(nint plugin);
+
+    /// <summary>1 when the plugin declares an event output (CLAP output note port, VST 3 event output bus), else 0. Main thread.</summary>
+    [LibraryImport(Library, EntryPoint = "bph_plugin_produces_events")]
+    public static partial int PluginProducesEvents(nint plugin);
 
     [LibraryImport(Library, EntryPoint = "bph_plugin_save_state")]
     public static partial int PluginSaveState(nint plugin, out nint data, out nuint length, out nint error);

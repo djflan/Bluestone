@@ -85,7 +85,7 @@ Read the full [guiding principle](docs/product-vision.md#guiding-principle) and 
 - WAVE and AIFF playback at any source rate, streamed from disk with clip gain, fades, and loops.
 - A dockable or detachable mixer console with track and Master controls, pre/post sends, and Peak + RMS, VU, K-System, or LUFS-S meters.
 - Plugin latency compensation and a shorter render-ahead path for live plugin instruments.
-- VST 3 and CLAP instruments, note effects, and audio effects hosted in worker processes.
+- VST 3 and CLAP instruments, note effects, and audio effects hosted in worker processes. A plugin that sends MIDI passes it to the devices after it, and plugin effects and instruments can take a sidechain.
 - Per-module scanning and quarantine, saved plugin state, crash recovery, configurable hosting modes, and floating editors.
 - A plugin failure can silence or restart the affected worker without taking the Bluestone application or project down with it.
 
