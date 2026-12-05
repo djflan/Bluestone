@@ -256,7 +256,6 @@ internal sealed class LiveRunner : ILiveEventSource
             _nextBlock = now;
         }
 
-        var playing = _engine is { } transport && transport.TryGetSongTimeAt(now, out _);
         if (_fixedFrames == 0)
         {
             // Up to and including the tick that is due now, so a step falls exactly when it is due.
@@ -265,7 +264,8 @@ internal sealed class LiveRunner : ILiveEventSource
             var end = Math.Max(_pumpedTo, (long)Math.Floor(_tick + 1e-6) + 1);
             var block = new LiveBlock(_pumpedTo, end);
             _pumpedTo = end;
-            Run(block, new PluginTransport(_pumpedFrame, tempo, playing));
+            _systemExclusive.BeginBlock();
+            Run(block, TransportAt(_engine, now, tempo, _sampleRate, _pumpedFrame));
             Send();
             return;
         }
@@ -279,13 +279,27 @@ internal sealed class LiveRunner : ILiveEventSource
 
         while (_nextBlock <= now || ((!_queue.IsEmpty || _ring?.IsEmpty == false) && _nextBlock <= now + period))
         {
+            var transport = TransportAt(_engine, _nextBlock, tempo, _sampleRate, _pumpedFrame);
             var block = Advance(period.TotalSeconds * TicksPerSecond(tempo), _fixedFrames);
             _nextBlock += period;
-            Run(block, new PluginTransport(_pumpedFrame, tempo, playing));
+            _systemExclusive.BeginBlock();
+            Run(block, transport);
             _pumpedFrame += _fixedFrames;
             Send();
         }
     }
+
+    /// <summary>
+    /// The transport for plugin stages of a block pumped at <paramref name="time"/> (ADR 0056): while the song plays, its
+    /// position then, so tempo-synced effects follow the song; stopped, <paramref name="freeFrame"/>, the route's own count.
+    /// </summary>
+    internal static PluginTransport TransportAt(IPlaybackTransport? engine, TimeSpan time, double tempo, int sampleRate, long freeFrame) =>
+        engine is not null && engine.TryGetSongTimeAt(time, out var position)
+            ? new PluginTransport((long)Math.Round(position.SongTime.TotalSeconds * sampleRate), tempo, true)
+            : new PluginTransport(freeFrame, tempo, false);
+
+    /// <summary>The room for the system exclusive messages of the route's block, for tests.</summary>
+    internal LiveSystemExclusiveStore SystemExclusive => _systemExclusive;
 
     /// <summary>Ends every note the route sounds, sending the releases now. For routes the audio engine does not run.</summary>
     public void ReleaseNow()

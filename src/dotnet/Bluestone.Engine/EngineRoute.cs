@@ -250,18 +250,18 @@ internal sealed class EngineRoute : ILiveEventSource
     /// </summary>
     public void BindSource(PluginNode? node)
     {
-        if (ReferenceEquals(node, _sourceNode))
+        if (ReferenceEquals(node, Volatile.Read(ref _sourceNode)))
         {
             return;
         }
 
         if (_tap is { } old)
         {
-            _sourceNode?.EventOutput.Remove(old);
+            Volatile.Read(ref _sourceNode)?.EventOutput.Remove(old);
         }
 
         var generation = Interlocked.Increment(ref _generation);
-        _sourceNode = node;
+        Volatile.Write(ref _sourceNode, node);
         _tap = node is null ? null : new SourceTap(this, generation);
         if (_tap is { } tap)
         {
@@ -270,7 +270,7 @@ internal sealed class EngineRoute : ILiveEventSource
     }
 
     /// <summary>The source's node the route listens to now, if any. Under the route lock.</summary>
-    public PluginNode? SourceNode => _sourceNode;
+    public PluginNode? SourceNode => Volatile.Read(ref _sourceNode);
 
     /// <summary>What listens to <see cref="SourceNode"/> for the route now, if anything. Under the route lock.</summary>
     public IPluginEventListener? SourceListener => _tap;
@@ -370,12 +370,6 @@ internal sealed class EngineRoute : ILiveEventSource
             _nextBlock = now;
         }
 
-        var transport = new PluginTransport(_pumpedFrame, tempo, _engine.TryGetSongTimeAt(now, out _));
-        foreach (var stage in _plugins)
-        {
-            stage.Transport = transport;
-        }
-
         if (_fixedFrames == 0)
         {
             // Up to and including the tick that is due now, so a step falls exactly when it is due.
@@ -384,6 +378,7 @@ internal sealed class EngineRoute : ILiveEventSource
             var end = Math.Max(_pumpedTo, (long)Math.Floor(_tick + 1e-6) + 1);
             var block = new LiveBlock(_pumpedTo, end);
             _pumpedTo = end;
+            SetTransport(now, tempo);
             RunPending(block);
             Send();
             return;
@@ -398,15 +393,11 @@ internal sealed class EngineRoute : ILiveEventSource
 
         while (_nextBlock <= now || ((_pending.Count > 0 || _ring?.IsEmpty == false) && _nextBlock <= now + period))
         {
+            SetTransport(_nextBlock, tempo);
             var block = Advance(period.TotalSeconds * TicksPerSecond(tempo), _fixedFrames);
             _nextBlock += period;
             RunPending(block);
             _pumpedFrame += _fixedFrames;
-            foreach (var stage in _plugins)
-            {
-                stage.Transport = transport with { SamplePosition = _pumpedFrame };
-            }
-
             Send();
         }
     }
@@ -509,7 +500,7 @@ internal sealed class EngineRoute : ILiveEventSource
     {
         var generation = Volatile.Read(ref _generation);
         var received = inbox.Take(generation, out var heard, out var lostRelease);
-        if (_sourceNode is { } source && Node is { } target && target.Loops(source))
+        if (Volatile.Read(ref _sourceNode) is { } source && Node is { } target && target.Loops(source))
         {
             // A route that would close a loop is refused (ADR 0056): nothing it queued is played.
             received = default;
@@ -623,9 +614,24 @@ internal sealed class EngineRoute : ILiveEventSource
         return new LiveBlock(start, Math.Max(start, (long)_tick), frames, origin, ticks > 0 ? frames / ticks : 0);
     }
 
+    // The plugin stages' transport for a block pumped at `time` (ADR 0056): the song's position while it plays, so
+    // tempo-synced effects follow the song; stopped, the route's own count of frames.
+    private void SetTransport(TimeSpan time, double tempo)
+    {
+        var transport = _engine.TryGetSongTimeAt(time, out var position)
+            ? new PluginTransport((long)Math.Round(position.SongTime.TotalSeconds * _sampleRate), tempo, true)
+            : new PluginTransport(_pumpedFrame, tempo, false);
+        foreach (var stage in _plugins)
+        {
+            stage.Transport = transport;
+        }
+    }
+
     // Input waiting for a route to an output goes into this block, at its start, and the chain runs.
     private void RunPending(in LiveBlock block)
     {
+        // A pumped block frees the system exclusive messages of the block before, as Render does.
+        _systemExclusive.BeginBlock();
         _input.Clear();
         if (_ring is { } ring)
         {

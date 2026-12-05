@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Bluestone.Signal.Live;
 
@@ -14,11 +15,12 @@ namespace Bluestone.Signal.Live;
 /// </remarks>
 public sealed class LiveEventRing
 {
+    private const int CacheLine = 128;
+
     private readonly (LiveEvent Event, int Generation)[] _entries;
     private readonly int _mask;
     private readonly int _noteOnRoom;
-    private long _head;
-    private long _tail;
+    private Cursors _cursors;
     private long _dropped;
     private int _release;
 
@@ -36,7 +38,7 @@ public sealed class LiveEventRing
     public long Dropped => Interlocked.Read(ref _dropped);
 
     /// <summary>Whether nothing is waiting. The consumer.</summary>
-    public bool IsEmpty => Volatile.Read(ref _head) == _tail && Volatile.Read(ref _release) == 0;
+    public bool IsEmpty => Volatile.Read(ref _cursors.Head) == _cursors.Tail && Volatile.Read(ref _release) == 0;
 
     /// <summary>
     /// Adds an event written under binding <paramref name="generation"/>. The producer only. False when it was dropped: a
@@ -44,8 +46,8 @@ public sealed class LiveEventRing
     /// </summary>
     public bool TryWrite(in LiveEvent e, int generation = 0)
     {
-        var head = _head;
-        var used = head - Volatile.Read(ref _tail);
+        var head = _cursors.Head;
+        var used = head - Volatile.Read(ref _cursors.Tail);
         if (used >= (e.IsNoteOn ? _noteOnRoom : _entries.Length))
         {
             Interlocked.Increment(ref _dropped);
@@ -58,7 +60,7 @@ public sealed class LiveEventRing
         }
 
         _entries[head & _mask] = (e, generation);
-        Volatile.Write(ref _head, head + 1);
+        Volatile.Write(ref _cursors.Head, head + 1);
         return true;
     }
 
@@ -71,8 +73,8 @@ public sealed class LiveEventRing
     /// <summary>The next event and the generation it was written under, if any. The consumer only.</summary>
     public bool TryRead(out LiveEvent e, out int generation)
     {
-        var tail = _tail;
-        if (Volatile.Read(ref _head) == tail)
+        var tail = _cursors.Tail;
+        if (Volatile.Read(ref _cursors.Head) == tail)
         {
             e = default;
             generation = 0;
@@ -80,7 +82,19 @@ public sealed class LiveEventRing
         }
 
         (e, generation) = _entries[tail & _mask];
-        Volatile.Write(ref _tail, tail + 1);
+        Volatile.Write(ref _cursors.Tail, tail + 1);
         return true;
+    }
+
+    // The producer's head and the consumer's tail on cache lines of their own (128 bytes covers Apple silicon's), so
+    // neither side's writes evict the line the other is reading.
+    [StructLayout(LayoutKind.Explicit, Size = 3 * CacheLine)]
+    private struct Cursors
+    {
+        [FieldOffset(CacheLine)]
+        public long Head;
+
+        [FieldOffset(2 * CacheLine)]
+        public long Tail;
     }
 }

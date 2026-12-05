@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using Bluestone.Application.Audio;
 using Bluestone.Audio;
 using Bluestone.Audio.Devices;
 using Bluestone.Audio.Plugins;
 using Bluestone.Plugins;
+using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Protocol.Exchange;
 using Bluestone.Tests.Unit.Plugins;
 
@@ -69,6 +71,56 @@ public sealed class CollectBudgetTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(64)]
+    [InlineData(128)]
+    public void InProcess_ASourceAndTheInstrumentItPlays_WhoseWorkersStall_WaitNoLongerThanTheBudgetInAll(int frames)
+    {
+        // Bluestone's own process rendering in the device callback (no render-ahead queue) bounds its collects as the
+        // engine process does (ADR 0056): a depth-1 run-time source in series with the depth-1 instrument it plays.
+        Assert.Equal(Share, AudioPlayback.CollectShareFor(0));
+        Assert.Equal(0, AudioPlayback.CollectShareFor(512));
+        var shape = new ExchangeOptions(frames, 0, 2);
+        var workers = new List<WorkerBlockExchange>();
+        var hosts = new List<HostBlockExchange>();
+        var builder = new AudioGraphBuilder();
+        var nodes = new int[2];
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            var path = _directory.File($"in-process-{i}");
+            workers.Add(WorkerBlockExchange.Create(path, shape, 1));
+            var host = HostBlockExchange.Open(path, 1, shape);
+            hosts.Add(host);
+            nodes[i] = builder.AddNode(new PluginNode(new InProcessProcessor(host, shape), i == 0 ? "Source" : "Instrument", frames));
+            builder.ConnectToMaster(nodes[i]);
+        }
+
+        builder.ConnectEvents(nodes[0], nodes[1], 0);
+        try
+        {
+            using var engine = new AudioEngine(Rate, frames, streamFromDisk: false) { CollectBudgetShare = AudioPlayback.CollectShareFor(0) };
+            engine.Publish(builder.Build(frames, new MixerStripState()));
+            var buffer = new float[2 * frames];
+            var budget = TimeSpan.FromSeconds(Share * frames / Rate);
+            var waits = new List<TimeSpan>();
+            for (var callback = 0; callback < 20; callback++)
+            {
+                var started = Stopwatch.GetTimestamp();
+                engine.Render(buffer, frames, 2, new AudioDeviceBlock(callback * frames, started, TimeSpan.Zero, Rate, false));
+                waits.Add(Stopwatch.GetElapsedTime(started));
+            }
+
+            // Unbounded, every callback would wait 2 × 2 ms.
+            var shortest = waits.Min();
+            Assert.True(shortest <= budget + TimeSpan.FromMilliseconds(0.25), $"Shortest callback {shortest.TotalMilliseconds:0.000} ms; budget {budget.TotalMilliseconds:0.000} ms.");
+        }
+        finally
+        {
+            hosts.ForEach(h => h.Dispose());
+            workers.ForEach(w => w.Dispose());
+        }
+    }
+
     [Fact]
     public void WithoutABudget_ACollectWaitsItsOwnCollectWait()
     {
@@ -101,5 +153,39 @@ public sealed class CollectBudgetTests : IDisposable
         }
 
         Assert.Equal(TimeSpan.FromMilliseconds(2), CollectBudget.Bound(TimeSpan.FromMilliseconds(2)));
+    }
+
+    // A plugin as Bluestone's own process plays it (PluginInstance's pipeline: not bounded by a callback of its own).
+    private sealed class InProcessProcessor(HostBlockExchange exchange, ExchangeOptions shape) : IPluginProcessor
+    {
+        private readonly PluginBlockPipeline _pipeline = new(shape.MaxFrames, shape.InputChannels, shape.ParameterChangeCapacity, 1, TimeSpan.FromMilliseconds(2), bypassOnFailure: false);
+
+        public event EventHandler<NotificationKind>? Changed
+        {
+            add
+            {
+            }
+
+            remove
+            {
+            }
+        }
+
+        public int MaxBlockFrames => shape.MaxFrames;
+
+        public int InputChannels => shape.InputChannels;
+
+        public int OutputChannels => shape.OutputChannels;
+
+        public int SidechainChannels => shape.SidechainChannels;
+
+        public int EventCapacity => shape.EventCapacity;
+
+        public int ReportedLatencyFrames => 0;
+
+        public BlockOutcome ProcessBlock(int frames, ReadOnlySpan<float> input, Span<float> output, ReadOnlySpan<PluginEvent> inputEvents, Span<PluginEvent> outputEvents, in TransportState transport, ReadOnlySpan<float> sidechain = default) =>
+            _pipeline.Process(exchange, frames, input, output[..(shape.OutputChannels * frames)], inputEvents, outputEvents, transport, sidechain);
+
+        public bool QueueParameterChange(uint parameterId, double normalizedValue, int sampleOffset) => false;
     }
 }

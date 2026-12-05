@@ -51,8 +51,21 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
     plus the latency of plugin MIDI effects on the route, into delay compensation but no audio. The source runs at
     pipeline depth 1 only when it feeds a plugin instrument; in process the instance's depth is changed to match
     (`PluginInstance.RequestPipelineDepth`), and plugin MIDI effects on live routes run at depth 1 as the engine runs
-    them. If measurement shows the serial round trips do not fit the callback, the edge delays one block instead
-    (compensated); switching that delay hands the held block on with the context it was made in, so no note-off is lost.
+    them. Same-block delivery is the default on the measurement below. Every collect in a block shares one budget
+    (`CollectBudget`, 0.6 of the block): the engine process's callback always, and Bluestone's own process when it
+    renders in the device callback (no render-ahead queue); with a queue, the queue absorbs the waits (ADR 0049). So a
+    stalled second worker cannot hold the callback past the budget in either process. The engine's instance falls back to
+    depth 2 after repeated misses; an in-process instance does not yet (each miss is a silent block).
+  - The alternative, the edge delayed one block (compensated, `AudioGraphRealizer.DelayEventsOneBlock`), is built and
+    tested at the realizer (the source's event output holds a block, and the source's way to the master is one block
+    longer) but is code-only: no setting or measurement switches it on. Switching it hands the held block on with the
+    context it was made in, so no note-off is lost.
+  - Measurement behind the same-block default: macOS (Apple M5 Max), engine path, reference plugins
+    (reference.transpose depth 1 → reference.sine depth 1) in real worker processes, 48 kHz, 30 s ×2 per config. 64
+    frames: single plugin p99 56–57 µs; serial source→instrument p50 57–58, p99 110, max 203 µs; 0 of 66,375 blocks
+    over the 800 µs collect budget. 128 frames: serial p99 110, max 120 µs; 0 misses. The engine's allocation check
+    (`--check-allocations`, AOT) passed with 0 bytes. Not measured: Windows/Linux, native or heavy-DSP plugins, real
+    device callbacks.
   - To an external output, delivery is the next pump of the MIDI thread (at least one block), at the start of the pumped
     block: sample offsets are lost there, and system exclusive is not sent to an output from a source route. Both are
     known limitations.
@@ -77,7 +90,9 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
   Only an explicit bypass passes input on.
 - **After a run-time source in the plan,** out-of-process stages on that branch are not rendered at plan time
   (`Stage.FedAtRunTime`), since the live route already runs them; connection inputs merged later are kept. Run-time
-  plugin stages on routes are given the song's transport (position, tempo, playing), not a clock of their own.
+  plugin stages on routes are given the song's transport (position, tempo, playing), not a clock of their own: on a
+  route into an instrument, the audio block's; on a route the MIDI thread pumps to an output, the song position at the
+  pumped block's start while the song plays (the route's own frame count while it is stopped).
 - **Rejected: rendering instruments at plan time like MIDI effects.** It loads a second instance at every compile,
   cannot render output that depends on audio or a sidechain, and diverges from the heard instance for plugins that
   randomize or humanize.

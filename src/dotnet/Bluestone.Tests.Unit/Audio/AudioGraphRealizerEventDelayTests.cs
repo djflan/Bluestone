@@ -1,0 +1,100 @@
+using Bluestone.Audio;
+using Bluestone.Plugins;
+using Bluestone.Plugins.Protocol;
+using Bluestone.Plugins.Protocol.Exchange;
+
+namespace Bluestone.Tests.Unit.Audio;
+
+/// <summary>
+/// The realizer's switch for a run-time source's events (ADR 0056, <see cref="AudioGraphRealizer.DelayEventsOneBlock"/>):
+/// off, the source's events reach the plugin after it in the same block; on, one block later, held by the source's event
+/// output and compensated, so the source's audio is delayed one block more on its way to the master.
+/// </summary>
+public sealed class AudioGraphRealizerEventDelayTests
+{
+    private const int Rate = 48_000;
+    private const int Block = 128;
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public void DelayingEventsOneBlock_HoldsTheSourcesEvents_AndCompensatesForTheBlock(bool delay, int delayBlocks)
+    {
+        var sourceKey = Guid.NewGuid();
+        var instrumentKey = Guid.NewGuid();
+        var builder = new AudioGraphDescriptionBuilder();
+        var source = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, sourceKey, "Chords"));
+        var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, instrumentKey, "Synth"));
+        builder.ConnectEvents(source, instrument);
+        builder.ConnectToMaster(source);
+        builder.ConnectToMaster(instrument);
+        var description = builder.Build(0, [sourceKey, instrumentKey]);
+        using var realizer = new AudioGraphRealizer(Rate, Block, _ => new SilentProcessor()) { DelayEventsOneBlock = delay };
+
+        var realized = realizer.Realize(description);
+
+        var sourceNode = realizer.PluginNodes[sourceKey];
+        var instrumentNode = realizer.PluginNodes[instrumentKey];
+        Assert.Empty(realized.Problems);
+        Assert.Equal(delayBlocks, sourceNode.EventOutput.DelayBlocks);
+        Assert.Equal(0, instrumentNode.EventOutput.DelayBlocks);
+        Assert.Equal(delayBlocks * Block, realized.Graph.LatencyFrames);
+        Assert.Equal(delayBlocks * Block, realized.Graph.DelayToMasterOf(sourceNode));
+        Assert.Equal(0, realized.Graph.DelayToMasterOf(instrumentNode));
+    }
+
+    [Fact]
+    public void SwitchingTheDelayOff_ReleasesTheSourceAtTheNextRealization()
+    {
+        var sourceKey = Guid.NewGuid();
+        var instrumentKey = Guid.NewGuid();
+        var builder = new AudioGraphDescriptionBuilder();
+        var source = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, sourceKey, "Chords"));
+        var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, instrumentKey, "Synth"));
+        builder.ConnectEvents(source, instrument);
+        builder.ConnectToMaster(instrument);
+        var description = builder.Build(0, [sourceKey, instrumentKey]);
+        using var realizer = new AudioGraphRealizer(Rate, Block, _ => new SilentProcessor()) { DelayEventsOneBlock = true };
+        realizer.Realize(description);
+
+        realizer.DelayEventsOneBlock = false;
+        var realized = realizer.Realize(description);
+
+        Assert.Equal(0, realizer.PluginNodes[sourceKey].EventOutput.DelayBlocks);
+        Assert.Equal(0, realized.Graph.LatencyFrames);
+    }
+
+    private sealed class SilentProcessor : IPluginProcessor
+    {
+        public event EventHandler<NotificationKind>? Changed
+        {
+            add
+            {
+            }
+
+            remove
+            {
+            }
+        }
+
+        public int MaxBlockFrames => Block;
+
+        public int InputChannels => 0;
+
+        public int OutputChannels => 2;
+
+        public int SidechainChannels => 0;
+
+        public int EventCapacity => 16;
+
+        public int ReportedLatencyFrames => 0;
+
+        public BlockOutcome ProcessBlock(int frames, ReadOnlySpan<float> input, Span<float> output, ReadOnlySpan<PluginEvent> inputEvents, Span<PluginEvent> outputEvents, in TransportState transport, ReadOnlySpan<float> sidechain = default)
+        {
+            output.Clear();
+            return new BlockOutcome(ProcessOutcome.Processed, 0, false);
+        }
+
+        public bool QueueParameterChange(uint parameterId, double normalizedValue, int sampleOffset) => true;
+    }
+}

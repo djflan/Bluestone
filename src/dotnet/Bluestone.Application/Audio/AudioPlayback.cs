@@ -25,11 +25,15 @@ namespace Bluestone.Application.Audio;
 /// </remarks>
 public sealed class AudioPlayback : IAudioPlayback
 {
+    // As the engine process bounds its device callback (ADR 0044 step 7).
+    private const double CallbackCollectShare = 0.6;
+
     /// <summary>How long the live queue stays after the last live note before the playback queue comes back.</summary>
     public static readonly TimeSpan LiveHold = TimeSpan.FromSeconds(10);
 
     private static readonly TimeSpan DefaultCheckInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan AsioRetryInterval = TimeSpan.FromSeconds(5);
+
     private readonly PlaybackController _playback;
     private readonly ProjectSession _session;
     private readonly Func<DeviceId, PluginInstance?> _instances;
@@ -442,7 +446,11 @@ public sealed class AudioPlayback : IAudioPlayback
         Close();
         var rate = output.SampleRate;
         var block = AudioBlockSize.For(output.Status.DeviceBufferFrames, settings.BufferFrames, _maxBlockFrames);
-        var engine = new AudioEngine(rate, block, audioClick: new PlaybackAudioClickSource(_playback.Transport)) { TestTone = _testTone ? new ToneNode(440, 0.125) : null };
+        var engine = new AudioEngine(rate, block, audioClick: new PlaybackAudioClickSource(_playback.Transport))
+        {
+            TestTone = _testTone ? new ToneNode(440, 0.125) : null,
+            CollectBudgetShare = CollectShareFor(output.QueuedFrames),
+        };
         var device = Math.Max(Math.Max(settings.BufferFrames, output.Status.MaxBufferFrames), block);
         engine.Transport.Follow(new PlaybackTimeline(_playback.Transport), toleranceFrames: Math.Max(rate / 100, 2 * (device + block)));
         lock (_gate)
@@ -577,6 +585,14 @@ public sealed class AudioPlayback : IAudioPlayback
             _playback.Transport.Nudge(TimeSpan.FromSeconds(average / 2 / engine.SampleRate));
         }
     }
+
+    /// <summary>
+    /// The share of a block that plugin collects may wait for in all (<see cref="AudioEngine.CollectBudgetShare"/>): rendering
+    /// in the device callback (no queue), the engine process's, so serial depth-1 plugins (a run-time source and the
+    /// instrument it plays, ADR 0056) cannot hold the callback past it; with a render-ahead queue none, the queue absorbs
+    /// the waits (ADR 0049).
+    /// </summary>
+    internal static double CollectShareFor(int queuedFrames) => queuedFrames == 0 ? CallbackCollectShare : 0;
 
     private static bool Failed(IAudioOutput output)
     {
