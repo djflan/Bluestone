@@ -247,15 +247,53 @@ unsafe extern "system" fn window_procedure(
             );
             0
         }
+        (WM_DPICHANGED, Some(state)) => {
+            // The window moved to a monitor with another scale (the worker is per-monitor DPI aware; see its
+            // app.manifest). Take the size Windows suggests, which lays the header out again for the new scale and
+            // reports the plugin area's size, then tell the plugin its new scale; a plugin that sizes itself for it
+            // asks to be resized afterwards, so its own size wins.
+            // SAFETY: lparam is the suggested RECT the system passes with this message; the header is our own child
+            // window and its user data is the HeaderData this module stored, or null.
+            unsafe {
+                let suggested = &*(lparam as *const RECT);
+                SetWindowPos(
+                    window,
+                    std::ptr::null_mut(),
+                    suggested.left,
+                    suggested.top,
+                    suggested.right - suggested.left,
+                    suggested.bottom - suggested.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                InvalidateRect(state.header, std::ptr::null(), 0);
+                if let Some(data) =
+                    (GetWindowLongPtrW(state.header, GWLP_USERDATA) as *const HeaderData).as_ref()
+                {
+                    update_tips(state.header, data);
+                }
+            }
+            (state.callback)(WindowEvent::ScaleChanged {
+                scale: dpi_changed_scale(wparam),
+            });
+            0
+        }
         // SAFETY: default handling.
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
 }
 
+/// The new scale WM_DPICHANGED carries: the DPI is in both words of `wparam` (X in the low word, always equal to Y).
+fn dpi_changed_scale(wparam: WPARAM) -> f64 {
+    scale_from_dpi((wparam & 0xFFFF) as u32)
+}
+
+fn scale_from_dpi(dpi: u32) -> f64 {
+    if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
+}
+
 fn scale_of(window: HWND) -> f64 {
     // SAFETY: plain call; 0 for a window that is gone.
-    let dpi = unsafe { GetDpiForWindow(window) };
-    if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
+    scale_from_dpi(unsafe { GetDpiForWindow(window) })
 }
 
 /// Puts the header across the top of a client area `width` × `height` and the plugin's area below it, and reports the
@@ -793,5 +831,14 @@ mod tests {
         message.message = WM_SYSCOMMAND;
         message.wParam = SC_CLOSE as usize;
         assert!(!user_close_input(&message));
+    }
+
+    #[test]
+    fn dpi_changed_reports_the_new_scale_from_its_wparam() {
+        // 144 DPI (150%) in both words, as Windows sends it.
+        assert_eq!(dpi_changed_scale((144 << 16) | 144), 1.5);
+        assert_eq!(dpi_changed_scale((96 << 16) | 96), 1.0);
+        assert_eq!(dpi_changed_scale((192 << 16) | 192), 2.0);
+        assert_eq!(dpi_changed_scale(0), 1.0);
     }
 }

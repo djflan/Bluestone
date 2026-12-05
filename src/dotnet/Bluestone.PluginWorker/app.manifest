@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Windows application manifest for the plugin worker (ignored on macOS and Linux). Plugin editors are windows of this
+     process, so it declares per-monitor DPI awareness (V2, falling back to V1 before Windows 10 1703): without it
+     Windows renders the process at 96 DPI and stretches its windows, so editors are blurry on scaled displays and every
+     plugin is told a content scale of 1. Editor windows follow WM_DPICHANGED (bluestone_plugin_host, gui_windows.rs). -->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="Bluestone.PluginWorker" />
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>

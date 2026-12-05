@@ -498,7 +498,10 @@ the plugin's editor in a top-level window of its own: an NSWindow on macOS (VST 
 window on Windows (`HWND`, `win32`), an X11 window on Linux (`X11EmbedWindowID`, `x11`, with the plugin's timers and
 file descriptors served by the worker's run loop). A CLAP plugin that can only float shows its own window. The window
 follows the plugin's resize requests and passes user resizes to the plugin; content scale is given on Windows and
-Linux (macOS sizes are points). Closing the window or `CloseEditorAsync` destroys the view; a window the user closes
+Linux (macOS sizes are points). On Windows the worker is per-monitor (V2) DPI aware (its application manifest), so
+editors render at the monitor's scale instead of being stretched, and an editor moved to a monitor with another scale
+takes the size Windows suggests and gives the plugin the new scale (CLAP `set_scale`, VST 3 `setContentScaleFactor`).
+Closing the window or `CloseEditorAsync` destroys the view; a window the user closes
 is reported (`EditorClosed`). A worker that dies takes its window with it: the device shows Crashed, and after a
 restart the editor opens again. On macOS and Windows, when an active host-owned editor is closed by the user, the worker
 can request focus back for Bluestone; the operating system ultimately decides whether to grant it. Linux editor-close
