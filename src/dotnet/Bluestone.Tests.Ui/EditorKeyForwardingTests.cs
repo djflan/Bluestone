@@ -711,20 +711,29 @@ public sealed class EditorKeyForwardingTests
     });
 
     [Fact]
-    public Task PolledCapsLock_RapidFlipsWithinOneClockTick_DoNotLatchAnAmbiguousTimestamp() => HeadlessApp.RunAsync(async () =>
+    public Task PolledCapsLock_RapidFlipsWithinOneClockTick_WaitForTheClock_AndDoNotLatchAnAmbiguousTimestamp() => HeadlessApp.RunAsync(async () =>
     {
         using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
         var keyboard = new ComputerKeyboardViewModel(provider);
         var caps = false;
+        uint time = 1000;
         await using var app = await AppUnderTest.OpenAsync(
-            keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => 1000, pollCapsLock: true, isActive: () => true);
+            keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => time, pollCapsLock: true, isActive: () => true);
 
         for (var i = 0; i < 4; i++)
         {
             caps = !caps;
+            time += 2;
             app.Window.PollCapsLockState();
             Assert.Equal(caps, keyboard.IsEnabled);
+
+            caps = !caps;
+            app.Window.PollCapsLockState();
+            app.Window.PollCapsLockState();
             Assert.Equal(KeyboardTimelineResult.Applied, keyboard.TimelineStatus);
+            time += 2;
+            app.Window.PollCapsLockState();
+            Assert.Equal(caps, keyboard.IsEnabled);
         }
     });
 
@@ -734,10 +743,12 @@ public sealed class EditorKeyForwardingTests
         using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
         var keyboard = new ComputerKeyboardViewModel(provider);
         var caps = false;
+        uint time = 1000;
         await using var app = await AppUnderTest.OpenAsync(
-            keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => 1000, pollCapsLock: true, isActive: () => true);
+            keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => time, pollCapsLock: true, isActive: () => true);
 
         caps = true;
+        time = 1005;
         app.Window.PollCapsLockState();
         app.Window.KeyRelease(Key.CapsLock, RawInputModifiers.None, PhysicalKey.CapsLock, null);
         Assert.True(keyboard.IsEnabled);
