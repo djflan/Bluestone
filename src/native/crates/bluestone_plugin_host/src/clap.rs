@@ -1100,6 +1100,12 @@ impl Instance for ClapInstance {
                         set_size(plugin, w, h);
                     }
                 }
+                gui::WindowEvent::ScaleChanged { scale } => {
+                    // SAFETY: the plugin's gui extension, on the main thread, while the editor exists.
+                    if let Some(set_scale) = (&*gui_pointer).set_scale {
+                        set_scale(plugin, scale);
+                    }
+                }
             });
             let window = Rc::new(gui::Window::create(
                 title, width, height, resizable, callback,

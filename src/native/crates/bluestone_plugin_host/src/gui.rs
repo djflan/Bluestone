@@ -62,10 +62,14 @@ pub(crate) fn set_bluestone_active(active: bool) -> bool {
 }
 
 /// Something that happened to an editor window, delivered on the main thread while events are pumped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowEvent {
     /// The content area now has this size (points on macOS, pixels elsewhere).
     Resized { width: u32, height: u32 },
+    /// The window moved to a display with another scale (Windows: WM_DPICHANGED), now `scale` pixels per logical
+    /// unit. The window has already taken its new size; the plugin is told the new scale.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    ScaleChanged { scale: f64 },
     /// The user asked to close the window; the window stays until its owner drops it.
     CloseRequested,
 }

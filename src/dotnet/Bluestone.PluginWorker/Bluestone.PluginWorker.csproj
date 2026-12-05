@@ -8,6 +8,8 @@
     <RootNamespace>Bluestone.PluginWorker</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Per-monitor DPI awareness for plugin editors; embedded in the Windows apphost only (see app.manifest). -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Bluestone.Tests.Unit" />

@@ -1290,6 +1290,11 @@ impl Instance for Vst3Instance {
                     };
                     callback_view.onSize(&mut rect);
                 }
+                gui::WindowEvent::ScaleChanged { scale } => {
+                    if let Some(support) = callback_view.cast::<IPlugViewContentScaleSupport>() {
+                        support.setContentScaleFactor(scale as f32);
+                    }
+                }
             });
             let window = Rc::new(gui::Window::create(
                 title,
