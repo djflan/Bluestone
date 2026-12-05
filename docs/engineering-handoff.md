@@ -520,3 +520,9 @@ follow-ups.
       colors in `Brand/F7Art.cs` relies on review.
 20. **Design-language follow-ups:** comparing ruler numerals in `Font.Ui` and `Font.Mono` remains deferred; they
     continue to use `Font.Ui`. This style-guide pass did not include a broader screen-reader audit.
+21. **User-controlled UI scale ([#188](https://github.com/djflan/Bluestone/issues/188)), deferred until the UI
+    settles before 1.0:** a persisted Display setting that scales Bluestone-owned UI through an app-owned layout
+    transform over OS DPI (Avalonia's `TopLevel.RenderScaling` is platform-derived and read-only), excluding plugin
+    editors. A headless probe at 125% over simulated 150%/200% OS scales showed no obvious clipping; physical displays
+    were not checked. Not built: the setting, transforms for detached windows, dialogs, and popups, and scale-aware
+    pixel snapping and raster caches in `ConsolePaint`, `LedFade`, and `MarbleSlab`.
