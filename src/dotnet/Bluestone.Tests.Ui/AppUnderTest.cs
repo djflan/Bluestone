@@ -92,7 +92,9 @@ internal sealed class AppUnderTest : IAsyncDisposable
         IMonotonicClock? clock = null,
         Func<bool?>? capsLockReader = null,
         bool capsLockReaderMayBlock = false,
-        Func<uint>? inputTimestampReader = null)
+        Func<uint>? inputTimestampReader = null,
+        bool pollCapsLock = false,
+        Func<bool>? isActive = null)
     {
         session ??= new ProjectSession();
         clock ??= SystemMonotonicClock.Instance;
@@ -108,6 +110,8 @@ internal sealed class AppUnderTest : IAsyncDisposable
             CapsLockReader = capsLockReader ?? (() => null),
             CapsLockReaderMayBlock = capsLockReaderMayBlock,
             InputTimestampReader = inputTimestampReader,
+            PollCapsLock = pollCapsLock,
+            IsActiveReader = isActive,
         };
         var viewModel = new MainViewModel(session, playback, endpoints, dialogs ?? new NoDialogs(), new AvaloniaDispatcher(), keyboard: keyboard, plugins: plugins?.Invoke(session))
         {

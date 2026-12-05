@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<WorkspaceView, ViewWindow> _detached = [];
     private uint? _rawInputTime;
     private Task<bool?>? _capsRead;
+    private uint? _lastCapsTimestamp;
     private CapsLockObservationKind _capsReadKind;
     private CapsLockReadRequest? _pendingCapsEvent;
     private CapsLockReadRequest? _pendingCapsSnapshot;
@@ -72,6 +73,15 @@ public partial class MainWindow : Window
     internal Func<bool?> CapsLockReader { get; init; } = SystemCapsLock.Read;
 
     internal bool CapsLockReaderMayBlock { get; init; } = OperatingSystem.IsLinux();
+
+    /// <summary>
+    /// Whether frames poll Caps Lock while the window is active. Avalonia's macOS backend raises no key event for Caps Lock
+    /// (it arrives as a modifier change), so the state is polled there.
+    /// </summary>
+    internal bool PollCapsLock { get; init; } = OperatingSystem.IsMacOS();
+
+    /// <summary>Overrides whether the window counts as active for Caps Lock polling.</summary>
+    internal Func<bool>? IsActiveReader { get; init; }
 
     internal Func<uint>? InputTimestampReader { get; init; }
 
@@ -914,6 +924,7 @@ public partial class MainWindow : Window
         }
 
         vm.OnFrame();
+        PollCapsLockState();
         if (vm.Workspace.Mixer.IsDetached
             || (vm.IsEditorVisible && vm.LowerPane == LowerPane.Mixer && vm.Workspace.Mixer.IsDocked))
         {
@@ -1648,6 +1659,27 @@ public partial class MainWindow : Window
         keyboard.ResetTimestampedHistory(CurrentClockTime(), capsLock, keyboard.IsEnabled);
     }
 
+    /// <summary>Notices a Caps Lock change that raised no key event (macOS) and observes it as a key press would.</summary>
+    internal void PollCapsLockState()
+    {
+        if (!PollCapsLock || CapsLockReaderMayBlock || !(IsActiveReader?.Invoke() ?? IsActive) || _capsReadClosed
+            || _viewModel?.Keyboard is not { ObservedCapsLock: { } observed } keyboard
+            || CapsLockReader() is not { } state || state == observed)
+        {
+            return;
+        }
+
+        // Never invent a timestamp: if the clock hasn't advanced past the last Caps Lock observation, retry next frame.
+        var now = CurrentClockTime();
+        if (_lastCapsTimestamp is { } last && unchecked((int)(now - last)) <= 0)
+        {
+            return;
+        }
+
+        _lastCapsTimestamp = now;
+        _ = keyboard.ObserveCapsLock(state, now, CapsLockObservationKind.Event);
+    }
+
     private void ObserveCapsLock(CapsLockObservationKind kind = CapsLockObservationKind.Snapshot, bool keyRelease = false)
     {
         if (_viewModel?.Keyboard is not { } keyboard || _capsReadClosed)
@@ -1661,6 +1693,14 @@ public partial class MainWindow : Window
         {
             if (CapsLockReader() is { } state)
             {
+                // Only a same-timestamp duplicate of the last observation is dropped; later snapshots stay in the history for late replay.
+                if (PollCapsLock && request.Kind == CapsLockObservationKind.Snapshot && state == keyboard.ObservedCapsLock
+                    && request.Timestamp == _lastCapsTimestamp)
+                {
+                    return;
+                }
+
+                _lastCapsTimestamp = request.Timestamp;
                 _ = keyboard.ObserveCapsLock(state, request.Timestamp, request.Kind);
             }
             return;
