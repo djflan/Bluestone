@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
 using Bluestone.Application.Sessions;
@@ -300,6 +301,49 @@ public sealed class PluginDeviceHostTests
         Assert.Null(bridge.InstanceOf(missing.Id));
         Assert.Equal(0, host.Manager.WorkerLaunchCount);
         Assert.Equal([1, 2, 3], session.Project.FindDevice(missing.Id)!.Value.Device.State!.Data.ToArray());
+    }
+
+    [Theory]
+    [InlineData("vst3")]
+    [InlineData("clap")]
+    public async Task APluginsEventOutput_RefinesItsDefinition_AndInstrumentsAreGivenASidechain(string format)
+    {
+        // ADR 0056: the event output is known once an instance runs; the definition then replaces events downstream.
+        await using var host = new PluginTestHost();
+        var plugins = await NativePluginTests.ScanAsync(host, format);
+        var (echo, sine, trigger, carrier) = (plugins["Test Echo"], plugins["Test Sine"], plugins["Test Trigger"], plugins["Test Carrier"]);
+        var session = new ProjectSession();
+        var keys = Track.Create("Keys");
+        var drums = Track.Create("Drums", TrackRole.Audio);
+        var devices = new[] { echo, sine, carrier }.Select(p => DeviceInstance.Create(PluginDeviceHost.DefinitionOf(p).ToReference())).ToArray();
+        var triggerDevice = DeviceInstance.Create(PluginDeviceHost.DefinitionOf(trigger).ToReference());
+        var project = session.Project with { Sequence = session.Project.Sequence.WithTrack(keys).WithTrack(drums) };
+        Set(session, project
+            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(keys.Id)) with { Devices = [.. devices] })
+            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(drums.Id)) with { Devices = [triggerDevice] }));
+        await using var bridge = new PluginDeviceHost(host.Manager, session, [], maxBlockFrames: Frames);
+        bridge.SetAvailable([echo, sine, trigger, carrier], new[] { echo, sine, trigger, carrier }.ToImmutableDictionary(p => p, _ => NativePluginTests.ModulePath(format)));
+        var before = bridge.Extend(DeviceCatalog.BuiltIn);
+        Assert.False(before.Find(devices[0].Definition.Id)!.ProducesAudioAndEvents, "unknown until an instance reports");
+
+        await bridge.SyncAsync(session.Project, Ct);
+
+        var catalog = bridge.Extend(DeviceCatalog.BuiltIn);
+        Assert.NotSame(before, catalog);
+        var echoDefinition = catalog.Find(devices[0].Definition.Id)!;
+        Assert.Equal((DeviceCategory.Instrument, true, EventClass.Transmitted, EventClass.None), (echoDefinition.Category, echoDefinition.ProducesAudioAndEvents, echoDefinition.Handles, echoDefinition.PassesThrough));
+        var triggerDefinition = catalog.Find(triggerDevice.Definition.Id)!;
+        Assert.Equal((DeviceCategory.AudioEffect, true, EventClass.Transmitted), (triggerDefinition.Category, triggerDefinition.ProducesAudioAndEvents, triggerDefinition.Handles));
+        Assert.False(catalog.Find(devices[1].Definition.Id)!.ProducesAudioAndEvents);
+        Assert.Equal(SignalKinds.Audio, catalog.Find(devices[2].Definition.Id)!.Produces);
+        foreach (var device in devices)
+        {
+            host.Track(bridge.InstanceOf(device.Id)!);
+            Assert.Equal(2, bridge.InstanceOf(device.Id)!.Request.SidechainChannels);
+        }
+
+        Assert.True(bridge.StatusOf(devices[2])!.HasSidechain, "the carrier's aux input is its sidechain");
+        Assert.False(bridge.StatusOf(devices[1])!.HasSidechain, "the sine has no audio input");
     }
 
     [Fact]

@@ -139,7 +139,8 @@ internal sealed class EngineRoute : ILiveEventSource
 
             if (stage.Plugin is { } effect)
             {
-                // Plugin MIDI effects handle notes, as their device definitions say.
+                // Plugin MIDI effects handle every transmitted class, as their device definitions say (ADR 0056). Only
+                // MIDI effects are route stages until engine protocol 15 carries each stage's classes.
                 var pluginStage = new EnginePluginStage(plugin(effect));
                 if (plugins.Count == 0)
                 {
@@ -147,7 +148,7 @@ internal sealed class EngineRoute : ILiveEventSource
                 }
 
                 plugins.Add(pluginStage);
-                stages.Add((pluginStage, EventClass.Notes));
+                stages.Add((pluginStage, EventClass.Transmitted));
                 continue;
             }
 

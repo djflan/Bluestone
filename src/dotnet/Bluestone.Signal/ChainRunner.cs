@@ -50,6 +50,13 @@ public enum StageKind
     /// worker). If that fails, its events pass through unchanged and the failure is reported.
     /// </summary>
     OutOfProcess,
+
+    /// <summary>
+    /// A plugin that makes audio and events (an instrument or audio effect with an event output, ADR 0056). It plays the
+    /// classes it handles (<see cref="IChainObserver.InstrumentInput"/>, so its audio node is fed), and its output exists
+    /// only while it runs, so nothing continues in the plan after it.
+    /// </summary>
+    RunTime,
 }
 
 /// <summary>
@@ -177,6 +184,11 @@ public sealed class ChainRunner
             {
                 observer?.InstrumentInput(stage.Device.Id, _handled.Events);
                 SignalBuffer.Swap(_current, _around);
+            }
+            else if (stage.Kind == StageKind.RunTime)
+            {
+                observer?.InstrumentInput(stage.Device.Id, _handled.Events);
+                _current.Clear();
             }
             else
             {
@@ -372,6 +384,11 @@ public sealed class ChainRunner
             {
                 Receives = definition.Inputs.Any(p => p.Kind == SignalKind.Events),
             };
+        }
+
+        if (consumesEvents && definition.ProducesAudioAndEvents)
+        {
+            return new Stage(device, StageKind.RunTime, definition.Handles, EventClass.None, null, null, null);
         }
 
         if (consumesEvents && !definition.Produces.HasFlag(SignalKinds.Events))

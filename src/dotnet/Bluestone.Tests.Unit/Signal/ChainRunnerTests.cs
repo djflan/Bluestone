@@ -227,6 +227,65 @@ public sealed class ChainRunnerTests
         Assert.Equal([events[0]], output);
     }
 
+    // A plugin instrument that puts out events (ADR 0056): it plays everything it is given and its output replaces the
+    // chain's events, but only while it runs, so nothing continues in the plan after it.
+    private static readonly DeviceDefinition EventSynth = new()
+    {
+        Id = new DeviceDefinitionId("plugin:test.event-synth"),
+        Name = "Chord Synth",
+        Origin = DeviceOrigin.Plugin,
+        Consumes = SignalKinds.Events,
+        Produces = SignalKinds.Audio | SignalKinds.Events,
+        Handles = EventClass.Transmitted,
+        EventThru = EventClass.None,
+    };
+
+    private static readonly DeviceDefinition EventAudioEffect = EventSynth with
+    {
+        Id = new DeviceDefinitionId("plugin:test.event-fx"),
+        Name = "Trigger",
+        Consumes = SignalKinds.Audio | SignalKinds.Events,
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APluginThatMakesAudioAndEvents_PlaysWhatItHandles_AndNothingContinuesInThePlan(bool audioEffect)
+    {
+        var definition = audioEffect ? EventAudioEffect : EventSynth;
+        var source = Instance(definition);
+        var after = Instance(TestDevices.Synth);
+        var events = Keyed(0, XgOn(), Program(0, 1), Volume(0, 90), Note(0));
+        var observer = new CollectingObserver();
+        var runner = new ChainRunner(Chain(source, after), Catalog.With(definition), Resolution);
+        var output = new SignalBuffer();
+
+        runner.Run(SignalBlock.Everything, events, output, default, observer);
+
+        Assert.Equal(StageKind.RunTime, runner.KindOf(source.Id));
+        Assert.Equal(events, observer.Instruments[source.Id]);
+        Assert.Empty(observer.After[source.Id]);
+        Assert.Empty(observer.Instruments[after.Id]);
+        Assert.Equal(0, output.Count);
+        Assert.Empty(runner.Diagnostics);
+    }
+
+    [Fact]
+    public void ABypassedEventSource_IsPurePassThrough()
+    {
+        var source = Instance(EventSynth) with { IsBypassed = true };
+        var after = Instance(TestDevices.Synth);
+        var events = Keyed(0, XgOn(), Note(0));
+        var observer = new CollectingObserver();
+
+        var output = Run(Chain(source, after), events, Catalog.With(EventSynth), observer: observer);
+
+        Assert.False(observer.Instruments.ContainsKey(source.Id));
+        Assert.Equal(events, observer.After[source.Id]);
+        Assert.Equal([events[1]], observer.Instruments[after.Id]);
+        Assert.Equal(events, output);
+    }
+
     [Fact]
     public void ThroughClasses_AreDerivedFromTheCategory_UnlessTheDefinitionSaysOtherwise()
     {

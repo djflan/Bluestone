@@ -131,4 +131,59 @@ public sealed class LiveRoutePlanTests
 
         Assert.Single(LiveRoutePlan.FindAll(project, keys.Id, Catalog, (_, _) => null));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APluginThatMakesAudioAndEvents_IsPlayed_NeverRunAsAStage_AndEndsTheRoute(bool audioEffect)
+    {
+        var definition = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.chords"),
+            Name = "Chords",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = audioEffect ? SignalKinds.Audio | SignalKinds.Events : SignalKinds.Events,
+            Produces = SignalKinds.Audio | SignalKinds.Events,
+            Handles = EventClass.Transmitted,
+            EventThru = EventClass.None,
+        };
+        var source = Of(definition);
+        var b = Of(SynthB);
+        var (project, track) = TrackWith(source, b);
+        var instrument = ExternalInstrument.Create("Hardware", new EndpointReference("loopback", "hw", "Hardware"));
+        project = project with
+        {
+            Instruments = [instrument],
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.ExternalPart(instrument.Id))],
+        };
+
+        var plans = LiveRoutePlan.FindAll(project, track.Id, Catalog.With(definition), (_, _) => Hardware);
+
+        var only = Assert.Single(plans);
+        Assert.Equal(LiveTargetKind.Software, only.Target);
+        Assert.Equal(source.Id, only.Instrument);
+        Assert.Empty(only.Stages);
+    }
+
+    [Fact]
+    public void ABypassedPluginNoteEffect_IsNotAStage()
+    {
+        var arp = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.arp"),
+            Name = "Plugin Arp",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Events,
+            Handles = EventClass.Transmitted,
+            EventThru = EventClass.None,
+        };
+        var a = Of(SynthA);
+        var (project, track) = TrackWith(Of(arp) with { IsBypassed = true }, a);
+
+        var only = Assert.Single(LiveRoutePlan.FindAll(project, track.Id, Catalog.With(arp), (_, _) => null));
+
+        Assert.Equal(a.Id, only.Instrument);
+        Assert.Empty(only.Stages);
+    }
 }

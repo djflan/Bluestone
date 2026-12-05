@@ -31,8 +31,8 @@ public readonly record struct SignalPresence(EventClass Events, bool Audio, bool
     /// <summary>
     /// The presence after <paramref name="device"/>. A bypassed device changes nothing. A device that does
     /// not send events on (an instrument) takes out only the handled classes it does not pass through
-    /// (<see cref="DeviceDefinition.PassesThrough"/>, as <c>ChainRunner</c> does; ADR 0037), and an effect
-    /// that sends events on leaves what was there. Audio appears after anything that makes it, and a device with an
+    /// (<see cref="DeviceDefinition.PassesThrough"/>, as <c>ChainRunner</c> does; ADR 0037), an effect
+    /// that sends events on leaves what was there, and a plugin that puts out events may add any class it handles (ADR 0056). Audio appears after anything that makes it, and a device with an
     /// input (a receiver) may add what that input takes.
     /// </summary>
     public SignalPresence Through(DeviceInstance device, DeviceDefinitionLookup definitions)
@@ -53,6 +53,11 @@ public readonly record struct SignalPresence(EventClass Events, bool Audio, bool
         if (definition.Consumes.HasFlag(SignalKinds.Events) && !definition.Produces.HasFlag(SignalKinds.Events))
         {
             events &= ~(definition.Handles & ~definition.PassesThrough);
+        }
+        else if (definition.Origin == DeviceOrigin.Plugin && definition.Produces.HasFlag(SignalKinds.Events))
+        {
+            // A plugin's event output may make any class it handles from nothing, even from audio alone (ADR 0056).
+            events |= EventClass.Transmitted & definition.Handles;
         }
 
         var audio = Audio || (definition.Produces.HasFlag(SignalKinds.Audio) && !definition.Consumes.HasFlag(SignalKinds.Audio));

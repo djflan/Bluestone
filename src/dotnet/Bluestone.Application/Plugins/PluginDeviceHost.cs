@@ -66,6 +66,8 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
     private readonly ConcurrentDictionary<DeviceId, PluginInstance> _instances = new();
     private readonly ConcurrentDictionary<DeviceId, EventHandler<PluginStatusChangedEventArgs>> _handlers = new();
     private readonly ConcurrentDictionary<DeviceDefinitionId, ImmutableArray<WorkerParameter>> _parameters = new();
+    private readonly ConcurrentDictionary<DeviceDefinitionId, bool> _producesEvents = new();
+    // Changes whenever a reported parameter list or event output changes a plugin's definition.
     private int _parametersVersion;
     private volatile ExtendedCatalog? _extended;
     // The value each running plugin parameter was last given by the host or recorded from the plugin. The project is
@@ -367,19 +369,30 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
 
     /// <summary>
     /// A device definition for a plugin: data only, never runnable in Bluestone's process. What it handles follows
-    /// its kind: an instrument takes notes, controllers, and programs and makes audio; a MIDI effect takes notes
-    /// (everything else passes around it, as the host promises); an audio effect takes and makes audio, and has a
-    /// sidechain input (ADR 0037), used when the plugin has an auxiliary input bus and ignored otherwise.
+    /// its kind: an instrument takes notes, controllers, and programs and makes audio; an audio effect takes and makes
+    /// audio. Instruments and audio effects have a sidechain input (ADR 0037, ADR 0056), used when the plugin has an
+    /// auxiliary input bus and ignored otherwise. A MIDI effect, and any plugin with an event output
+    /// (<paramref name="producesEvents"/>, known once an instance has run), takes every transmitted class and replaces
+    /// them with what it puts out (ADR 0056).
     /// </summary>
-    public static DeviceDefinition DefinitionOf(PluginIdentity plugin, IEnumerable<WorkerParameter>? parameters = null)
+    public static DeviceDefinition DefinitionOf(PluginIdentity plugin, IEnumerable<WorkerParameter>? parameters = null, bool producesEvents = false)
     {
         ArgumentNullException.ThrowIfNull(plugin);
         var (consumes, produces, handles) = plugin.Kind switch
         {
             PluginKind.Instrument => (SignalKinds.Events, SignalKinds.Audio, EventClass.Notes | EventClass.Controllers | EventClass.Programs),
-            PluginKind.MidiEffect => (SignalKinds.Events, SignalKinds.Events, EventClass.Notes),
+            PluginKind.MidiEffect => (SignalKinds.Events, SignalKinds.Events, EventClass.Transmitted),
             _ => (SignalKinds.Audio, SignalKinds.Audio, EventClass.None),
         };
+        EventClass? thru = null;
+        if (plugin.Kind == PluginKind.MidiEffect || producesEvents)
+        {
+            consumes |= SignalKinds.Events;
+            produces |= SignalKinds.Events;
+            handles = EventClass.Transmitted;
+            thru = EventClass.None;
+        }
+
         return new DeviceDefinition
         {
             Id = DefinitionIdOf(plugin),
@@ -390,7 +403,8 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
             Consumes = consumes,
             Produces = produces,
             Handles = handles,
-            Inputs = plugin.Kind == PluginKind.AudioEffect ? [new DeviceInputPort(DeviceInputPort.Sidechain, "Sidechain", SignalKind.Audio)] : [],
+            EventThru = thru,
+            Inputs = plugin.Kind != PluginKind.MidiEffect ? [new DeviceInputPort(DeviceInputPort.Sidechain, "Sidechain", SignalKind.Audio)] : [],
             Parameters = [.. (parameters ?? []).Where(p => p.IsUserFacing).Select(p => new DeviceParameter(new ParameterId(p.Id), p.Name, 0, 1, p.DefaultValue, p.StepCount, p.Units))],
         };
     }
@@ -415,7 +429,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
         }
 
         var result = plugins
-            .Aggregate(catalog, (c, p) => c.With(DefinitionOf(p.Value, _parameters.GetValueOrDefault(p.Key, []))))
+            .Aggregate(catalog, (c, p) => c.With(DefinitionOf(p.Value, _parameters.GetValueOrDefault(p.Key, []), _producesEvents.GetValueOrDefault(p.Key))))
             .WithRenderer(new PluginEventRenderer(this));
         _extended = new ExtendedCatalog(catalog, plugins, version, result);
         return result;
@@ -715,7 +729,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
             Hosting = hosting.ModeFor(plugin),
             RestartPolicy = hosting.RestartPolicy,
             ModulePath = _modulePaths.GetValueOrDefault(plugin),
-            SidechainChannels = plugin.Kind == PluginKind.AudioEffect ? 2 : 0,
+            SidechainChannels = plugin.Kind == PluginKind.MidiEffect ? 0 : 2,
             RestoreFrom = captured ?? (device.State is { } saved
                 ? new PluginStateSnapshot(plugin, new PluginStateData(saved.Format, [.. saved.Data.Span]), parameters, DateTimeOffset.UnixEpoch)
                 : null),
@@ -725,6 +739,13 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
         if (!instance.Parameters.IsEmpty)
         {
             _parameters[device.Definition.Id] = instance.Parameters;
+            Interlocked.Increment(ref _parametersVersion);
+        }
+
+        // Whether it has an event output is known only now (ADR 0056); a change refines the definition and the plan.
+        if (instance.Status.State == PluginInstanceState.Running && _producesEvents.GetValueOrDefault(device.Definition.Id) != instance.PluginProducesEvents)
+        {
+            _producesEvents[device.Definition.Id] = instance.PluginProducesEvents;
             Interlocked.Increment(ref _parametersVersion);
         }
 

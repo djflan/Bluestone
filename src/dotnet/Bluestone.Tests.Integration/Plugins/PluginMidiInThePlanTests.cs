@@ -88,7 +88,7 @@ public sealed class PluginMidiInThePlanTests
 
         var prepared = PlaybackRouting.Prepare(session.Project, catalog, ProfileCatalog.Empty, directory.GetEndpoints());
 
-        // Notes move up a fifth with their positions and lengths intact; the controller and SysEx go around the plugin.
+        // Notes move up a fifth with their positions and lengths intact; the plugin sends the controller and SysEx on.
         Assert.Equal(["0:sysex9", "0:cc7", "0:67/240", "240:71/240", "480:67/240", "480:74/240"], Notes(prepared.Graph));
         Assert.DoesNotContain(prepared.Graph.Diagnostics, d => d.Device == transpose.Id);
         var plan = prepared.Compile(session.Project.Sequence);
@@ -189,6 +189,26 @@ public sealed class PluginMidiInThePlanTests
         Assert.True(await bridge.RestartAsync(transpose.Id, Ct));
         host.Track(instance);
         Assert.Equal(["0:sysex9", "0:cc7", "0:67/240", "240:71/240", "480:67/240", "480:74/240"], Notes(SignalGraph.Evaluate(session.Project, catalog)));
+    }
+
+    [Fact]
+    public async Task AnEventThePluginCannotBeSent_IsDropped_NotPassedAroundIt_AndThePlanSaysSo()
+    {
+        // ADR 0056: a MIDI effect's output replaces every transmitted class, so a banked program change it cannot be
+        // given does not reach the device after it.
+        await using var host = new PluginTestHost();
+        using var provider = new LoopbackMidiProvider(new VirtualClock(TimeSpan.FromSeconds(1)));
+        var banked = new ProgramEvent(Tick.Zero, One, new ProgramSelection(new ProgramNumber(3), BankMsb: SevenBitValue.Max));
+        var (session, _, transpose, _, directory) = Setup(provider, [banked, Note(0, 60)]);
+        using var _ = directory;
+        await using var bridge = new PluginDeviceHost(host.Manager, session, [Transpose]);
+        await bridge.SyncAsync(session.Project, Ct);
+        host.Track(bridge.InstanceOf(transpose.Id)!);
+
+        var graph = SignalGraph.Evaluate(session.Project, bridge.Extend(DeviceCatalog.BuiltIn));
+
+        Assert.Equal(["0:67/240"], Notes(graph));
+        Assert.Contains(graph.Diagnostics, d => d.Device == transpose.Id && d.Message.Contains("1 events could not be sent", StringComparison.Ordinal));
     }
 
     [Fact]

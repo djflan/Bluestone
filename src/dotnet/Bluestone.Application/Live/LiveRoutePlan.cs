@@ -91,20 +91,22 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                 if (current is { } before && !device.IsBypassed && devices.Find(device.Definition.Id) is { } definition
                     && definition.Consumes.HasFlag(SignalKinds.Events) && definition.Handles != EventClass.None)
                 {
-                    if (definition.Produces.HasFlag(SignalKinds.Events))
+                    if (definition.Produces.HasFlag(SignalKinds.Events) && !definition.ProducesAudioAndEvents)
                     {
                         current = before.Add(LiveRouteStage.Run(device));
                     }
                     else
                     {
                         // An instrument plays the notes; only a plugin instrument makes sound. It passes them on unless its
-                        // definition ends the note path (ADR 0037).
+                        // definition ends the note path (ADR 0037). A plugin that makes audio and events is played the
+                        // same way and is never a stage, which would drive its one instance twice; its own output
+                        // reaches what follows it only while it runs (ADR 0056), so the route ends there.
                         if (definition.Produces.HasFlag(SignalKinds.Audio) && device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal) && played.Add(device.Id))
                         {
                             plans.Add(new LiveRoutePlan(track, before, LiveTargetKind.Software, null, device.Id));
                         }
 
-                        if ((definition.PassesThrough & EventClass.Notes) == EventClass.None)
+                        if (definition.ProducesAudioAndEvents || (definition.PassesThrough & EventClass.Notes) == EventClass.None)
                         {
                             current = null;
                         }
