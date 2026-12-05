@@ -13,7 +13,7 @@ You prefer Bitwig for its endless tweakability and freedom.
 
 ## Read first
 
-- `docs/product-vision.md`, `docs/roadmap.md`, and `docs/release-1.0.md`.
+- `docs/product-vision.md`, `docs/roadmap.md`, and the Release 1.0 plan (issue #169) and milestone 1.0.
 - `docs/user-guide.md` for how Bluestone works today.
 - `docs/adr/0041-product-direction.md` and `docs/adr/0042-complete-studio-in-any-configuration.md`.
 - `.github/skills/team/references/governance.md` for the professional parity and disagreement rules.

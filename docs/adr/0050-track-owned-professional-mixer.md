@@ -10,7 +10,7 @@ ADRs 0023 and 0032 established mixer channels as a project-level list independen
 mixing possible, but leaves ordinary track faders, returns, buses, groups, and the Master outside the
 track and device workflow. It also makes the common output and send path depend on standalone mixer
 channels. The product direction calls for conventional track-owned mixing with progressive routing
-([ADR 0041](0041-product-direction.md), [Release 1.0](../release-1.0.md)).
+([ADR 0041](0041-product-direction.md), [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169)).
 
 The project is at format 5. Format 6 is required for the ownership and route-shape changes below.
 There are no users whose legacy behavior must constrain the new model, but format-5 project data must

@@ -6,7 +6,7 @@ Get several independent views on a design question, idea, or trade-off. No code 
 
 1. Restate the question in one sentence and list 2–4 concrete options, including "do nothing" when it's realistic.
 2. Collect the evidence the members need: the relevant ADRs, `docs/product-vision.md`, `docs/roadmap.md`,
-   `docs/release-1.0.md`, and the owning code. Pass paths, not summaries of opinions.
+   the Release 1.0 plan (issue #169) and milestone 1.0, and the owning code. Pass paths, not summaries of opinions.
 3. Staff 3–5 members whose views will actually differ (`references/roster.md`). Spread them across at least two model
    families where possible.
 

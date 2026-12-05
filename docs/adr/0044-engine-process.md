@@ -186,7 +186,7 @@ round of commands.
   the miss was the first gen0 collection, which promoted 216 KB. With it, all 4 experiment runs (2 per runtime,
   virtual Core MIDI) passed, with maximum pauses of 0.50–0.62 ms; this has not yet been repeated on a Mac on the
   migrated commit. The start-up collection is not a playback pause. See the
-  [.NET 11 migration report](../dotnet11-feasibility.md).
+  [.NET 11 migration report](https://github.com/djflan/Bluestone/issues/112#issuecomment-7440027650).
 - Thread policies as today: the macOS real-time policy for the playback thread and render threads, and MMCSS, a 1 ms
   timer-resolution request, and a high-resolution final wait on Windows (ADRs 0012, 0013, 0043, 0047).
 

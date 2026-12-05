@@ -10,7 +10,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **New features or architectural changes:** open an issue to discuss the approach before writing much code. Consequential decisions are recorded as architecture decision records in [docs/adr/](docs/adr/).
 - **Security problems:** do not open a public issue; see [SECURITY.md](SECURITY.md).
 
-Read the [product vision](docs/product-vision.md), [product roadmap](docs/roadmap.md), relevant [Release 1.0 slice](docs/release-1.0.md), [architecture overview](docs/architecture.md), and decision records first. The [engineering handoff](docs/engineering-handoff.md) contains regression constraints and implementation traps that product documents intentionally omit.
+Read the [product vision](docs/product-vision.md), [product roadmap](docs/roadmap.md), relevant [1.0 slice issue](https://github.com/djflan/Bluestone/milestone/1) (milestone 1.0), [architecture overview](docs/architecture.md), and decision records first. The [engineering handoff](docs/engineering-handoff.md) contains regression constraints and implementation traps that product documents intentionally omit.
 
 In particular:
 

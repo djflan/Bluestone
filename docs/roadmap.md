@@ -1,6 +1,6 @@
 # Product roadmap
 
-This roadmap describes where Bluestone is going. It is intentionally about musician-visible outcomes rather than implementation tasks. The [product vision](product-vision.md) defines the destination, the [Release 1.0 plan](release-1.0.md) turns the next phase into agent-ready slices, and the [engineering handoff](engineering-handoff.md) records current implementation details, regression constraints, and unfinished verification.
+This roadmap describes where Bluestone is going. It is intentionally about musician-visible outcomes rather than implementation tasks. The [product vision](product-vision.md) defines the destination, the [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169) turns the next phase into agent-ready slices, and the [engineering handoff](engineering-handoff.md) records current implementation details, regression constraints, and unfinished verification.
 
 Platform commitments and the Linux reference environment are defined in the [platform support policy](platform-support.md).
 
@@ -102,4 +102,4 @@ At minimum:
 - supported hardware and platform paths have named verification evidence; and
 - known limitations are narrow enough to document without undermining the complete-production promise.
 
-Detailed slice order, acceptance scenarios, and agent handoff rules are in [release-1.0.md](release-1.0.md).
+Detailed slice order, acceptance scenarios, and agent handoff rules are in the [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169) and the [1.0 milestone](https://github.com/djflan/Bluestone/milestone/1).

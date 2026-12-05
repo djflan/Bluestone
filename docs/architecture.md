@@ -2,7 +2,7 @@
 
 This document describes the architecture that exists: its boundaries, invariants, compromises, and dependency
 rules. Product positioning belongs in [product-vision.md](product-vision.md); priorities belong in
-[roadmap.md](roadmap.md); ordered delivery work belongs in [release-1.0.md](release-1.0.md).
+[roadmap.md](roadmap.md); ordered delivery work belongs in the [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169).
 
 Bluestone models music and musical intent. Tracks organize music, clips contain it (notes or audio),
 devices process signals in chains, automation targets device, instrument, and audio-strip parameters,
@@ -588,7 +588,7 @@ detached); the desktop layer reflects it and opens a `ViewWindow` per detached v
 The transport contract ([issue #148](https://github.com/djflan/Bluestone/issues/148), ADR 0036's 2026-11-30
 supersession note) replaces the earlier footer/overflow placement. The selected direction is round 5 concept 03
 **"All lamps"**, using adaptive stress-test card 03's widths in the
-[saved handoff](transport-redesign/README.md). The unit must stay in one horizontal row with controls present:
+[saved handoff](https://github.com/djflan/Bluestone/issues/168). The unit must stay in one horizontal row with controls present:
 no wrapping, disappearing controls, or **More** flyout. Play/Stop shares one target; permanent locate lamps
 provide start/back-one-bar/forward-one-bar; Record and the Loop, metronome, Pre/count-in, and computer-keyboard
 mode lamps stay inside the unit. MIDI input is status-only. Record glows red during count-in/recording, and
@@ -777,7 +777,7 @@ map on a hardware instrument.
 ## Future compatibility notes
 
 These notes preserve analysis for possible future protocol work. They are not scheduled roadmap commitments;
-the current priorities are in [roadmap.md](roadmap.md) and [release-1.0.md](release-1.0.md).
+the current priorities are in [roadmap.md](roadmap.md) and the [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169).
 
 ### 16-bit velocity
 
@@ -881,7 +881,7 @@ managed code cannot meet a real-time or throughput requirement after tuning, or 
 appear only as third-party libraries, vendor SDK requirements, or thin ABI shims.
 
 The managed code targets .NET 11 (`net11.0`, ADR 0002). Its CPU minimum (x86-64-v2 on x64; Arm64 minimums in the
-[.NET 11 migration report](dotnet11-feasibility.md#hardware-requirements-on-net-11)) applies to the NativeAOT engine
+[.NET 11 migration report](https://github.com/djflan/Bluestone/issues/112#issuecomment-7440027650), hardware requirements section) applies to the NativeAOT engine
 and the JIT-run desktop app alike. The Rust crates set no `target-cpu`, so they do not raise it.
 
 Rust code lives in a Cargo workspace, `src/native/`, one crate per component (`src/native/crates/*`), each

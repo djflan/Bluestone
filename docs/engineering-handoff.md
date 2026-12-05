@@ -2,7 +2,7 @@
 
 Engineering notes for whoever continues Bluestone: where things stand, how to build and test, traps already hit,
 decisions not to re-decide, the regression net, and what is not verified. Product direction and priorities now live in
-[product-vision.md](product-vision.md), [roadmap.md](roadmap.md), and [release-1.0.md](release-1.0.md). The implemented design is in
+[product-vision.md](product-vision.md), [roadmap.md](roadmap.md), and the [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169) (milestone 1.0). The implemented design is in
 [architecture.md](architecture.md), [plugin-hosting.md](plugin-hosting.md), [project-format.md](project-format.md),
 and the [ADRs](adr/README.md). Bluestone grew from a MIDI workstation into a DAW in two steps: the routing
 architecture (ADRs 0021 to 0029), then the audio engine and plugins (ADRs 0030 to 0035).
@@ -10,7 +10,7 @@ architecture (ADRs 0021 to 0029), then the audio engine and plugins (ADRs 0030 t
 > [!IMPORTANT]
 > ADR 0041 is the current product direction. This document preserves implementation facts and numbered decisions;
 > it does not set product priority. When its old suggested scope conflicts with the product vision or Release 1.0
-> slices, follow ADR 0041 and `release-1.0.md`.
+> slices, follow ADR 0041 and the Release 1.0 plan (issue #169).
 
 ## 1. Status
 
@@ -28,7 +28,7 @@ architecture (ADRs 0021 to 0029), then the audio engine and plugins (ADRs 0030 t
 | Plugin hosting modes: together, by manufacturer, by plugin (default), individually; per-plugin override; crash blast radius and counts (ADR 0034) | Done, tested with real workers |
 | UI: Plugins view (rescan, quarantine retry, hosting), dockable/detachable track-owned Mixer console and meter modes, Audio Settings, editor button, group menu, instrument parameter lanes | Focused view-model/UI tests for independent Master selection and Inspector scope passed; Max reviewed the running mixer at 1318×847 (compact) and 1620×1000 (normal), including Master selection and LUFS-S warm-up. The later C2 strip rebuild (insert stack, LED meter rail, gain bar, pan ramp) was reviewed in headless renders with simulated meter data only; physical audio remains unverified |
 | Device-centric workspace: design tokens, semantic regions (border rails removed 2026-11-29; fixed, equal side panes), dockable/detachable Browser, multiple follow/lock Device Views with per-view presentation, drag-and-drop insertion and reordering, local layout persistence with monitor recovery (ADR 0036); parallel signal bundle in chains (ADR 0037) | Done; view-model and headless UI tests with frames at 1280×800 and 1920×1080; the real app launched under Xvfb; not checked on real multiple monitors |
-| Interaction polish: arranger loop kept while off, clip loops on note and audio clips with Consolidate, format 5 (ADR 0039); ruler drag zoom and scroll, Zoom to Fit/Selection/Loop; drag to replace a device; floating editors that follow the selection, pin, and send keys to Bluestone (ADR 0040) | Done; unit, view-model, and headless UI tests; editor lifecycle and key routing checked on macOS and native Windows ([worklog](worklogs/bitwig-interaction-polish.md)) |
+| Interaction polish: arranger loop kept while off, clip loops on note and audio clips with Consolidate, format 5 (ADR 0039); ruler drag zoom and scroll, Zoom to Fit/Selection/Loop; drag to replace a device; floating editors that follow the selection, pin, and send keys to Bluestone (ADR 0040) | Done; unit, view-model, and headless UI tests; editor lifecycle and key routing checked on macOS and native Windows ([milestone record](https://github.com/djflan/Bluestone/issues/167)) |
 | Design language "Signal & Surface" (formerly "Machined & Precision Milled") ([guide](design-language.md), ADR 0052) and themes (ADR 0053): Slate Studio as `themes/slate-studio.json`, owning every color token, the meter gradients, and the MIDI and peak marker colors, plus identifying metadata (`name`, `description`, `author`); Reset theme | Done; unit tests for the theme store and Display view model, UI tests that every token brush follows its theme color, a guide drift test, and a raw-color lint; colors apply at startup |
 | Headless UI tests: Device View, Browser, Racks, Mixer, Track, Routing, Connections, arrangement, piano roll, shortcuts, groups, plugins, mixer console | Done |
 | Acceptance scenarios 1–15 | All have tests: tables in [architecture.md](architecture.md#acceptance-scenarios-and-their-tests) and [plugin-hosting.md](plugin-hosting.md#acceptance-scenarios) |
@@ -227,7 +227,7 @@ Ordering that must be preserved: plan events sort by `(tick, EventPhase, source 
 ## 7. Unresolved implementation backlog
 
 This is the backlog captured before ADR 0041 redefined the product direction. It remains useful as an inventory of
-known gaps, but it is not priority order. Use [release-1.0.md](release-1.0.md) for execution order and acceptance gates.
+known gaps, but it is not priority order. Use the [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169) and its slice issues for execution order and acceptance gates.
 The [platform support policy](platform-support.md) is authoritative for Tier 2 Linux commitments and its linked
 follow-ups.
 
@@ -271,7 +271,7 @@ follow-ups.
    implemented here and would establish startup only, not native hardware, default PipeWire, timing, or performance
    compatibility.
 5. **Interaction polish follow-ups**
-   ([deferred work](worklogs/bitwig-interaction-polish.md#deferred-work)): Windows key routing on non-US layouts,
+   ([deferred work](https://github.com/djflan/Bluestone/issues/167)): Windows key routing on non-US layouts,
    arranger loops shorter than one audio block, ghost repeats in the piano roll, audio repeat markers under tempo
    changes, per-clip loop crossfades, and remembered editor geometry.
 6. **Groups:** drag and drop into a group; a folded group's lane summarizing its members' clips.
@@ -354,7 +354,7 @@ follow-ups.
       left (already on `main`).
     - Tests still wanted: a `LedFade` detach or retarget mid-fade, the picker consuming its own clicks, and the
       search-box focus fallback.
-13. **.NET 11 migration (#112), deferred or not verified** (details in [dotnet11-feasibility.md](dotnet11-feasibility.md)):
+13. **.NET 11 migration (#112), deferred or not verified** (details in the [migration report](https://github.com/djflan/Bluestone/issues/112#issuecomment-7440027650)):
     - The engine GC probe (at least 300 s, 1 ms gate, 0 allocations, 0 JIT-compiled methods) on a physical Mac on
       the migrated commit. Not run: no Mac was reachable. The owner accepted proceeding without it on 2026-11-24, so
       it is a follow-up, not a merge gate; the startup compaction's 4-of-4 result is from experiment builds only.

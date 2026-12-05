@@ -308,5 +308,5 @@ LEDs' test is judged the same way. The same manual-clock, headless limits apply.
 The measurements above were taken on .NET 10, the runtime at the time. On 2026-11-24 Bluestone moved to .NET 11. The
 targets, including the 1 ms GC-pause gate, are unchanged. Matched .NET 10 and .NET 11 engine runs on one Windows PC
 and one physical Mac, and the start-up compaction that kept .NET 11's first playback collection under 1 ms in 4 of 4
-experiment runs (2 per runtime) on that Mac, not yet repeated on the migrated commit (ADR 0044), are in the [.NET 11 migration report](../dotnet11-feasibility.md). The earlier measurements in this
+experiment runs (2 per runtime) on that Mac, not yet repeated on the migrated commit (ADR 0044), are in the [.NET 11 migration report](https://github.com/djflan/Bluestone/issues/112#issuecomment-7440027650). The earlier measurements in this
 ADR were not repeated on .NET 11 except where that report says so.
