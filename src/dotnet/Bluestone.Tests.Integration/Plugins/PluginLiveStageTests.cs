@@ -75,4 +75,37 @@ public sealed class PluginLiveStageTests
             return heard;
         }
     }
+
+    [Fact]
+    public async Task ABlockTheEffectCannotRun_ReleasesTheSustainPedal_AndEveryOverlappingNoteItSounded()
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await NativePluginTests.ScanAsync(host, "clap");
+        var transpose = await host.CreateRunningAsync(NativePluginTests.Request(plugins["Test Transpose"], "clap", 0, 0, Frames));
+        await transpose.SetParameterAsync(0, (7 + 24) / 48.0, Ct);
+        transpose.RequestPipelineDepth(1);
+        var stage = new PluginLiveStage(transpose);
+        var tick = 0L;
+
+        // The pedal goes down and one key is struck twice: the effect puts out the pedal and two overlapping notes.
+        var heard = new List<LiveEvent>();
+        for (var i = 0; i < 8 && heard.Count(e => e.IsNoteOn) < 2; i++)
+        {
+            var buffer = new LiveEventBuffer();
+            LiveEvent[] keys = i == 0 ? [new LiveEvent(tick, LiveEventKind.ControlChange, 0, 64, 127), LiveEvent.NoteOn(tick, 0, 60, 100), LiveEvent.NoteOn(tick, 0, 60, 100)] : [];
+            stage.Process(new LiveBlock(tick, tick + 1, Frames), keys, buffer);
+            tick++;
+            heard.AddRange(buffer.Events.ToArray());
+        }
+
+        Assert.Equal(2, heard.Count(e => e.IsNoteOn && e.Data1 == 67));
+        Assert.Contains(heard, e => e.Kind == LiveEventKind.ControlChange && e.Data1 == 64 && e.Data2 == 127);
+
+        // A block it cannot run: the pedal comes up and both notes end.
+        var output = new LiveEventBuffer();
+        stage.Process(new LiveBlock(tick, tick + 1, Frames + 1), [], output);
+        var released = output.Events.ToArray();
+        Assert.Contains(released, e => e.Kind == LiveEventKind.ControlChange && e.Data1 == 64 && e.Data2 == 0);
+        Assert.Equal(2, released.Count(e => e.IsNoteOff && e.Data1 == 67));
+    }
 }

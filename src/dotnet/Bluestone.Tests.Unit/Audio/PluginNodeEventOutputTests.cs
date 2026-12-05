@@ -111,6 +111,42 @@ public sealed class PluginNodeEventOutputTests
     }
 
     [Fact]
+    public void ReleasesThatDidNotFitAFailedBlock_GoOutAheadOfTheRecoveredBlock()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        var listener = new Recorder();
+        node.EventOutput.Add(listener);
+
+        // 70 notes and a pedal sound: more releases than one block's 64 events hold.
+        processor.Next = [PluginEvent.ControlChange(0, 0, 64, 127), .. Enumerable.Range(0, 60).Select(n => PluginEvent.NoteOn(0, 0, n, 100))];
+        Render(node, songFrame: 0);
+        processor.Next = [.. Enumerable.Range(0, 10).Select(n => PluginEvent.NoteOn(0, 1, n, 100))];
+        Render(node, songFrame: Block);
+        listener.Events.Clear();
+
+        processor.Fail = true;
+        Render(node, songFrame: 2 * Block);
+        Assert.Equal(64, listener.Events.Count);
+        listener.Events.Clear();
+
+        // The plugin recovers: the 7 releases still owed go out first, then its own events.
+        processor.Fail = false;
+        processor.Next = [PluginEvent.NoteOn(0, 2, 50, 100)];
+        Render(node, songFrame: 3 * Block);
+        Assert.Equal(8, listener.Events.Count);
+        Assert.All(listener.Events.Take(7), x => Assert.Equal(PluginEventKind.NoteOff, x.Event.Kind));
+        Assert.Equal((PluginEventKind.NoteOn, 2, 50), (listener.Events[7].Event.Kind, (int)listener.Events[7].Event.Channel, (int)listener.Events[7].Event.Data1));
+
+        // Everything sounding before the failure has been released exactly once; the new note is still sounding.
+        listener.Events.Clear();
+        processor.Fail = true;
+        Render(node, songFrame: 4 * Block);
+        var (_, last) = Assert.Single(listener.Events);
+        Assert.Equal((PluginEventKind.NoteOff, 2, 50), (last.Kind, (int)last.Channel, (int)last.Data1));
+    }
+
+    [Fact]
     public void ARemovedListener_HearsNothingMore()
     {
         var processor = new EmittingProcessor();

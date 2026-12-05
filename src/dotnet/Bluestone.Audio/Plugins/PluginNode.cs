@@ -28,7 +28,11 @@ public sealed class PluginNode : AudioNode
     private readonly bool[] _sounding = new bool[NoteSlots];
     private readonly byte[] _emitted = new byte[NoteSlots];
     private readonly bool[] _pedals = new bool[16];
+    private readonly byte[] _owed = new byte[NoteSlots];
+    private readonly bool[] _owedPedals = new bool[16];
+    private readonly PluginEvent[] _published;
     private int _emittedCount;
+    private int _owedCount;
     private PluginSchedule _schedule = PluginSchedule.Empty;
     private PluginSchedule? _cursorSchedule;
     private ILiveEventSource? _liveSource;
@@ -58,7 +62,10 @@ public sealed class PluginNode : AudioNode
         _output = new float[instance.OutputChannels * instance.MaxBlockFrames];
         _events = new PluginEvent[instance.EventCapacity];
         _outputEvents = new PluginEvent[instance.EventCapacity];
-        EventOutput = new PluginEventOutput(instance.EventCapacity);
+
+        // Owed releases (at most a block's capacity) go out ahead of a recovered block's own events.
+        _published = new PluginEvent[2 * instance.EventCapacity];
+        EventOutput = new PluginEventOutput(_published.Length);
     }
 
     public override string Name { get; }
@@ -181,7 +188,7 @@ public sealed class PluginNode : AudioNode
             Interlocked.Increment(ref _failedBlocks);
         }
 
-        EventOutput.Publish(context, _outputEvents.AsSpan(0, delivered ? Emit(outcome.OutputEventCount) : ReleaseEmitted()));
+        PublishEvents(context, delivered, outcome.OutputEventCount);
 
         if (outputChannels >= 2)
         {
@@ -357,27 +364,82 @@ public sealed class PluginNode : AudioNode
         return count;
     }
 
-    // A block the plugin did not deliver: at its start, sustain pedals up and a release for every note it put out and has
-    // not ended. What does not fit stays owed to the next block it does not deliver.
-    private int ReleaseEmitted()
+    // A block the plugin did not deliver puts out, at its start, sustain pedals up and a release for every note the plugin
+    // put out and has not ended. Those releases are owed until they go out: what does not fit in one block goes out ahead
+    // of the next block's events, delivered or not, so nothing stays sounding when the plugin recovers.
+    private void PublishEvents(in AudioRenderContext context, bool delivered, int outputCount)
     {
-        var count = 0;
-        for (var channel = 0; channel < _pedals.Length && count < _outputEvents.Length; channel++)
+        if (!delivered)
+        {
+            OweEmitted();
+        }
+
+        var released = _owedCount > 0 ? ReleaseOwed(_published.AsSpan(0, _outputEvents.Length)) : 0;
+        if (!delivered)
+        {
+            EventOutput.Publish(context, _published.AsSpan(0, released));
+            return;
+        }
+
+        var emitted = Emit(outputCount);
+        if (released == 0)
+        {
+            EventOutput.Publish(context, _outputEvents.AsSpan(0, emitted));
+            return;
+        }
+
+        _outputEvents.AsSpan(0, emitted).CopyTo(_published.AsSpan(released));
+        EventOutput.Publish(context, _published.AsSpan(0, released + emitted));
+    }
+
+    // Moves what the plugin sounds into what is owed a release.
+    private void OweEmitted()
+    {
+        for (var channel = 0; channel < _pedals.Length; channel++)
         {
             if (_pedals[channel])
             {
                 _pedals[channel] = false;
-                _outputEvents[count++] = PluginEvent.ControlChange(0, channel, Sustain, 0);
+                _owedPedals[channel] = true;
+                _owedCount++;
             }
         }
 
-        for (var slot = 0; _emittedCount > 0 && slot < NoteSlots && count < _outputEvents.Length; slot++)
+        for (var slot = 0; _emittedCount > 0 && slot < NoteSlots; slot++)
         {
-            while (_emitted[slot] > 0 && count < _outputEvents.Length)
+            var notes = _emitted[slot];
+            if (notes > 0)
             {
-                _emitted[slot]--;
-                _emittedCount--;
-                _outputEvents[count++] = PluginEvent.NoteOff(0, slot >> 7, slot & 127);
+                _emitted[slot] = 0;
+                _emittedCount -= notes;
+                var owed = Math.Min(byte.MaxValue, _owed[slot] + notes);
+                _owedCount += owed - _owed[slot];
+                _owed[slot] = (byte)owed;
+            }
+        }
+    }
+
+    // Owed releases at offset 0, pedals first, while they fit.
+    private int ReleaseOwed(Span<PluginEvent> target)
+    {
+        var count = 0;
+        for (var channel = 0; channel < _owedPedals.Length && count < target.Length; channel++)
+        {
+            if (_owedPedals[channel])
+            {
+                _owedPedals[channel] = false;
+                _owedCount--;
+                target[count++] = PluginEvent.ControlChange(0, channel, Sustain, 0);
+            }
+        }
+
+        for (var slot = 0; _owedCount > 0 && slot < NoteSlots && count < target.Length; slot++)
+        {
+            while (_owed[slot] > 0 && count < target.Length)
+            {
+                _owed[slot]--;
+                _owedCount--;
+                target[count++] = PluginEvent.NoteOff(0, slot >> 7, slot & 127);
             }
         }
 

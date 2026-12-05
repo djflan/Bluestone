@@ -88,8 +88,13 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
   run, because it has no instance, no renderer, or a block it cannot take, puts out nothing of what it handles and
   releases what it sounded: `StageKind.Silent` at plan time, a silent stage on live routes in process and in the engine.
   Only an explicit bypass passes input on.
-- **After a run-time source in the plan,** out-of-process stages on that branch are not rendered at plan time
-  (`Stage.FedAtRunTime`), since the live route already runs them; connection inputs merged later are kept. Run-time
+- **Event-only racks.** A chain that holds a run-time source feeding a plugin instrument is built into the audio
+  graph even when nothing audible reaches it, so the source has a node to drive its routes.
+- **After a run-time source in the plan,** out-of-process stages on that branch are not rendered at plan time on the
+  source's output (`Stage.FedAtRunTime`), since the live route already runs them on it. Events brought in after the
+  source (a Note Source receiving another track) are still rendered through them at plan time, and only those: the
+  live route does not carry them (its Note Source stage does not import what it receives), so nothing is processed
+  twice. With none, the stage is not rendered, so an effect that makes events from nothing is not doubled. Run-time
   plugin stages on routes are given the song's transport (position, tempo, playing), not a clock of their own: on a
   route into an instrument, the audio block's; on a route the MIDI thread pumps to an output, the song position at the
   pumped block's start while the song plays (the route's own frame count while it is stopped).

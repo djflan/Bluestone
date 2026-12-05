@@ -109,7 +109,8 @@ public sealed class ChainRunner
             var stage = CreateStage(chain.Devices[i], catalog, ppqn, diagnostics);
 
             // After a run-time source, the chain's events are what it puts out while it runs (ADR 0056): the live route
-            // from it runs the effects that follow, so the plan does not work their output out too.
+            // from it runs the effects that follow, so the plan renders them only on the events brought in after the
+            // source (a Note Source's), which the live route does not carry, and never on nothing.
             stages[i] = afterRunTime && stage.Kind == StageKind.OutOfProcess ? stage with { FedAtRunTime = true } : stage;
             afterRunTime |= stage.Kind == StageKind.RunTime && !stage.Device.IsBypassed;
         }
@@ -205,9 +206,11 @@ public sealed class ChainRunner
             else
             {
                 _produced.Clear();
-                if (stage.Kind == StageKind.Silent || stage.FedAtRunTime)
+                if (stage.Kind == StageKind.Silent || (stage.FedAtRunTime && _handled.Count == 0))
                 {
-                    // Puts out nothing of what it handles here; what goes around it still does.
+                    // Puts out nothing of what it handles here; what goes around it still does. After a run-time source
+                    // the chain holds only events brought in after it (a Note Source's), so with none there is nothing
+                    // for the plan to render: the live route runs the effect on the source's output.
                 }
                 else if (stage.Kind == StageKind.OutOfProcess)
                 {
@@ -437,7 +440,10 @@ public sealed class ChainRunner
         /// <summary>The device has an event input: the runner adds what it receives to what it puts out.</summary>
         public bool Receives { get; init; }
 
-        /// <summary>An out-of-process device after a run-time source: the live route from the source runs it, not the plan.</summary>
+        /// <summary>
+        /// An out-of-process device after a run-time source: the live route from the source runs it on the source's
+        /// output; the plan renders it only on events brought in after the source, and not at all when there are none.
+        /// </summary>
         public bool FedAtRunTime { get; init; }
     }
 }

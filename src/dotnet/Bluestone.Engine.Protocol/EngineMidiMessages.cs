@@ -136,7 +136,9 @@ public sealed record PluginStageSpec(Guid Device, string Name, int SampleRate, i
 /// <c>EventClass</c> flags its device definition handles; 0 for every transmitted class); classes it does not handle go
 /// around it (ADR 0056). With an empty <paramref name="Device"/>, no channel, and no plugin, it is a connection's
 /// channel mapping instead (<paramref name="Map"/>): 16 entries, the channel each channel goes to (0–15) or -1 where
-/// the connection drops it; events without a channel pass.
+/// the connection drops it; events without a channel pass. A channel map with nonzero <paramref name="Handles"/> is
+/// instead a silent stand-in for a plugin effect that cannot run (ADR 0056): it puts out nothing of those classes, system
+/// exclusive included, and the others go around it.
 /// </summary>
 public sealed record RouteStageSpec(string Device, int Channel, ImmutableArray<RouteParameter> Parameters, PluginStageSpec? Plugin = null, int Handles = 0, ImmutableArray<int> Map = default)
 {

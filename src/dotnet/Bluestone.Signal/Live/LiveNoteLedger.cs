@@ -90,6 +90,38 @@ public sealed class LiveNoteLedger
         return true;
     }
 
+    /// <summary>Adds everything this ledger holds to <paramref name="target"/> and forgets it here.</summary>
+    public void MoveTo(LiveNoteLedger target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        for (var channel = 0; channel < _pedals.Length && _pedalsDown > 0; channel++)
+        {
+            if (_pedals[channel])
+            {
+                _pedals[channel] = false;
+                _pedalsDown--;
+                if (!target._pedals[channel])
+                {
+                    target._pedals[channel] = true;
+                    target._pedalsDown++;
+                }
+            }
+        }
+
+        for (var slot = 0; slot < _notes.Length && _sounding > 0; slot++)
+        {
+            var notes = _notes[slot];
+            if (notes > 0)
+            {
+                _notes[slot] = 0;
+                _sounding -= notes;
+                var moved = Math.Min(byte.MaxValue, target._notes[slot] + notes);
+                target._sounding += moved - target._notes[slot];
+                target._notes[slot] = (byte)moved;
+            }
+        }
+    }
+
     /// <summary>Forgets everything (the target was released some other way).</summary>
     public void Clear()
     {

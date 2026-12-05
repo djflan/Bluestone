@@ -477,7 +477,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         }
     }
 
-    // The engine runs routes through built-in live devices, forced channels, and plugin MIDI effects, to an output it
+    // The engine runs routes through built-in live devices, forced or mapped channels, and plugin MIDI effects, to an output it
     // reaches or into a plugin instrument of its audio graph (ADR 0044 steps 5 and 7).
     bool ILiveRemote.CanRun(LiveRoutePlan plan, IMidiOutput? output) =>
         plan.Target switch
@@ -486,7 +486,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
             LiveTargetKind.Software => plan.Instrument is not null,
             _ => false,
         }
-        && plan.Stages.All(s => s.Channel is not null || (s.Device is { } device
+        && plan.Stages.All(s => s.Channel is not null || s.Mapping is not null || (s.Device is { } device
             && (DeviceCatalog.BuiltIn.HasLiveProcessor(device.Definition.Id) || device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal))));
 
     int ILiveRemote.Add(LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins, Func<DeviceInstance, EventClass>? handles)
@@ -605,7 +605,8 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         public int Id { get; set; }
 
         // The route as the engine runs it. A plugin effect with no instance runs nowhere: its output replaces its input
-        // (ADR 0056), so nothing it handles passes it (a map that drops every channel stands in for it).
+        // (ADR 0056), so nothing it handles passes it, system exclusive included (a silent stage with its classes stands in
+        // for it).
         public SetRoute Spec()
         {
             var stages = new List<RouteStageSpec>();
@@ -628,9 +629,10 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                 {
                     stages.Add(new RouteStageSpec(string.Empty, -1, [], Effect(effect, instance), (int)(handles?.Invoke(effect) ?? EventClass.Transmitted)));
                 }
-                else if (stage.Device is not null)
+                else if (stage.Device is { } unavailable)
                 {
-                    stages.Add(new RouteStageSpec(string.Empty, -1, [], Map: Silent));
+                    var classes = (int)(handles?.Invoke(unavailable) ?? EventClass.Transmitted);
+                    stages.Add(new RouteStageSpec(string.Empty, -1, [], Handles: classes == 0 ? (int)EventClass.Transmitted : classes, Map: Silent));
                 }
             }
 

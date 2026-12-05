@@ -141,6 +141,57 @@ public sealed class PluginEventOutputAudioTests
         Assert.True(Peak(after, 0.2, 0.5) < 0.001f, "the note Echo put out is released when it fails");
     }
 
+    [Fact]
+    public async Task EchoInARackReachedOnlyByEvents_StillDrivesTheSineItsOutputIsRoutedTo()
+    {
+        // ADR 0056: Keys' notes go by event connection into a rack holding Echo, whose audio goes nowhere; Echo's output
+        // events go to Lead's Sine. The rack is never reached by audio, yet Echo must get a node so its route plays.
+        await using var host = new PluginTestHost();
+        var echoIdentity = (await NativePluginTests.ScanAsync(host, "clap"))["Test Echo"];
+        var session = new ProjectSession();
+        var keys = Domain.Sequencing.Track.FromEvents(TrackId.New(), "Keys", [Note(480)]);
+        var lead = Domain.Sequencing.Track.Create("Lead").WithRole(TrackRole.Hybrid);
+        var echo = DeviceInstance.Create(PluginDeviceHost.DefinitionOf(echoIdentity).ToReference()).WithParameter(new ParameterId(0), ControlValue.FromFraction(0));
+        var sine = DeviceInstance.Create(PluginDeviceHost.DefinitionOf(Sine).ToReference());
+        var rack = DeviceChain.Create(ChainOwner.Rack, "Echo rack") with { Devices = [echo] };
+        var project = session.Project with
+        {
+            Sequence = new Sequence(TempoMap.Constant(new Ppqn(480), Tempo.Default), MeterMap.Constant(new Ppqn(480), TimeSignature.CommonTime), [keys, lead], []),
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Audio, SignalNode.Track(lead.Id), SignalNode.Master),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Track(keys.Id), SignalNode.Rack(rack.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Device(echo.Id), SignalNode.Track(lead.Id)),
+            ],
+        };
+        project = project.WithChain(rack).WithChain(DeviceChain.Create(ChainOwner.ForTrack(lead.Id)) with { Devices = [sine] });
+        session.Execute(new ProjectCommand("Set up", _ => project));
+        await using var bridge = new PluginDeviceHost(host.Manager, session, [Sine, echoIdentity], Rate, Block);
+        bridge.SetAvailable([Sine, echoIdentity], new Dictionary<PluginIdentity, string> { [echoIdentity] = NativePluginTests.ModulePath("clap") }.ToImmutableDictionary());
+        await bridge.SyncAsync(session.Project, Ct);
+        host.Track(bridge.InstanceOf(echo.Id)!);
+        host.Track(bridge.InstanceOf(sine.Id)!);
+        var devices = bridge.Extend(DeviceCatalog.BuiltIn);
+        using var graphs = new ProjectAudioGraph(Rate, Block, bridge.InstanceOf);
+
+        var result = graphs.Build(session.Project, SignalGraph.Evaluate(session.Project, devices), devices, null);
+
+        Assert.NotNull(graphs.PluginNodeOf(echo.Id));
+        var clock = new VirtualClock(Origin);
+        using var playback = new PlaybackEngine(clock, session.Project.Sequence.TempoMap);
+        using var live = new LiveInput(playback, clock);
+        live.UsePlugins(bridge.InstanceOf);
+        using var engine = new AudioEngine(Rate, Block, streamFromDisk: false);
+        engine.Publish(result.Graph);
+        live.Update(session.Project, devices, (_, _) => null, new Dictionary<EndpointId, IMidiOutput>());
+        live.UseInstruments(graphs.PluginNodes, node => result.Graph.DelayToMasterOf(node) ?? 0);
+        engine.Transport.Play(0);
+        var left = new OfflineAudioDriver(engine).Render(Rate * 3 / 2, Block).Where((_, i) => i % 2 == 0).ToArray();
+        Assert.InRange(Peak(left, 0.6, 0.95), 0.2, 0.3);
+        Assert.InRange(Frequency(left, 0.6, 0.95), 515, 531);
+        Assert.True(Peak(left, 1.1, 1.5) < 0.001f, "the octave-up note ends with Echo's");
+    }
+
     private static NoteEvent Note(long tick, long length = 480) => new(new Tick(tick), new TickSpan(length), MidiChannel.FromIndex(0), new NoteNumber(60), new Velocity(127));
 
     // The first frame that sounds.

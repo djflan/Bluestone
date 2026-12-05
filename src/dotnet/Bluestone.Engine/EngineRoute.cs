@@ -174,7 +174,10 @@ internal sealed class EngineRoute : ILiveEventSource
         {
             if (!stage.Map.IsDefaultOrEmpty)
             {
-                stages.Add((new LiveMappingProcessor(stage.Map.AsSpan()), LiveMappingProcessor.Handles));
+                // With classes, a stand-in for a plugin effect that cannot run: nothing it handles passes it (ADR 0056).
+                stages.Add(stage.Handles != 0
+                    ? (LiveSilentProcessor.Instance, (EventClass)stage.Handles & EventClass.Transmitted)
+                    : (new LiveMappingProcessor(stage.Map.AsSpan()), LiveMappingProcessor.Handles));
                 continue;
             }
 

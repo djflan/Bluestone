@@ -244,7 +244,7 @@ public sealed class PluginDeviceHostTests
         Assert.NotEqual(PluginInstanceState.Running, instance.Status.State);
         Assert.False(bridge.Extend(DeviceCatalog.BuiltIn).Find(device.Definition.Id)!.ProducesAudioAndEvents);
 
-        CopyDirectory(NativePluginTests.ModulePath("clap"), module);
+        CopyModule(NativePluginTests.ModulePath("clap"), module);
         Assert.True(await bridge.RestartAsync(device.Id, Ct));
         host.Track(instance);
 
@@ -252,8 +252,16 @@ public sealed class PluginDeviceHostTests
         Assert.True(bridge.ShapesThePlan(device.Id));
     }
 
-    private static void CopyDirectory(string from, string to)
+    private static void CopyModule(string from, string to)
     {
+        // A macOS module is a bundle directory; on Windows and Linux it is one file.
+        if (File.Exists(from))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(from, to);
+            return;
+        }
+
         foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {
             var target = Path.Combine(to, Path.GetRelativePath(from, file));

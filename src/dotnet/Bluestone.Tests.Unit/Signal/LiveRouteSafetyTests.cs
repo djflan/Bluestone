@@ -74,6 +74,63 @@ public sealed class LiveRouteSafetyTests
     }
 
     [Fact]
+    public void AFullRing_ThatDropsTheSustainPedalComingUp_AsksForARelease()
+    {
+        var ring = new LiveEventRing(8);
+        for (var i = 0; i < 8; i++)
+        {
+            ring.TryWrite(new LiveEvent(0, LiveEventKind.ControlChange, 0, 1, (byte)i));
+        }
+
+        Assert.False(ring.TryWrite(new LiveEvent(0, LiveEventKind.ControlChange, 0, 64, 0)));
+        Assert.True(ring.TakeRelease());
+
+        // A dropped pedal-down or other controller ends nothing.
+        Assert.False(ring.TryWrite(new LiveEvent(0, LiveEventKind.ControlChange, 0, 64, 127)));
+        Assert.False(ring.TakeRelease());
+    }
+
+    [Fact]
+    public void AFullInbox_ThatCannotKeepTheSustainPedalComingUp_ReportsALostRelease()
+    {
+        var inbox = new SourceEventInbox(2);
+        inbox.Write(1, [PluginEvent.NoteOff(0, 0, 60), PluginEvent.NoteOff(0, 0, 61), PluginEvent.ControlChange(1, 0, 64, 0)]);
+
+        inbox.Take(1, out _, out var lost);
+
+        Assert.True(lost);
+    }
+
+    [Fact]
+    public void AReleaseLedger_ReleasesThePedalAndEveryOverlappingNote_AndKeepsWhatDidNotFitOwed()
+    {
+        var ledger = new LiveReleaseLedger();
+        ledger.Track(new LiveEvent(0, LiveEventKind.ControlChange, 0, 64, 127));
+        ledger.Track(LiveEvent.NoteOn(0, 0, 60, 100));
+        ledger.Track(LiveEvent.NoteOn(0, 0, 60, 100));
+        ledger.Track(LiveEvent.NoteOn(0, 0, 62, 100));
+
+        // The stage fails with room for two events: the pedal and one release go out, two are owed.
+        var failed = new LiveEventBuffer(2);
+        ledger.ReleaseAll(5, failed);
+        Assert.Equal([(LiveEventKind.ControlChange, 64, 0), (LiveEventKind.NoteOff, 60, 64)], failed.Events.ToArray().Select(e => (e.Kind, (int)e.Data1, (int)e.Data2)));
+        Assert.True(ledger.Owes);
+
+        // It recovers and sounds a new note: the owed releases go out first, and only the new note is left to end.
+        ledger.Track(LiveEvent.NoteOn(6, 0, 70, 100));
+        var recovered = new LiveEventBuffer();
+        ledger.ReleaseOwed(6, recovered);
+        Assert.Equal([60, 62], recovered.Events.ToArray().Select(e => (int)e.Data1));
+        Assert.All(recovered.Events.ToArray(), e => Assert.True(e.IsNoteOff));
+        Assert.False(ledger.Owes);
+
+        var later = new LiveEventBuffer();
+        ledger.ReleaseAll(7, later);
+        var last = Assert.Single(later.Events.ToArray());
+        Assert.Equal((LiveEventKind.NoteOff, 70), (last.Kind, (int)last.Data1));
+    }
+
+    [Fact]
     public void TheInbox_NeverHandsOnAnotherGenerationsEvents()
     {
         var inbox = new SourceEventInbox(8);

@@ -294,6 +294,25 @@ public sealed class ChainRunnerTests
     }
 
     [Fact]
+    public void AnOutOfProcessEffect_AfterARunTimeSource_StillRendersWhatANoteSourceBringsInAfterTheSource()
+    {
+        // [source → Note Source (another track's notes) → plugin effect]: the live route carries only the source's output,
+        // so the other track's notes must be rendered through the effect at plan time, not dropped.
+        var source = Instance(EventSynth);
+        var receiver = Instance(BuiltInDevices.NoteSource);
+        var effect = Instance(PluginArp);
+        var renderer = new ShiftingRenderer(semitones: 5);
+        var runner = new ChainRunner(Chain(source, receiver, effect), Catalog.With(EventSynth).WithRenderer(renderer), Resolution);
+        var output = new SignalBuffer();
+        var other = Keyed(1, Note(480, 67));
+
+        runner.Run(SignalBlock.Everything, Keyed(0, Note(0)), output, default, new ReceivingObserver(receiver.Id, other));
+
+        Assert.Equal(other, renderer.Received);
+        Assert.Equal([72], output.Events.ToArray().Notes().Select(n => (int)n.Note.Value));
+    }
+
+    [Fact]
     public void ABypassedEventSource_IsPurePassThrough()
     {
         var source = Instance(EventSynth) with { IsBypassed = true };
@@ -427,6 +446,26 @@ public sealed class ChainRunnerTests
 
         public void InstrumentInput(DeviceId device, ReadOnlySpan<SignalEvent> events)
         {
+        }
+    }
+
+    // Hands a Note Source the events it receives.
+    private sealed class ReceivingObserver(DeviceId receiver, SignalEvent[] received) : IChainObserver, IChainReceiver
+    {
+        public void AfterDevice(DeviceId device, ReadOnlySpan<SignalEvent> events)
+        {
+        }
+
+        public void InstrumentInput(DeviceId device, ReadOnlySpan<SignalEvent> events)
+        {
+        }
+
+        public void Receive(DeviceId device, SignalBuffer output)
+        {
+            if (device == receiver)
+            {
+                output.AddRange(received);
+            }
         }
     }
 

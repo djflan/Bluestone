@@ -10,7 +10,7 @@ namespace Bluestone.Signal.Live;
 /// </summary>
 /// <remarks>
 /// A release is never lost: when the ring is full, note-ons are dropped first (an eighth of the ring is kept for other
-/// events), and when even an event that ends something (a note-off) cannot be written, a sticky release request is set
+/// events), and when even an event that ends something (a note-off, or the sustain pedal coming up) cannot be written, a sticky release request is set
 /// instead, which the consumer takes with <see cref="TakeRelease"/> and answers by releasing everything it sounds.
 /// </remarks>
 public sealed class LiveEventRing
@@ -42,7 +42,7 @@ public sealed class LiveEventRing
 
     /// <summary>
     /// Adds an event written under binding <paramref name="generation"/>. The producer only. False when it was dropped: a
-    /// note-on once the ring is nearly full, anything else once it is full (a dropped note-off asks for a release).
+    /// note-on once the ring is nearly full, anything else once it is full (a dropped note-off or sustain release asks for a release).
     /// </summary>
     public bool TryWrite(in LiveEvent e, int generation = 0)
     {
@@ -51,7 +51,7 @@ public sealed class LiveEventRing
         if (used >= (e.IsNoteOn ? _noteOnRoom : _entries.Length))
         {
             Interlocked.Increment(ref _dropped);
-            if (e.IsNoteOff)
+            if (e.IsNoteOff || (e.Kind == LiveEventKind.ControlChange && e.Data1 == 64 && e.Data2 < 64))
             {
                 RequestRelease();
             }

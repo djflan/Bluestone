@@ -640,6 +640,14 @@ public sealed class ProjectAudioGraph : IDisposable
         // first, in the same block, and counts its latency on the way to the master.
         private void ConnectEventSources()
         {
+            // A source in a chain no audio path reached (a rack fed only by events) still plays its routes: its chain gets
+            // its nodes here, and so does any chain (and source) that folding brings in.
+            foreach (var chain in project.Chains.Where(c => !_chains.ContainsKey(c.Id)
+                && c.Devices.Any(d => LiveRoutePlan.IsRunTimeSource(d, devices) && FeedsAnInstrument(d.Id))))
+            {
+                Fold(chain);
+            }
+
             foreach (var (device, source) in _pluginNodes)
             {
                 foreach (var plan in LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null, _problems))

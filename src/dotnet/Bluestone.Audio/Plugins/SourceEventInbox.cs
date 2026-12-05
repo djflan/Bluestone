@@ -7,7 +7,7 @@ namespace Bluestone.Audio.Plugins;
 /// that instrument renders the block (the graph renders the source first). Each block's events are written under the
 /// binding generation the route listened with; <see cref="Take"/> gives only those of the generation the route is on now,
 /// so nothing a retired binding queued is played after the route moved on. When the block holds more than the capacity,
-/// note-ons are dropped before anything else; when even a note-off cannot be kept, <see cref="Take"/> reports it so the
+/// note-ons are dropped before anything else; when even a note-off or a sustain release cannot be kept, <see cref="Take"/> reports it so the
 /// route releases what it sounds. Written and read on the audio thread only; allocates nothing.
 /// </summary>
 public sealed class SourceEventInbox
@@ -52,7 +52,7 @@ public sealed class SourceEventInbox
             {
                 _events[_count++] = e;
             }
-            else if (e.Kind == PluginEventKind.NoteOff)
+            else if (EndsSomething(e))
             {
                 _lostRelease = true;
             }
@@ -61,7 +61,7 @@ public sealed class SourceEventInbox
 
     /// <summary>
     /// The events written under <paramref name="generation"/> since the last call (nothing from another generation), whether
-    /// the source handed on a block at all, and whether a note-off was lost. Empties the inbox. The audio thread.
+    /// the source handed on a block at all, and whether a note-off or sustain release was lost. Empties the inbox. The audio thread.
     /// </summary>
     public ReadOnlySpan<PluginEvent> Take(int generation, out bool received, out bool lostRelease)
     {
@@ -73,6 +73,10 @@ public sealed class SourceEventInbox
         _lostRelease = false;
         return _events.AsSpan(0, count);
     }
+
+    // A note-off, or the sustain pedal coming up: losing either leaves something sounding.
+    private static bool EndsSomething(in PluginEvent e) =>
+        e.Kind == PluginEventKind.NoteOff || (e.Kind == PluginEventKind.ControlChange && e.Data1 == 64 && e.Data2 < 64);
 
     private bool RemoveLastNoteOn()
     {
