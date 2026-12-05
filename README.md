@@ -57,7 +57,7 @@ Five priorities turn that principle into decisions:
 
 The device chain is the everyday modular surface. Ordinary tracks keep familiar inputs, outputs, sends, faders, and sensible routes to the master. More advanced routing becomes visible when it is useful, not before. Automatic choices remain inspectable, editable, and reversible.
 
-Read the full [guiding principle](docs/product-vision.md#guiding-principle) and [product vision](docs/product-vision.md), the public [roadmap](docs/roadmap.md), and the agent-ready [Release 1.0 plan](docs/release-1.0.md).
+Read the full [guiding principle](docs/product-vision.md#guiding-principle) and [product vision](docs/product-vision.md), the public [roadmap](docs/roadmap.md), and the agent-ready [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169) (milestone [1.0](https://github.com/djflan/Bluestone/milestone/1)).
 
 ## What works in the alpha
 
@@ -148,7 +148,7 @@ macOS is the current development platform. Windows x64 has also been built and t
 
 CI, container, and build results do not establish native hardware behavior on the Ubuntu reference environment or on AArch64. Release 1.0 will add feature-path evidence and timing gates without redefining the platform tiers.
 
-Bluestone runs on .NET 11. On x64 (Intel Macs, Windows, Linux) it needs an x86-64-v2 CPU (SSE4.2 and POPCNT). On Windows on Arm, Bluestone requires Armv8.0-A with LSE; Microsoft's own pages disagree on that minimum. For Linux, the .NET 11 `linux-arm64` minimum is Armv8.0-A and its ReadyToRun target is Armv8.0-A + LSE; see the [.NET 11 migration report](docs/dotnet11-feasibility.md#hardware-requirements-on-net-11) for exact runtime and startup requirements. Linux AArch64 remains Tier 2 experimental and has no native hardware validation. These CPU requirements do not imply platform validation; see the [platform support policy](docs/platform-support.md).
+Bluestone runs on .NET 11. On x64 (Intel Macs, Windows, Linux) it needs an x86-64-v2 CPU (SSE4.2 and POPCNT). On Windows on Arm, Bluestone requires Armv8.0-A with LSE; Microsoft's own pages disagree on that minimum. For Linux, the .NET 11 `linux-arm64` minimum is Armv8.0-A and its ReadyToRun target is Armv8.0-A + LSE; see the [.NET 11 migration report](https://github.com/djflan/Bluestone/issues/112#issuecomment-7440027650) (hardware requirements section) for exact runtime and startup requirements. Linux AArch64 remains Tier 2 experimental and has no native hardware validation. These CPU requirements do not imply platform validation; see the [platform support policy](docs/platform-support.md).
 
 Timing targets, the probes that judge them, and current measurements are in [ADR 0043](docs/adr/0043-timing-targets-and-measurement.md). On macOS the real-time work (audio rendered in the device callback, MIDI playback and thru, live input, and the plugin data plane) runs in a separate C# engine process compiled ahead of time with NativeAOT ([ADR 0044](docs/adr/0044-engine-process.md)). Measured on .NET 10 on an Apple silicon Mac at 128 frames (2.7 ms) (see the [ADR 0043 runtime note](docs/adr/0043-timing-targets-and-measurement.md#runtime-note-net-11-2026-11-24)), with the application process collecting garbage hundreds of times a minute, the engine:
 - had no xruns;
@@ -192,10 +192,8 @@ The default automated suite requires no MIDI hardware, audio device, or installe
 Bluestone/
 ├── docs/
 │   ├── adr/                    Architecture decision records
-│   ├── worklogs/               Historical milestone records
 │   ├── product-vision.md       Product definition and decision principles
 │   ├── roadmap.md              Public product priorities
-│   ├── release-1.0.md          Agent-ready delivery slices and gates
 │   ├── engineering-handoff.md  Current implementation notes and regression constraints
 │   ├── user-guide.md            Current alpha workflows and shortcuts
 │   ├── architecture.md         System structure and enduring technical principles
@@ -213,7 +211,7 @@ Engineering decisions belong in an ADR. Current implementation traps, frozen reg
 
 ## Contributing
 
-Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), the [product vision](docs/product-vision.md), and the relevant Release 1.0 slice. New work should preserve timing and project correctness, fit the shared interaction and visual system ([design language](docs/design-language.md)), and state clearly which behavior was simulated and which was verified on real hardware. Copilot users can put a specialist agent team on a change with `/team`; see [Agent team](docs/agent-team.md).
+Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), the [product vision](docs/product-vision.md), and the relevant 1.0 slice issue ([milestone 1.0](https://github.com/djflan/Bluestone/milestone/1)). New work should preserve timing and project correctness, fit the shared interaction and visual system ([design language](docs/design-language.md)), and state clearly which behavior was simulated and which was verified on real hardware. Copilot users can put a specialist agent team on a change with `/team`; see [Agent team](docs/agent-team.md).
 
 ## Names and trademarks
 

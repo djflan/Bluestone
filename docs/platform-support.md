@@ -6,7 +6,7 @@ work outside the listed reference configurations; we do not impose artificial ru
 environments.
 
 The README links here for the concise user-facing support summary. Release-specific feature evidence belongs in
-the [Release 1.0 matrix](release-1.0.md); technical implementation decisions and measurements remain in their
+the [Release 1.0 matrix](https://github.com/djflan/Bluestone/issues/169); technical implementation decisions and measurements remain in their
 own [ADRs](adr/) and [hardware test plan](hardware-test-plan.md).
 
 ## Support tiers

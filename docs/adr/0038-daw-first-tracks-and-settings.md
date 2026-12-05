@@ -9,7 +9,7 @@ A new track was an `Instrument` track with no destination: it opened in a red "N
 with its role, MIDI output, instrument profile, channel, and transposition, and a plugin instrument inserted into it
 was silent until an audio connection was built by hand in Connections. Bluestone is meant to feel like a
 device-centric DAW first, with MIDI hardware a deliberate, fully supported step. Audio and plugin settings were two
-separate dialogs. The milestone record is [docs/worklogs/daw-first-polish.md](../worklogs/daw-first-polish.md).
+separate dialogs. The milestone record is [issue #166](https://github.com/djflan/Bluestone/issues/166).
 
 ## Decision
 

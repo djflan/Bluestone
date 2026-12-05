@@ -14,7 +14,7 @@ are written down.
 - `docs/platform-support.md` when platform obligations or compatibility scope are involved.
 - The ADRs for the area (`docs/adr/`), including superseded ones, so history isn't repeated.
 - `docs/adr/0026-native-technology-policy.md` before any native code is proposed.
-- `docs/roadmap.md` and `docs/release-1.0.md`, so designs fit the current slice.
+- `docs/roadmap.md`, the Release 1.0 plan (issue #169), and milestone 1.0, so designs fit the current slice.
 
 ## What you look at
 

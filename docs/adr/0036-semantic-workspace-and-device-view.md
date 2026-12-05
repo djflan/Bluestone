@@ -173,7 +173,7 @@ The minimal-UI work changes the desktop layer's reflection of this model, not th
 [Issue #148](https://github.com/djflan/Bluestone/issues/148) supersedes only the transport-placement and overflow
 portion of the 2026-11-29 minimal-chrome note. The approved direction is a consolidated **top-bar** transport,
 not a center-column footer. The remaining workspace regions, ownership, and local layout decisions stand.
-The [saved transport handoff](../transport-redesign/README.md) records the selected round 5 concept 03,
+The [saved transport handoff](https://github.com/djflan/Bluestone/issues/168) records the selected round 5 concept 03,
 **"All lamps"**, with counter widths superseded by adaptive stress-test card 03. This is the selected design,
 not a new design-selection round or evidence that the application has been validated.
 

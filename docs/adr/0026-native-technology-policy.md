@@ -52,5 +52,5 @@ memory-safe.
 ## Note (2026-11-24): the CPU floor comes from .NET 11
 
 On .NET 11 the managed runtime sets Bluestone's minimum CPU: x86-64-v2 on x64, and the Arm64 minimums listed in
-[the .NET 11 migration report](../dotnet11-feasibility.md#hardware-requirements-on-net-11). The NativeAOT engine is
+[the .NET 11 migration report](https://github.com/djflan/Bluestone/issues/112#issuecomment-7440027650) (hardware requirements section). The NativeAOT engine is
 bound by it as much as the JIT-run desktop app. The Rust crates set no `target-cpu`, so they do not raise it.

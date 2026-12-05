@@ -9,7 +9,7 @@ The arranger loop was a nullable range: turning looping off deleted it, a click 
 its range could not be adjusted while it was off. Clips had no loops: repeating a figure meant copying clips. The
 workflow references (Bitwig Studio's arranger and clip loops, and DAWs in general) keep a loop's range independent of
 whether it loops, and let a clip repeat part of its content, after a one-time pickup, for as long as the clip lasts.
-The milestone record is [docs/worklogs/bitwig-interaction-polish.md](../worklogs/bitwig-interaction-polish.md).
+The milestone record is [issue #167](https://github.com/djflan/Bluestone/issues/167).
 
 ## Decision
 

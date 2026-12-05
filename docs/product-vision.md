@@ -109,7 +109,7 @@ Bluestone is alpha software. It is usable today for composing and arranging with
 
 ## Direction, not immediate scope
 
-The vision describes the destination. The public [roadmap](roadmap.md) states the current priorities, and the agent-ready [Release 1.0 plan](release-1.0.md) breaks them into deliverable slices.
+The vision describes the destination. The public [roadmap](roadmap.md) states the current priorities, and the agent-ready [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169) breaks them into deliverable slices.
 
 The following are part of the long-term direction but are not prerequisites for the next milestone unless a slice says otherwise:
 

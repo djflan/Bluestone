@@ -24,7 +24,7 @@ The product needs one direction that can guide scope, interaction design, and Re
 - **The present release posture is alpha.** Bluestone is usable for adventurous musicians, but public claims must distinguish implemented, physically verified, simulated, experimental, and planned behavior.
 - **XG is project history, not product positioning.** Existing generic XG support remains valid. Specialized XG sequencing may return as a later feature, but it is not a Release 1.0 priority and is not emphasized in public product identity.
 
-The detailed product statement is [product-vision.md](../product-vision.md); current priorities are in [roadmap.md](../roadmap.md); ordered implementation slices are in [release-1.0.md](../release-1.0.md).
+The detailed product statement is [product-vision.md](../product-vision.md); current priorities are in [roadmap.md](../roadmap.md); ordered implementation slices are in the [Release 1.0 plan](https://github.com/djflan/Bluestone/issues/169).
 
 ## Consequences
 

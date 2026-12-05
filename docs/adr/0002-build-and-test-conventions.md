@@ -39,7 +39,7 @@ by framework-specific options such as `--filter-method`), which contributors mus
 The runtime moved from .NET 10 (LTS) to .NET 11 (STS): SDK `11.0.100`, target `net11.0`. When checked on 2026-11-22,
 both ended support on November 14, 2028, so STS costs no support time, but the next runtime move must happen
 before November 14, 2028. The reason is the engine's GC pauses on
-Windows; the evidence is in [the .NET 11 migration report](../dotnet11-feasibility.md). The migration fixed the new
+Windows; the evidence is in [the .NET 11 migration report](https://github.com/djflan/Bluestone/issues/112#issuecomment-7440027650). The migration fixed the new
 CA2027 and CA1832 findings in code; warnings stay errors.
 
 Before the migration, the runtime line above said SDK 10.0.300 while `global.json` pinned 10.0.403.
