@@ -1,6 +1,6 @@
 # 0056. A plugin with an event output replaces the chain's events
 
-- Status: Proposed; amends 0028, 0035, 0037, and 0044
+- Status: Accepted; amends 0028, 0035, 0037, and 0044
 - Date: 2026-12-05
 
 ## Context

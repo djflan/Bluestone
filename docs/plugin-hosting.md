@@ -40,7 +40,7 @@ verified is listed under [Not done](#not-done).
 | `Bluestone.Application/Plugins` | Bluestone | Plugins | `PluginLibrary`, `PluginDeviceHost`, `PluginEventRenderer`, `PluginHostingSettings`: the bridge to the project |
 | `Bluestone.Engine` | engine | Plugins, Protocol | With the engine process (ADR 0044), drives the data plane through its own handle on each exchange; Bluestone keeps the control plane ([Data plane](#data-plane)) |
 | `Bluestone.PluginWorker` | worker | Protocol, `bluestone_plugin_host` | Instance-host mode and scan mode; the reference plugins; `NativePlugin` over the Rust host |
-| `src/native/crates/bluestone_plugin_host` | worker | (Rust) `vst3`, `clap-sys` | Loads VST 3 and CLAP modules: instances, parameters, state, processing (with a sidechain), host callbacks, editor windows and their header; C ABI version 4 |
+| `src/native/crates/bluestone_plugin_host` | worker | (Rust) `vst3`, `clap-sys` | Loads VST 3 and CLAP modules: instances, parameters, state, processing (with a sidechain), host callbacks, editor windows and their header; C ABI version 5 (adds whether a plugin has an event output and an instrument's sidechain) |
 | `src/native/crates/bluestone_test_plugins` | tests only | (Rust) `vst3`, `clap-sys` | Test Gain, Test Sine, Test Transpose as a `.vst3` bundle and a `.clap` module, packaged by `src/dotnet/NativeTestPlugins.targets` |
 
 Everything is C# except the plugin host, which is Rust because it loads native plugin binaries (ADR 0026's
@@ -114,7 +114,9 @@ recovery are the same for every plugin.
   stays the same across restarts.
 - **Kind.** CLAP: the `instrument` and `note-effect` features. VST 3: `Instrument` in the subcategories, or the
   plugin's buses (no audio outputs with event input and output: a MIDI effect). MIDI generators that also make audio
-  (Scaler 3, Melody Sauce 3) are instruments.
+  (Scaler 3, Melody Sauce 3) are instruments. Whether a plugin has an **event output** (a CLAP output note port, a
+  VST 3 event output bus) is known only once an instance runs (`InstanceCreated.ProducesEvents`); see
+  [Plugin event output](#plugin-event-output).
 - **Parameters.** `uint` ids with normalized `double` values in [0, 1], with units, step counts, and traits
   (`ParameterTraits`). Hidden, read-only, and VST 3 MIDI-mapping stand-ins are reported but not shown or automated
   (`ParameterDescriptor.IsUserFacing`); a plugin with more than 4096 keeps the user-facing ones first.
@@ -171,9 +173,9 @@ malformed, truncated, oversized, unknown, out-of-range, or trailing data throws 
 and every length is checked before anything is allocated. Bluestone kills a worker that sends a bad frame and reports
 `ProtocolError`.
 
-**Version.** `ProtocolLimits.ProtocolVersion` is 3; both sides must agree in `Hello`. Version 3 added the module
+**Version.** `ProtocolLimits.ProtocolVersion` is 9; both sides must agree in `Hello`. Version 3 added the module
 path to `CreateInstance` and `RenderEvents`, units and traits to parameter descriptors, the editor messages, the
-`Unsupported` scan result, and `PluginNotification`.
+`Unsupported` scan result, and `PluginNotification`. Version 9 adds `InstanceCreated.ProducesEvents` (ADR 0056).
 
 **Messages** (`MessageType`):
 
@@ -266,7 +268,8 @@ the block in flight is never collected (the output moves one block earlier); goi
 device callback every collect waits only what is left of the block's shared budget (60% of the block's period,
 `CollectBudget`), never the full `CollectWait`. A depth-1 block that misses it is silent; after 3 misses within 1,000 blocks the instance falls back to depth 2 until depth
 1 is asked for again after another depth (`PipelineDepthTests`). In Bluestone's own process every instance keeps the
-manager's depth, and its render-ahead thread lets collects wait past `CollectWait` for up to half the time its queue
+manager's depth, except a plugin event source that feeds a plugin instrument, which is switched to depth 1
+(`PluginInstance.RequestPipelineDepth`, ADR 0056) and does not yet fall back after misses; the render-ahead thread lets collects wait past `CollectWait` for up to half the time its queue
 covers the device for (`CollectBudget.Allow`, ADR 0049), so a block rendered back to back with another is not dropped
 just because it was given no period to run in.
 
@@ -582,17 +585,43 @@ tempo map as transport, and replies with what the plugin put out. The live insta
   out at a frame for the n-th in) takes that input's exact tick, and a note shorter than a frame is lengthened to one
   frame on the way in. Note-on and note-off pairs become notes again; a note that never ends is closed at the last
   input and reported. Limits: 131,072 events and 32,768 parameter changes per request.
+- A MIDI effect is given, and puts out, every event class it can be sent: notes, controllers, pitch bend, pressure,
+  program changes, and system exclusive within the exchange's bound (ADR 0056). What it does not put out does not
+  continue. Events it cannot be sent (banked program changes, system exclusive over the limit) are dropped with a
+  diagnostic.
 - A worker that is gone or not running, does not answer within the request timeout (it is then stopped), or reports a
-  plugin error leaves the events unchanged and adds a diagnostic. The plan always compiles.
+  plugin error puts out nothing and adds a diagnostic (ADR 0056; it no longer passes its input through). Only bypass
+  passes events through. The plan always compiles.
 - `PlaybackController` compiles off the caller's thread when a project has such a device; the app compiles again
   when a plugin MIDI effect's status changes.
 
 **Live** (ADR 0035). Live input (MIDI thru, the on-screen keyboard, auditioned notes) passes through every device on
 the track's live route. A plugin MIDI effect on the route is processed by its own running instance through the data
 plane (`PluginLiveStage`; the plan-time render is separate); its output comes one pipeline block later. While its
-worker cannot deliver, events pass through unchanged, and every note it had put out is released first. A plugin
+worker cannot deliver, it puts out nothing and every note it had put out is released (ADR 0056). A plugin
 instrument at the end of the route gets the notes in its `PluginNode` on the audio thread, at the first frame of the
 next block. Routes that change release what they sound.
+
+## Plugin event output
+
+A plugin of any kind that has an event output (ADR 0056) gives the next device exactly the events it put out, of
+every class, and none of the events it was given. A MIDI effect always works this way. An instrument or audio effect
+does once an instance has reported its output; its definition then adds `Events` to `Produces`, and the app recompiles
+the plan, the live routes, and the audio graph. Plugins without an event output, and every built-in device, pass
+events through as before (ADR 0037). A bypassed plugin passes events and audio through unchanged.
+
+- **Run-time source.** An instrument or audio effect with an event output plays what it handles, and nothing
+  continues in the plan after it. While running, its `PluginNode` hands each block's output events to the routes that
+  start after it, in playback and live alike. The devices after it (built-in devices, plugin MIDI effects, other
+  tracks, racks, external instruments) run on those routes.
+- **Into a plugin instrument**, delivery is in the same block, at each event's own frame; the source runs at pipeline
+  depth 1 for that. An event edge orders the source first and carries its latency into delay compensation.
+- **To an external output**, delivery is at the next pump of the MIDI thread, at the start of the pumped block: sample
+  offsets are lost ([#190](https://github.com/djflan/Bluestone/issues/190)), and no system exclusive is sent.
+- **Failure.** A source that cannot deliver puts out nothing and releases what it sounded; it does not pass its input
+  on. The source owns its note-offs: a stop or jump does not force releases while it still renders.
+- A plugin MIDI effect serves one source route at a time; sharing it is
+  [#189](https://github.com/djflan/Bluestone/issues/189). Routes left out are reported (`LiveInput.RouteProblems`).
 
 ## Plugins in the audio engine
 
@@ -613,6 +642,8 @@ block size, or they are reported and left silent.
   the worker feeds it to the plugin's first auxiliary input bus. Every audio effect instance gets two sidechain
   channels in its exchange; `PluginInstance.PluginSidechainChannels` says whether the plugin has a bus to take them,
   and a plugin without one ignores them (`NativePluginTests.ASidechain_*`, `LatencyCompensationTests.ASidechain_*`).
+  Plugin instruments have the same `sidechain` input (ADR 0056), fed to their first audio input bus
+  (`ProjectSidechainTests`).
 - **Delay compensation** (ADR 0035; see [architecture.md](architecture.md#delay-compensation)): each node's latency
   (`ReportedLatencyFrames`: pipelining plus the plugin's own) is compensated across the graph. A `LatencyChanged`
   notification gets the graph rebuilt, and a once-a-second check catches a latency that changed without one (a
@@ -708,6 +739,7 @@ copies of one plugin share a worker and go down together, which `HostingModeProc
 | Plugin MIDI effects in the plan: transposition, automation, taps, killed and hung workers | `PluginMidiInThePlanTests`, `ChainRunnerTests.AnOutOfProcessDevice_*` |
 | Plugins in the audio engine: pitch through a mixer strip, connected audio, a killed worker, release on locate, zero allocation, instrument tracks | `AudioPluginTests`, `SoftwareInstrumentAudioTests` |
 | Live input through a plugin MIDI effect and instrument at the measured latency; killed workers leave no hanging note | `LiveInputPluginTests` |
+| Plugin event output: playback and live, bypass, failure, same-block delivery, every class, releases, loops, instrument sidechains | `PluginEventOutputAudioTests`, `EnginePluginEventOutputTests`, `ProjectSidechainTests`, `LiveSourceRouteTests`, `PluginNodeEventOutputTests` |
 | Delay compensation sample by sample, a latency change, a send to a return | `DelayCompensationTests`, `LatencyCompensationTests` |
 | Only the worker loads the native host; plugin code never in Bluestone's process | `DependencyDirectionTests` |
 
@@ -716,8 +748,9 @@ copies of one plugin share a worker and go down together, which `HostingModeProc
 Not verified:
 
 - Editors on Linux (the code builds and the rest of the plugin path runs in CI; no window was opened there); hand-checking editor resize/focus and multi-monitor recovery on Windows; changing a hosting mode with an editor open.
-- Plugin MIDI output from a third-party MIDI effect (none installed: Scaler 3 and Melody Sauce 3 are instruments that
-  also put out MIDI, which Bluestone does not route from an instrument).
+- Plugin event output from third-party plugins (Scaler 3, Melody Sauce 3, or a third-party MIDI effect): only the
+  reference and test plugins were used ([#185](https://github.com/djflan/Bluestone/issues/185)). Event output was
+  measured on macOS only; see ADR 0056.
 - Third-party plugins live, delay-compensated, or played through the audio engine on a real audio device (those tests
   use the reference plugins).
 - Intel-only plugins on Apple silicon (refused as `Unsupported`; tested on synthetic headers).
@@ -726,8 +759,7 @@ Not verified:
 Not built:
 
 - **VST 3 and CLAP features**: system exclusive to native plugins, VST 3 note expression, CLAP note expressions and
-  parameter modulation, MPE, audio-port configurations, side-chain inputs for instruments (effects have them, ADR
-  0037), routing an instrument plugin's MIDI output,
+  parameter modulation, MPE, audio-port configurations,
   reloading a VST 3 component on `kReloadComponent`, a protocol message for a failed worker idle handler (today it is
   logged and that instance's notifications stop).
 - **Workers for a second architecture** (Rosetta).

@@ -385,6 +385,12 @@ A chain carries a parallel bundle of notes, other events, and audio (ADR 0037): 
 notes it handles and passes them on, so instruments in a row layer and a note effect after an instrument
 still has notes to work on; an audio effect replaces the audio and passes events on; a note effect leaves
 audio alone. `DeviceDefinition.EventThru` lets a definition end the note path or mix its input with its output.
+A plugin with an event output (every plugin MIDI effect, and an instrument or audio effect that reports one) replaces
+the chain's events with its own, of every class; nothing it was given passes on (ADR 0056). A MIDI effect runs when the
+plan is compiled; an instrument or audio effect with an event output is a run-time source whose output reaches the
+devices after it through routes fed from its audio-graph node. A bypassed device passes everything through, and a
+plugin whose output replaces its input goes silent when it cannot run. Plugin instruments, like audio effects, have a
+`sidechain` input.
 The built-in note devices (Transpose, Event Filter, Arpeggiator, Note Source) run in
 `Bluestone.Signal` when the plan is compiled, and in a real-time form on live input. The source devices bring signal
 from anywhere in the project into a chain at their place, mixed with the chain's or replacing it: the Note
@@ -548,7 +554,8 @@ on a live thread for what comes later (arpeggio steps). A route that changes fir
 sounds, so nothing hangs. While live input plays a plugin instrument, the engine switches to a shorter
 render-ahead queue. With the engine process, every live route runs in the engine (ADR 0044 step 7): live notes
 into a plugin instrument are rendered in its device callback, and the monitored instrument and plugin MIDI effects run
-at pipeline depth 1. Recording captures the input before any device. Instrument setup continues to
+at pipeline depth 1. Routes can also start after a plugin that produces events (ADR 0056), with the plugin's
+`PluginNode` as their source, in playback and live alike. Recording captures the input before any device. Instrument setup continues to
 go to the route's external endpoint; the audio metronome is rendered on the Master as described above.
 
 ### Automation
@@ -720,7 +727,7 @@ by manufacturer, by plugin (the default: one worker per plugin module), or indiv
 that overrides the global one. These are user settings (`PluginHostingSettings`), not project data;
 `PluginDeviceHost` applies them and moves running plugins with their state, and a worker crash marks every
 device in it Crashed and says which went down together. When the plan is compiled, a plugin MIDI effect runs in
-its worker over the arrangement and its output joins the chain like a built-in device's (ADR 0028). A plugin's
+its worker over the arrangement and its output replaces the chain's events (ADR 0028, ADR 0056). A plugin's
 editor opens in a separate window owned by its worker; `PluginEditorWindows` hides and shows editors as the
 selection moves and keeps per-editor pins. The global computer-keyboard MIDI state controls key forwarding in
 supported macOS and Windows editor windows, while Caps Lock observations and the transport and editor controls
@@ -761,6 +768,9 @@ Deliberate for now, each with a known cost:
   compiled, each plugin MIDI effect runs a fresh copy in its worker over the arrangement (ADR 0028); live
   input goes through the device's running instance (ADR 0035). Each render is independent, so the plan
   cannot reflect what the live instance does.
+- **Events after a plugin instrument or audio effect with an event output exist only while it plays** (ADR 0056).
+  They are not in the plan, so playback note lights after it stay dark (live lights work), and an offline render would
+  have to drive its routes from the audio graph.
 - **Live input ignores device automation** of built-in devices: they run live at their stored values.
 - **Live input does not bring in a receiver's source**: a Note Source passes or stops the track's own live notes
   only (ADR 0037).
@@ -857,6 +867,7 @@ Not built. The product roadmap decides priority; this list records architectural
 | C# first; Rust only for measured or native-interface needs | ADR 0026 |
 | Project format 4 and its migration | ADR 0027 |
 | Plugin MIDI effects run in their worker when the plan is compiled | ADR 0028 |
+| A plugin with an event output replaces the chain's events; plugin instruments have a sidechain | ADR 0056 |
 | A group's mute and solo reach its members; joining a group routes into it; folding is saved | ADR 0030 |
 | Hardware parameters are automated through profile parameter maps, translated when the plan is compiled | ADR 0031 |
 | Audio: cpal output in Rust, the graph in C# rendered ahead into a ring, one transport | ADR 0032 |

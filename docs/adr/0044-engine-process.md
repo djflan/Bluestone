@@ -2,7 +2,8 @@
 
 - Status: Accepted (after the ahead-of-time compilation spike, step 2 of the migration below); applies ADR 0043;
   amended 2026-11-24 (one compacting collection before Ready, with the move to .NET 11);
-  audio-metronome protocol amendment implemented 2026-11-27
+  audio-metronome protocol amendment implemented 2026-11-27; amended by [0056](0056-plugin-event-output.md)
+  (engine protocol 15, graph image version 7)
 - Date: 2026-11-03
 
 ## Context
@@ -344,6 +345,9 @@ exactly as before, and every existing test uses that path.
   the empty Master's direct routing or its delay compensation.
   Protocol version 14 adds each meter's last actual over-level event time to `AudioStatus`. Clip lamps use that event,
   rather than the falling display peak, so resetting a lamp does not re-light it from an old peak.
+  Protocol version 15 and graph image version 7 (ADR 0056) let a route start at a plugin that produces events: `SetRoute`
+  names its source, plugin route stages carry the classes they handle and their channel maps, and the graph gains
+  event edges (`ConnectEvents`) with their delay in frames.
 - **The plugin data plane.** Plugin workers stay Bluestone's: launch, control channel, scanning, editors, state,
   restart, and supervision. Each described plugin node now carries its instance's link: the exchange's shape, the
   pipeline depth, collect wait, failure policy, latency, and the running worker's exchange file and generation (none
