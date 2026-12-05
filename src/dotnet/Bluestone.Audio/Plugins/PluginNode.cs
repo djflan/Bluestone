@@ -103,6 +103,9 @@ public sealed class PluginNode : AudioNode
     /// </summary>
     public PluginEventOutput EventOutput { get; }
 
+    /// <summary>Notes emitted by this node and not yet ended. Written by its render thread, read lock-free.</summary>
+    public bool NotesHeld => EventOutput.NotesHeld;
+
     /// <summary>
     /// Sources whose events must not reach this instrument: their route would close a loop in the graph (its audio reaches
     /// them), so they cannot render first (ADR 0056). Set by the graph's realizer before the graph plays; any thread.
@@ -378,6 +381,7 @@ public sealed class PluginNode : AudioNode
         if (!delivered)
         {
             EventOutput.Publish(context, _published.AsSpan(0, released));
+            EventOutput.MarkUnavailable();
             return;
         }
 

@@ -1068,11 +1068,12 @@ public sealed class WorkspaceShowcaseTests
         Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-idle")));
         Assert.True(File.Exists(SaveDeviceView(app, $"showcase-{size}-junctions-idle-closeup")));
 
-        // Playing: notes held on the track light every lamp they reach; the synth and the effect after it have levels.
+        // Runtime junction telemetry lights the arpeggiator's output, not the track-wide held-key flag.
         var levels = new Dictionary<Guid, Bluestone.Audio.MeterReading>
         {
-            [view.Devices[1].Output.Key] = new(0.62f, 0.55f, 0.32f, 0.28f),
-            [view.Devices[2].Output.Key] = new(0.93f, 0.88f, 0.5f, 0.46f),
+            [view.Devices[0].Output.Key] = new(0, 0, 0, 0) { NotesHeld = true },
+            [view.Devices[1].Output.Key] = new(0.62f, 0.55f, 0.32f, 0.28f) { NotesHeld = true },
+            [view.Devices[2].Output.Key] = new(0.93f, 0.88f, 0.5f, 0.46f) { NotesHeld = true },
         };
         app.ViewModel.JunctionLevelSource = key => levels.TryGetValue(key, out var reading) ? reading : null;
         var lead = app.ViewModel.Tracks[0].Id;
@@ -1120,6 +1121,55 @@ public sealed class WorkspaceShowcaseTests
         Assert.Equal(notes.LampCentre, notes.DrawnLamp);
         Assert.True(notes.LampGlow > 0.99);
         Assert.True(File.Exists(app.SaveFrame($"showcase-{size}-junctions-hover")));
+    });
+
+    [Theory]
+    [InlineData(1280, 800, "compact")]
+    [InlineData(1440, 900, "normal")]
+    public Task TheDeviceView_ShowsIndependentJunctionNotes(double width, double height, string size) => HeadlessApp.RunAsync(async () =>
+    {
+        await using var plugins = Plugins();
+        await using var app = await OpenSongAsync(s => new PluginDeviceHost(plugins, s, [Sine, Gain]));
+        app.Window.Width = width;
+        app.Window.Height = height;
+        app.ViewModel.Select(app.ViewModel.Tracks[0]);
+        app.Settle();
+        var view = app.ViewModel.DeviceView!;
+        view.InsertAt(0, PluginDeviceHost.DefinitionOf(Sine));
+        view.InsertAt(1, BuiltIn("Arpeggiator"));
+        view.InsertAt(2, PluginDeviceHost.DefinitionOf(Gain));
+        app.Settle();
+        await AppUnderTest.WaitUntilAsync(() => view.Devices.Count == 3 && view.Devices[0].Parameters.Count > 0, "the fixture chain and the plugin's parameters");
+        await app.SettleTransitionsAsync();
+
+        // Reference Sine occupies the source position only. All note flags below are injected UI fixtures:
+        // this is neither its actual MIDI output nor a third-party generator. Audio levels stay fixed.
+        var levels = new Dictionary<Guid, Bluestone.Audio.MeterReading>();
+        app.ViewModel.JunctionLevelSource = key => levels.TryGetValue(key, out var reading) ? reading : null;
+        foreach (var state in new[]
+        {
+            (Name: "input-only", Input: true, Source: false, Processor: false),
+            (Name: "source-held-gate-closed", Input: false, Source: true, Processor: false),
+            (Name: "source-held-gate-open", Input: false, Source: true, Processor: true),
+        })
+        {
+            levels[view.Input.Key] = new(0, 0, 0, 0) { NotesHeld = state.Input };
+            levels[view.Devices[0].Output.Key] = new(0.62f, 0.55f, 0.32f, 0.28f) { NotesHeld = state.Source };
+            levels[view.Devices[1].Output.Key] = new(0.62f, 0.55f, 0.32f, 0.28f) { NotesHeld = state.Processor };
+            levels[view.Devices[2].Output.Key] = new(0.93f, 0.88f, 0.5f, 0.46f) { NotesHeld = state.Processor };
+            app.ViewModel.OnFrame();
+            app.ViewModel.OnFrame();
+            await app.SettleTransitionsAsync();
+
+            Assert.Equal(state.Input, view.Input.NotesHeld);
+            Assert.Equal(state.Source, view.Devices[0].Output.NotesHeld);
+            Assert.Equal(state.Processor, view.Devices[1].Output.NotesHeld);
+            Assert.Equal(state.Processor, view.Devices[2].Output.NotesHeld);
+            Assert.True(view.Devices[0].Output.Levels.IsActive);
+            Assert.True(view.Devices[2].Output.Levels.IsActive);
+            Assert.True(File.Exists(app.SaveFrame($"junction-note-{size}-{state.Name}")));
+            Assert.True(File.Exists(SaveDeviceView(app, $"junction-note-{size}-{state.Name}-closeup")));
+        }
     });
 
     /// <summary>

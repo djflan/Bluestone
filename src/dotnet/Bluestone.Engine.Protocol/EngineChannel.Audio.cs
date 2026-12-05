@@ -103,6 +103,14 @@ public sealed partial class EngineChannel
                     writer.Guid(key);
                 }
 
+                var noteSources = watch.NoteSources.IsDefault ? [] : watch.NoteSources;
+                WriteCount(ref writer, noteSources.Length, EngineLimits.MaxWatchedJunctions);
+                foreach (var source in noteSources)
+                {
+                    writer.Guid(source.Key);
+                    writer.Guid(source.Source);
+                }
+
                 break;
             case TestRender render:
                 writer.Int64(render.Id);
@@ -231,7 +239,13 @@ public sealed partial class EngineChannel
                         keys.Add(reader.Guid());
                     }
 
-                    return new WatchJunctions(keys.MoveToImmutable());
+                    var sources = ImmutableArray.CreateBuilder<JunctionNoteSource>(reader.Count(EngineLimits.MaxWatchedJunctions));
+                    for (var s = 0; s < sources.Capacity; s++)
+                    {
+                        sources.Add(new JunctionNoteSource(reader.Guid(), reader.Guid()));
+                    }
+
+                    return new WatchJunctions(keys.MoveToImmutable()) { NoteSources = sources.MoveToImmutable() };
                 }
 
             case EngineMessageType.TestRender:
@@ -294,6 +308,7 @@ public sealed partial class EngineChannel
         writer.Double(meter.RightValue);
         writer.Bool(meter.IsReady);
         writer.Int64(meter.LastOverTimestamp);
+        writer.Bool(meter.NotesHeld);
     }
 
     private static MeterSpec ReadMeter(ref Reader reader)
@@ -324,6 +339,7 @@ public sealed partial class EngineChannel
             RightValue = right,
             IsReady = ready,
             LastOverTimestamp = lastOver,
+            NotesHeld = reader.Bool(),
         };
     }
 

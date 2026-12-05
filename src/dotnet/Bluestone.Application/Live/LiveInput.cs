@@ -66,6 +66,21 @@ public sealed class LiveInput : IDisposable
     private readonly Dictionary<TrackId, LiveRunner[]> _runners = [];
     // Every way each run-time source's output is heard (LiveRoutePlan.FindFrom, ADR 0056), in playback and live alike.
     private readonly Dictionary<DeviceId, LiveRunner[]> _sources = [];
+    private LiveNoteTelemetry[] _noteMeters = [];
+
+    /// <summary>Actual route events at a junction, combined from independent single-writer meters. Any thread.</summary>
+    public bool HasJunctionNotes(Guid key)
+    {
+        foreach (var meter in Volatile.Read(ref _noteMeters))
+        {
+            if (meter.HasHeldNotes(key))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
     private readonly Dictionary<PluginNode, LiveSourceSet> _players = [];
     // Held keys change under _gate (then _heldGate, always in that order) and are read under _heldGate alone: the UI reads
     // them every frame and must never wait behind route processing.
@@ -674,6 +689,7 @@ public sealed class LiveInput : IDisposable
     // Every runner that plays a node is in the node's live source set, so several tracks can play one instrument.
     private void Attach(LiveRunner runner)
     {
+        Volatile.Write(ref _noteMeters, [.. _noteMeters, runner.Notes]);
         if (runner.IsRemote && runner.RemoteRoute < 0)
         {
             runner.RemoteRoute = _remote!.Add(runner.Plan, runner.External, new LiveContext(_project!, _devices, _outputs, _ => null, null, _engine).Ppqn, id => _instances.GetValueOrDefault(id), device => _devices.Find(device.Definition.Id)?.Handles ?? EventClass.Transmitted);
@@ -701,6 +717,7 @@ public sealed class LiveInput : IDisposable
     // The audio thread releases what a node's runner sounds when it leaves the set; others release here and now.
     private void Retire(LiveRunner runner)
     {
+        Volatile.Write(ref _noteMeters, [.. _noteMeters.Where(m => !ReferenceEquals(m, runner.Notes))]);
         // What the source queued for it is never played; the release that follows ends what it sounds.
         if (runner.SourceListener is { } listener)
         {

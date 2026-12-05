@@ -243,8 +243,9 @@ public sealed class EngineAudioTests : IAsyncDisposable
 
         _audio.Start(new AudioSettings(true));
         Client.Received(first, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
-        Client.Received(first, new AudioStatus(default, [], default) { Junctions = [new StripMeter(junction, new MeterSpec(0.5f, 0.25f, 0, 0))] });
+        Client.Received(first, new AudioStatus(default, [], default) { Junctions = [new StripMeter(junction, new MeterSpec(0.5f, 0.25f, 0, 0) { NotesHeld = true })] });
         Assert.Equal(0.5f, _audio.JunctionMeterOf(junction)!.Value.PeakLeft);
+        Assert.True(_audio.JunctionMeterOf(junction)!.Value.NotesHeld);
         Assert.Null(_audio.JunctionMeterOf(Guid.NewGuid()));
 
         // Unwatched, its last reading is not shown, even before (or if) a newer status arrives; watched again, it is.

@@ -1411,7 +1411,7 @@ public sealed class MainViewModelTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheDeviceViewsJunctions_AreWatched_AndLightWhileLiveNotesAreHeldOnTheTrack()
+    public async Task TheDeviceViewsJunctions_AreWatched_AndKeepInputKeysSeparateFromRuntimeOutputNotes()
     {
         var watched = new List<IReadOnlyCollection<Guid>>();
         _vm.WatchJunctions = keys => watched.Add([.. keys]);
@@ -1442,12 +1442,22 @@ public sealed class MainViewModelTests : IAsyncLifetime
         _playback.Live.Post(first.Id, ChannelMessage.NoteOn(MidiChannel.FromIndex(0), NoteNumber.MiddleC, Velocity.Max), _clock.Now);
         _vm.OnFrame();
         Assert.True(view.Input.NotesHeld);
-        Assert.True(output.NotesHeld);
+        Assert.False(output.NotesHeld);
         Assert.False(output.Levels.IsActive);
 
         _playback.Live.Post(first.Id, ChannelMessage.NoteOff(MidiChannel.FromIndex(0), NoteNumber.MiddleC, Velocity.DefaultRelease), _clock.Now);
         _vm.OnFrame();
         Assert.False(view.Input.NotesHeld);
+        Assert.False(output.NotesHeld);
+
+        // A generator holds its output without any track key. Audio is still independently clamped.
+        levels[output.Key] = levels[output.Key] with { NotesHeld = true };
+        _vm.OnFrame();
+        Assert.False(view.Input.NotesHeld);
+        Assert.True(output.NotesHeld);
+        Assert.False(output.Levels.IsActive);
+        levels[output.Key] = levels[output.Key] with { NotesHeld = false };
+        _vm.OnFrame();
         Assert.False(output.NotesHeld);
 
         var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();

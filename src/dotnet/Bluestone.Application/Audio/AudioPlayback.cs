@@ -49,6 +49,7 @@ public sealed class AudioPlayback : IAudioPlayback
     private IAudioOutput? _output;
     private ProjectAudioGraph? _graph;
     private IReadOnlyCollection<Guid> _watched = [];
+    private ImmutableDictionary<Guid, Guid> _noteSources = ImmutableDictionary<Guid, Guid>.Empty;
     private Timer? _check;
     private AudioSettings? _wanted;
     private string? _wantedName;
@@ -318,15 +319,29 @@ public sealed class AudioPlayback : IAudioPlayback
     private static MixerMeterSettings UnpackMixerMeterSettings(long packed) =>
         new((MixerMeterMode)(byte)(packed >> 32), (int)(packed & 0xFF) - 36);
 
-    public MeterReading? JunctionMeterOf(Guid junction) =>
-        IsRunning && _graph is { } graph && graph.JunctionMeterOf(junction) is { IsWatched: true } meter ? meter.Read() : null;
+    public MeterReading? JunctionMeterOf(Guid junction)
+    {
+        if (!IsRunning || !Volatile.Read(ref _watched).Contains(junction) || _graph is not { } graph)
+        {
+            return null;
+        }
+
+        var reading = graph.JunctionMeterOf(junction)?.Read() ?? default;
+        var source = Volatile.Read(ref _noteSources).GetValueOrDefault(junction, junction);
+        return reading with
+        {
+            NotesHeld = _playback.Live.HasJunctionNotes(junction)
+                || _playback.Live.HasJunctionNotes(source)
+                || graph.PluginNodes.GetValueOrDefault(new DeviceId(source))?.NotesHeld == true,
+        };
+    }
 
     public void WatchJunctions(IReadOnlyCollection<Guid> junctions)
     {
         ArgumentNullException.ThrowIfNull(junctions);
         lock (_gate)
         {
-            _watched = [.. junctions];
+            Volatile.Write(ref _watched, [.. junctions]);
             _graph?.WatchJunctions(_watched);
         }
     }
@@ -350,6 +365,7 @@ public sealed class AudioPlayback : IAudioPlayback
             var directory = _session.FilePath is { } path ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;
             graph.Monitored = _wanted?.LowLatencyMonitoring == true ? _playback.Live.MonitoredInstruments : [];
             var result = graph.Build(_session.Project, routing.Graph, _playback.Devices, directory);
+            Volatile.Write(ref _noteSources, ProjectAudioGraph.TransparentNoteSources(_session.Project, _playback.Devices));
             // Live routes bind to the new graph's nodes before it renders, so its first block already plays them.
             _playback.Live.UseInstruments(graph.PluginNodes, node => result.Graph.DelayToMasterOf(node) ?? 0);
             engine.Publish(result.Graph);

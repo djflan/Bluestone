@@ -3,7 +3,7 @@
 - Status: Accepted (after the ahead-of-time compilation spike, step 2 of the migration below); applies ADR 0043;
   amended 2026-11-24 (one compacting collection before Ready, with the move to .NET 11);
   audio-metronome protocol amendment implemented 2026-11-27; amended by [0056](0056-plugin-event-output.md)
-  (engine protocol 15, graph image version 7)
+  (engine protocol 16 with junction note telemetry, graph image version 7)
 - Date: 2026-11-03
 
 ## Context

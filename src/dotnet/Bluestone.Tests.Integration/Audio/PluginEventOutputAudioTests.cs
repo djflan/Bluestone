@@ -112,6 +112,37 @@ public sealed class PluginEventOutputAudioTests
     }
 
     [Fact]
+    public async Task RuntimeNoteTelemetry_FollowsActualPlaybackAndLiveEvents_ThroughTransparentJunctions()
+    {
+        var transpose = BuiltInDevices.CreateTranspose(5);
+        await using var rig = await Rig.CreateAsync("clap", Note(0, length: 960), between: transpose);
+        var chain = rig.Session.Project.ChainOf(rig.Track)!;
+        var keys = new[] { rig.Echo.Id.Value, transpose.Id.Value, chain.Devices[^1].Id.Value };
+        rig.Engine.Transport.Play(0);
+        rig.Render(0.2);
+        Assert.All(keys, key => Assert.True(rig.Live.HasJunctionNotes(key)));
+
+        rig.Render(1.0);
+        Assert.All(keys, key => Assert.False(rig.Live.HasJunctionNotes(key)));
+        rig.Engine.Transport.Stop();
+        var channel = MidiChannel.FromIndex(0);
+        rig.Live.Post(rig.Track, ChannelMessage.NoteOn(channel, new NoteNumber(60), new Velocity(100)), rig.Clock.Now);
+        rig.Render(0.1);
+        Assert.All(keys, key => Assert.True(rig.Live.HasJunctionNotes(key)));
+        rig.Live.Post(rig.Track, ChannelMessage.NoteOff(channel, new NoteNumber(60), Velocity.DefaultRelease), rig.Clock.Now);
+        rig.Render(0.1);
+        Assert.All(keys, key => Assert.False(rig.Live.HasJunctionNotes(key)));
+
+        rig.Live.Post(rig.Track, ChannelMessage.NoteOn(channel, new NoteNumber(60), new Velocity(100)), rig.Clock.Now);
+        rig.Render(0.1);
+        Assert.True(rig.Live.HasJunctionNotes(transpose.Id.Value));
+        rig.SetEchoBypassed(true);
+        Assert.False(rig.Live.HasJunctionNotes(transpose.Id.Value));
+        rig.Render(0.1);
+        Assert.False(rig.Live.HasJunctionNotes(transpose.Id.Value));
+    }
+
+    [Fact]
     public async Task BypassingEcho_WhileItsNoteSounds_LeavesNothingHanging()
     {
         await using var rig = await Rig.CreateAsync("clap", Note(480, length: 1920));

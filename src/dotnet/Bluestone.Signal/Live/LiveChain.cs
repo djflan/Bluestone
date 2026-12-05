@@ -89,7 +89,7 @@ public sealed class LiveChain
     private readonly LiveEventBuffer _produced;
     private readonly LiveEventBuffer _around;
 
-    public LiveChain(IEnumerable<(ILiveProcessor Processor, EventClass Handles)> stages, int capacity = LiveEventBuffer.DefaultCapacity)
+    public LiveChain(IEnumerable<(ILiveProcessor Processor, EventClass Handles)> stages, int capacity = LiveEventBuffer.DefaultCapacity, IEnumerable<LiveJunction>? junctions = null)
     {
         ArgumentNullException.ThrowIfNull(stages);
         _stages = [.. stages];
@@ -98,7 +98,10 @@ public sealed class LiveChain
         _handled = new LiveEventBuffer(capacity);
         _produced = new LiveEventBuffer(capacity);
         _around = new LiveEventBuffer(capacity);
+        Notes = new LiveNoteTelemetry(junctions ?? []);
     }
+
+    public LiveNoteTelemetry Notes { get; }
 
     public int Count => _stages.Length;
 
@@ -113,9 +116,11 @@ public sealed class LiveChain
         ArgumentNullException.ThrowIfNull(output);
         _current.Clear();
         _current.AddRange(input);
+        Notes.Observe(0, _current.Events);
         for (var i = 0; i < _stages.Length; i++)
         {
             Run(i, block, release: false);
+            Notes.Observe(i + 1, _current.Events);
         }
 
         output.AddRange(_current.Events);
@@ -135,6 +140,7 @@ public sealed class LiveChain
         }
 
         output.AddRange(_current.Events);
+        Notes.Clear();
     }
 
     private void Run(int index, in LiveBlock block, bool release)

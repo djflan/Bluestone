@@ -7,6 +7,7 @@ using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Signal;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Application.Live;
 
@@ -61,6 +62,8 @@ public sealed record LiveRouteStage(DeviceInstance? Device, MidiChannel? Channel
 /// </remarks>
 public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage> Stages, LiveTargetKind Target, EndpointDescriptor? Endpoint, DeviceId? Instrument, DeviceId? Source = null)
 {
+    public ImmutableArray<LiveJunction> Junctions { get; init; } = [];
+
     /// <summary>The same stages (devices with the same settings) from the same source to the same target.</summary>
     public bool IsSameAs(LiveRoutePlan? other) =>
         other is not null
@@ -69,6 +72,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         && Target == other.Target
         && Endpoint?.Id == other.Endpoint?.Id
         && Instrument == other.Instrument
+        && Junctions.SequenceEqual(other.Junctions)
         && Stages.SequenceEqual(other.Stages);
 
     /// <summary>The first of <see cref="FindAll"/>: the nearest target, or <see cref="LiveTargetKind.None"/>.</summary>
@@ -136,26 +140,31 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
     {
         var plans = new List<LiveRoutePlan>();
         var played = new HashSet<DeviceId>();
-        var queue = new Queue<(SignalNode Node, ImmutableArray<LiveRouteStage> Stages, int From)>();
+        var queue = new Queue<(SignalNode Node, RoutePath Path, int From)>();
 
         // Only connections routing validation accepts, as the signal graph follows them (SignalGraph).
         var rejected = SignalRoutingValidator.Errors(SignalRoutingValidator.Validate(project, devices.Lookup))
             .SelectMany(issue => issue.Connections)
             .ToHashSet();
         var seen = new HashSet<SignalNode> { start };
-        queue.Enqueue((start, [], startJunction));
+        queue.Enqueue((start, new RoutePath([], []), startJunction));
         while (queue.Count > 0)
         {
-            var (node, stages, first) = queue.Dequeue();
+            var (node, path, first) = queue.Dequeue();
             var chain = node.Kind == SignalNodeKind.Track ? project.ChainOf(node.AsTrack()) : project.FindChain(node.AsRack());
 
             // The stages in front of each junction of the chain: [0] its input, [i + 1] after device i. Null once notes have
             // ended, and before the junction the walk starts at.
             var devicesInChain = chain?.Devices ?? [];
-            var at = new ImmutableArray<LiveRouteStage>?[devicesInChain.Length + 1];
+            var at = new RoutePath?[devicesInChain.Length + 1];
             first = Math.Min(first, devicesInChain.Length);
-            at[first] = stages;
-            ImmutableArray<LiveRouteStage>? current = stages;
+            if (chain is not null)
+            {
+                path = path.At(first == 0 ? chain.Id.Value : devicesInChain[first - 1].Id.Value);
+            }
+
+            at[first] = path;
+            RoutePath? current = path;
             for (var i = first; i < devicesInChain.Length; i++)
             {
                 var device = devicesInChain[i];
@@ -174,7 +183,25 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                         // reaches what follows it only while it runs (ADR 0056), so the route ends there.
                         if (definition.Produces.HasFlag(SignalKinds.Audio) && device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal) && played.Add(device.Id))
                         {
-                            plans.Add(new LiveRoutePlan(track, before, LiveTargetKind.Software, null, device.Id, source));
+                            var observed = before;
+                            if (!definition.ProducesAudioAndEvents && (definition.PassesThrough & EventClass.Notes) != EventClass.None)
+                            {
+                                observed = observed.At(device.Id.Value);
+                                // Audio-only devices and bypasses after this instrument transparently carry its events.
+                                for (var tail = i + 1; tail < devicesInChain.Length; tail++)
+                                {
+                                    var nextDevice = devicesInChain[tail];
+                                    if (!nextDevice.IsBypassed && devices.Find(nextDevice.Definition.Id) is { } nextDefinition
+                                        && nextDefinition.Consumes.HasFlag(SignalKinds.Events) && nextDefinition.Handles != EventClass.None)
+                                    {
+                                        break;
+                                    }
+
+                                    observed = observed.At(nextDevice.Id.Value);
+                                }
+                            }
+
+                            plans.Add(new LiveRoutePlan(track, before.Stages, LiveTargetKind.Software, null, device.Id, source) { Junctions = observed.Junctions });
                         }
 
                         if (definition.ProducesAudioAndEvents || (definition.PassesThrough & EventClass.Notes) == EventClass.None)
@@ -184,6 +211,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                     }
                 }
 
+                current = current?.At(device.Id.Value);
                 at[i + 1] = current;
             }
 
@@ -204,7 +232,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                 {
                     if (endpoints(destination.AsInstrument(), destination.Port) is { } endpoint)
                     {
-                        var plan = new LiveRoutePlan(track, next, LiveTargetKind.External, endpoint, null, source);
+                        var plan = new LiveRoutePlan(track, next.Stages, LiveTargetKind.External, endpoint, null, source) { Junctions = next.Junctions };
                         if (!plans.Any(p => p.IsSameAs(plan)))
                         {
                             plans.Add(plan);
@@ -219,6 +247,13 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         }
 
         return plans;
+    }
+
+    private sealed record RoutePath(ImmutableArray<LiveRouteStage> Stages, ImmutableArray<LiveJunction> Junctions)
+    {
+        public RoutePath Add(LiveRouteStage stage) => this with { Stages = Stages.Add(stage) };
+
+        public RoutePath At(Guid key) => this with { Junctions = Junctions.Add(new LiveJunction(key, Stages.Length)) };
     }
 
     /// <summary>Why <paramref name="plan"/> is not played: <paramref name="effect"/>, a plugin effect on it, already runs for another route.</summary>

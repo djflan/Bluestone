@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Bluestone.Plugins.Protocol.Exchange;
 
 namespace Bluestone.Audio.Plugins;
@@ -23,6 +24,21 @@ public sealed class PluginEventOutput
     private int _heldCount;
     private AudioRenderContext _heldContext;
     private int _delayBlocks;
+    private readonly int[] _notes = new int[16 * 128];
+    private long _noteCount;
+    private int _notesHeld;
+    private long _publishedAt;
+    private int _available = 1;
+
+    /// <summary>Whether the source delivered its latest block. Read without locking.</summary>
+    public bool IsAvailable => Volatile.Read(ref _available) != 0;
+
+    /// <summary>Notes handed to listeners and not ended, counted per channel/key. Readable without locks.</summary>
+    public bool NotesHeld => HasHeldNotes(Stopwatch.GetTimestamp());
+
+    internal bool HasHeldNotes(long timestamp) =>
+        Volatile.Read(ref _notesHeld) != 0 && Volatile.Read(ref _publishedAt) is var published && published != 0
+        && Stopwatch.GetElapsedTime(published, timestamp) <= TimeSpan.FromMilliseconds(250);
 
     /// <param name="capacity">The most events one block holds.</param>
     public PluginEventOutput(int capacity)
@@ -73,12 +89,15 @@ public sealed class PluginEventOutput
     /// </summary>
     public void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events)
     {
+        Volatile.Write(ref _available, 1);
+        Volatile.Write(ref _publishedAt, Stopwatch.GetTimestamp());
         var listeners = Volatile.Read(ref _listeners);
         var delayed = Volatile.Read(ref _delayBlocks) != 0;
         if (delayed || _heldCount > 0)
         {
             var held = _held.AsSpan(0, _heldCount);
             var heldContext = _heldContext.Frames > 0 ? _heldContext : context;
+            TrackNotes(held);
             foreach (var listener in listeners)
             {
                 listener.Receive(heldContext, held);
@@ -89,6 +108,7 @@ public sealed class PluginEventOutput
 
         if (!delayed)
         {
+            TrackNotes(events);
             foreach (var listener in listeners)
             {
                 listener.Receive(context, events);
@@ -100,5 +120,49 @@ public sealed class PluginEventOutput
         _heldCount = Math.Min(events.Length, _held.Length);
         _heldContext = context;
         events[.._heldCount].CopyTo(_held);
+    }
+
+    // The render thread declares failure independently of the bounded release ledger: telemetry must not retain
+    // counts beyond that ledger's saturation limit. Queued events and owed releases are still delivered unchanged.
+    internal void MarkUnavailable()
+    {
+        Array.Clear(_notes);
+        _noteCount = 0;
+        Volatile.Write(ref _notesHeld, 0);
+        Volatile.Write(ref _available, 0);
+    }
+
+    private void TrackNotes(ReadOnlySpan<PluginEvent> events)
+    {
+        foreach (var e in events)
+        {
+            if (e.Channel >= 16 || e.Data1 >= 128)
+            {
+                continue;
+            }
+
+            var slot = (e.Channel * 128) + e.Data1;
+            if (e.Kind == PluginEventKind.NoteOn && e.Data2 > 0 && _notes[slot] < int.MaxValue)
+            {
+                _notes[slot]++;
+                _noteCount++;
+            }
+            else if ((e.Kind == PluginEventKind.NoteOff || (e.Kind == PluginEventKind.NoteOn && e.Data2 == 0)) && _notes[slot] > 0)
+            {
+                _notes[slot]--;
+                _noteCount--;
+            }
+            else if (e.Kind == PluginEventKind.ControlChange && e.Data1 is 120 or 123)
+            {
+                var start = e.Channel * 128;
+                for (var key = start; key < start + 128; key++)
+                {
+                    _noteCount -= _notes[key];
+                    _notes[key] = 0;
+                }
+            }
+        }
+
+        Volatile.Write(ref _notesHeld, _noteCount > 0 ? 1 : 0);
     }
 }
