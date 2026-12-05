@@ -1693,7 +1693,9 @@ public partial class MainWindow : Window
         {
             if (CapsLockReader() is { } state)
             {
-                if (PollCapsLock && request.Kind == CapsLockObservationKind.Snapshot && state == keyboard.ObservedCapsLock)
+                // Only a same-timestamp duplicate of the last observation is dropped; later snapshots stay in the history for late replay.
+                if (PollCapsLock && request.Kind == CapsLockObservationKind.Snapshot && state == keyboard.ObservedCapsLock
+                    && request.Timestamp == _lastCapsTimestamp)
                 {
                     return;
                 }

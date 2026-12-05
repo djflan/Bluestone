@@ -756,6 +756,22 @@ public sealed class EditorKeyForwardingTests
     });
 
     [Fact]
+    public Task PolledCapsLock_LaterMatchingSnapshotStaysInHistoryForLateReplay() => HeadlessApp.RunAsync(async () =>
+    {
+        using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(provider);
+        uint time = 10;
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: keyboard, capsLockReader: () => false, inputTimestampReader: () => time, pollCapsLock: true, isActive: () => true);
+
+        time = 50;
+        app.Window.KeyRelease(Key.CapsLock, RawInputModifiers.None, PhysicalKey.CapsLock, null);
+        Assert.Equal(KeyboardTimelineResult.Applied, keyboard.ToggleAt(55));
+        Assert.Equal(KeyboardTimelineResult.Applied, keyboard.ObserveCapsLock(true, 20, CapsLockObservationKind.Event));
+        Assert.True(keyboard.IsEnabled);
+    });
+
+    [Fact]
     public Task PolledCapsLock_RunsFromTheFrameTimer() => HeadlessApp.RunAsync(async () =>
     {
         using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
