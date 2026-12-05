@@ -21,7 +21,14 @@ namespace Bluestone.Application.Live;
 /// nothing. The target keeps the notes it sounds, so a release only goes out for a note that sounds, and
 /// <see cref="ILiveEventSource.Release"/> or <see cref="ReleaseNow"/> ends every one.
 /// </summary>
-internal sealed class LiveRunner : ILiveEventSource
+/// <remarks>
+/// A route from a run-time source (ADR 0056, <see cref="LiveRoutePlan.Source"/>) takes no posted input: it listens to the
+/// source's node (<see cref="IPluginEventListener"/>) and plays what the plugin puts out, in playback and live alike. Into a
+/// plugin instrument, the graph renders the source first, so its events of a block are played in the same block at their
+/// offsets; elsewhere they pass through a lock-free ring to where the route is pumped. On a jump or a stop it releases
+/// everything it sounds first.
+/// </remarks>
+internal sealed class LiveRunner : ILiveEventSource, IPluginEventListener
 {
     private const int Capacity = 512;
 
@@ -38,6 +45,11 @@ internal sealed class LiveRunner : ILiveEventSource
     private readonly LiveLatencyMeter? _latency;
     private readonly int _fixedFrames;
     private readonly int _sampleRate;
+    private readonly PluginEvent[]? _received;
+    private readonly LiveEventRing? _ring;
+    private int _receivedCount;
+    private bool _releasePending;
+    private bool _wasPlaying;
     private double _tick;
     private TimeSpan _clock = TimeSpan.MinValue;
     private TimeSpan _nextBlock;
@@ -46,9 +58,22 @@ internal sealed class LiveRunner : ILiveEventSource
     private int _queued;
     private long _overflow;
 
-    private LiveRunner(LiveRoutePlan plan, LiveChain chain, Ppqn ppqn, IMidiOutput? external, IPlaybackTransport? engine, PluginNode? node, LiveLatencyMeter? latency, int fixedFrames, int sampleRate)
+    private LiveRunner(LiveRoutePlan plan, LiveChain chain, Ppqn ppqn, IMidiOutput? external, IPlaybackTransport? engine, PluginNode? node, LiveLatencyMeter? latency, int fixedFrames, int sampleRate, PluginNode? source = null)
     {
         Plan = plan;
+        SourceNode = source;
+        if (source is not null)
+        {
+            if (node is not null)
+            {
+                _received = new PluginEvent[Capacity];
+            }
+            else
+            {
+                _ring = new LiveEventRing(Capacity * 4);
+            }
+        }
+
         _chain = chain;
         _ppqn = ppqn;
         _external = external;
@@ -64,6 +89,9 @@ internal sealed class LiveRunner : ILiveEventSource
     /// <summary>The instrument's node when the route ends at a plugin instrument that the audio engine plays.</summary>
     public PluginNode? Node { get; }
 
+    /// <summary>The run-time source's node, for a route from one (ADR 0056) while the audio engine plays it here.</summary>
+    public PluginNode? SourceNode { get; }
+
     /// <summary>Runs on the audio thread (a plugin instrument) rather than where input is posted.</summary>
     public bool IsAudioDriven => Node is not null;
 
@@ -77,7 +105,8 @@ internal sealed class LiveRunner : ILiveEventSource
     public IMidiOutput? External => _external;
 
     /// <summary>Whether input posted now can be heard.</summary>
-    public bool CanPlay => Plan.Target == LiveTargetKind.External ? _external is not null : IsRemote || Node is not null;
+    public bool CanPlay => (IsRemote || Plan.Source is null || SourceNode is not null)
+        && (Plan.Target == LiveTargetKind.External ? _external is not null : IsRemote || Node is not null);
 
     public EndpointDescriptor? ExternalEndpoint => _external?.Endpoint;
 
@@ -91,7 +120,7 @@ internal sealed class LiveRunner : ILiveEventSource
     public IReadOnlyList<PluginLiveStage> PluginStages { get; private init; } = [];
 
     /// <summary>Events lost because a block held more than the buffers' capacity.</summary>
-    public long Dropped => _chain.Dropped + _input.Dropped + _output.Dropped + Interlocked.Read(ref _overflow);
+    public long Dropped => _chain.Dropped + _input.Dropped + _output.Dropped + Interlocked.Read(ref _overflow) + (_ring?.Dropped ?? 0);
 
     public static LiveRunner Create(LiveRoutePlan plan, LiveContext context, LiveLatencyMeter latency)
     {
@@ -144,10 +173,12 @@ internal sealed class LiveRunner : ILiveEventSource
             node = context.Nodes?.GetValueOrDefault(instrument);
         }
 
+        var source = plan.Source is { } from ? context.Nodes?.GetValueOrDefault(from) : null;
+
         // A route with plugin effects that the live thread runs needs fixed blocks at their rate (one block size throughout).
         var rate = plugins.Count > 0 ? (int)plugins[0].Instance.Request.SampleRate : 48_000;
         var fixedFrames = node is null && plugins.Count > 0 ? plugins.Min(p => Math.Min(LiveInput.EffectBlockFrames, p.Instance.Request.MaxBlockFrames)) : 0;
-        return new LiveRunner(plan, new LiveChain(stages, Capacity), context.Ppqn, external, context.Engine, node, node is null ? null : latency, fixedFrames, rate)
+        return new LiveRunner(plan, new LiveChain(stages, Capacity), context.Ppqn, external, context.Engine, node, node is null || plan.Source is not null ? null : latency, fixedFrames, rate, source)
         {
             PluginStages = plugins,
         };
@@ -200,7 +231,7 @@ internal sealed class LiveRunner : ILiveEventSource
             _nextBlock = now;
         }
 
-        while (_nextBlock <= now || (!_queue.IsEmpty && _nextBlock <= now + period))
+        while (_nextBlock <= now || ((!_queue.IsEmpty || _ring?.IsEmpty == false) && _nextBlock <= now + period))
         {
             var block = Advance(period.TotalSeconds * TicksPerSecond(tempo), _fixedFrames);
             _nextBlock += period;
@@ -233,9 +264,56 @@ internal sealed class LiveRunner : ILiveEventSource
         }
     }
 
+    /// <summary>A run-time source's events of a block (ADR 0056). The audio thread, before the target renders the block.</summary>
+    public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events)
+    {
+        var restart = context.Jumped || (_wasPlaying && !context.Playing);
+        _wasPlaying = context.Playing;
+        if (_received is { } received)
+        {
+            if (restart)
+            {
+                _releasePending = true;
+                _receivedCount = 0;
+            }
+
+            foreach (var e in events)
+            {
+                if (_receivedCount < received.Length)
+                {
+                    received[_receivedCount++] = e;
+                }
+                else
+                {
+                    Interlocked.Increment(ref _overflow);
+                }
+            }
+        }
+        else if (_ring is { } ring)
+        {
+            if (restart)
+            {
+                ring.TryWriteRelease();
+            }
+
+            foreach (var e in events)
+            {
+                if (PluginLiveStage.FromPlugin(e, default) is { } live)
+                {
+                    ring.TryWrite(live);
+                }
+            }
+        }
+    }
+
     public int Render(in AudioRenderContext context, Span<PluginEvent> events)
     {
         var tempo = context.Playing ? context.Tempo : StoppedTempo;
+        if (_received is { } received)
+        {
+            return RenderFromSource(context, received, tempo, events);
+        }
+
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         if (_latency is { } meter && context.HeardTimestamp != 0 && Node is { } node)
         {
@@ -256,6 +334,40 @@ internal sealed class LiveRunner : ILiveEventSource
         }
 
         var count = 0;
+        foreach (var e in _output.Events)
+        {
+            if (count < events.Length && Admit(e))
+            {
+                events[count++] = PluginLiveStage.ToPlugin(e, block.OffsetOf(e.Tick));
+            }
+        }
+
+        return count;
+    }
+
+    // A route from a run-time source: what the source put out this block, at its offsets, after any release it asked for.
+    private int RenderFromSource(in AudioRenderContext context, PluginEvent[] received, double tempo, Span<PluginEvent> events)
+    {
+        var count = 0;
+        if (_releasePending)
+        {
+            _releasePending = false;
+            count = Release(events);
+        }
+
+        var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
+        _input.Clear();
+        for (var i = 0; i < _receivedCount; i++)
+        {
+            if (PluginLiveStage.FromPlugin(received[i], block) is { } e)
+            {
+                _input.Add(e);
+            }
+        }
+
+        _receivedCount = 0;
+        _output.Clear();
+        _chain.Process(block, _input.Events, _output);
         foreach (var e in _output.Events)
         {
             if (count < events.Length && Admit(e))
@@ -307,6 +419,23 @@ internal sealed class LiveRunner : ILiveEventSource
     private void Run(in LiveBlock block, TimeSpan heard = default, LiveLatencyMeter? meter = null)
     {
         _input.Clear();
+        if (_ring is { } ring)
+        {
+            // A source's output, placed at the block's start; a release it asked for drops what came before it.
+            while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var release))
+            {
+                if (release)
+                {
+                    _input.Clear();
+                    ReleaseSounding(block);
+                }
+                else
+                {
+                    _input.Add(e.At(block.StartTick));
+                }
+            }
+        }
+
         while (_input.Count < _input.Capacity && _queue.TryDequeue(out var queued))
         {
             Interlocked.Decrement(ref _queued);
@@ -319,6 +448,21 @@ internal sealed class LiveRunner : ILiveEventSource
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+    }
+
+    private void ReleaseSounding(in LiveBlock block)
+    {
+        _output.Clear();
+        _chain.Release(block, _output);
+        Send(block);
+        for (var slot = 0; slot < _sounding.Length; slot++)
+        {
+            if (_sounding[slot])
+            {
+                _sounding[slot] = false;
+                SendExternal(LiveEvent.NoteOff(block.StartTick, slot >> 7, slot & 127));
+            }
+        }
     }
 
     private void Send(in LiveBlock block)

@@ -508,9 +508,15 @@ internal sealed class MidiEngine : IDisposable
         }
     }
 
-    // A route into an instrument plays through that instrument's node in the graph, when it has one. Under _routes.
+    // A route into an instrument plays through that instrument's node in the graph, when it has one; a route from a
+    // plugin device listens to that device's node (ADR 0056). Under _routes.
     private void Bind(EngineRoute route)
     {
+        if (route.Source is { } source)
+        {
+            route.BindSource(_instruments.TryGetValue(source, out var from) ? from.Node : null);
+        }
+
         if (route.Instrument is { } instrument)
         {
             var found = _instruments.TryGetValue(instrument, out var entry);
@@ -523,6 +529,7 @@ internal sealed class MidiEngine : IDisposable
     private void Retire(EngineRoute route)
     {
         route.ReleaseNow();
+        route.BindSource(null);
         route.Unbind(_players);
         if (route.PluginDevices.Count > 0)
         {
@@ -666,7 +673,8 @@ internal sealed class MidiEngine : IDisposable
     // Under _routes, on the control thread: the track's routes, in the order Bluestone added them (nearest first).
     private void Index(Guid track)
     {
-        EngineRoute[] routes = [.. _routeById.OrderBy(r => r.Key).Select(r => r.Value).Where(r => r.Track == track)];
+        // A route from a plugin device takes no input from a track.
+        EngineRoute[] routes = [.. _routeById.OrderBy(r => r.Key).Select(r => r.Value).Where(r => r.Track == track && r.Source is null)];
         if (routes.Length == 0)
         {
             _routeByTrack.Remove(track);

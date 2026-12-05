@@ -323,6 +323,7 @@ public sealed class AudioGraphBuilder
 {
     private readonly List<AudioNode> _nodes = [];
     private readonly List<(int From, int To, bool Sidechain)> _nodeEdges = [];
+    private readonly List<(int From, int To, int DelayFrames)> _eventEdges = [];
     private readonly List<(int Node, int Strip)> _toStrips = [];
     private readonly HashSet<int> _toMaster = [];
     private readonly List<(MixerStripState State, MixerStripSettings Settings, DescribedAutomationPoint[] GainAutomation, DescribedAutomationPoint[] PanAutomation)> _strips = [];
@@ -357,6 +358,23 @@ public sealed class AudioGraphBuilder
         CheckNode(from);
         CheckNode(to);
         _nodeEdges.Add((from, to, true));
+    }
+
+    /// <summary>
+    /// Node <paramref name="from"/>'s output events reach node <paramref name="to"/> (ADR 0056): no audio, but
+    /// <paramref name="from"/> renders first and its latency, plus <paramref name="delayFrames"/> when its events arrive
+    /// that much later, is compensated at <paramref name="to"/>. An edge that would close a loop is left out (its events
+    /// then arrive a block late, uncompensated).
+    /// </summary>
+    public void ConnectEvents(int from, int to, int delayFrames = 0)
+    {
+        CheckNode(from);
+        CheckNode(to);
+        ArgumentOutOfRangeException.ThrowIfNegative(delayFrames);
+        if (from != to)
+        {
+            _eventEdges.Add((from, to, delayFrames));
+        }
     }
 
     public void Monitor(int node)
@@ -486,7 +504,7 @@ public sealed class AudioGraphBuilder
             var incoming = edges.Where(e => e.To == vertex).ToArray();
             monitored[vertex] = (!IsStrip(vertex) && _monitored.Contains(vertex))
                 || incoming.Any(e => !e.Sidechain && monitored[e.From]);
-            inputLatency[vertex] = incoming.Where(e => !monitored[e.From]).Select(e => outputLatency[e.From]).DefaultIfEmpty(0).Max();
+            inputLatency[vertex] = incoming.Where(e => !monitored[e.From]).Select(e => outputLatency[e.From] + e.DelayFrames).DefaultIfEmpty(0).Max();
             outputLatency[vertex] = inputLatency[vertex] + (IsStrip(vertex) ? 0 : built[vertex]);
         }
 
@@ -501,7 +519,7 @@ public sealed class AudioGraphBuilder
         }
 
         var latency = masterInputs.Where(v => !monitored[v]).Select(v => outputLatency[v]).DefaultIfEmpty(0).Max();
-        var (audible, soloNodeInputs) = Audible(edges, nodeCount, stripCount);
+        var (audible, soloNodeInputs) = Audible([.. edges.Where(e => !e.Events)], nodeCount, stripCount);
         var anySolo = _strips.Any(s => s.Settings.Soloed);
         var delayToMaster = DelayToMaster(order, edges, vertexCount, nodeCount, stripCount, built, outputLatency, monitored, latency);
 
@@ -695,6 +713,15 @@ public sealed class AudioGraphBuilder
             edges.Add(new GraphEdge(_nodes.Count + send.SourceStrip, destination, false, true));
         }
 
+        // Event edges order their source first, unless that would close a loop.
+        foreach (var (from, to, delay) in _eventEdges)
+        {
+            if (!Reach(to, edges, _nodes.Count + _strips.Count, false).Contains(from))
+            {
+                edges.Add(new GraphEdge(from, to, false, false, true, delay));
+            }
+        }
+
         return edges;
     }
 
@@ -768,7 +795,7 @@ public sealed class AudioGraphBuilder
         {
             var vertex = order[i];
             var downstream = edges.Where(e => e.From == vertex && !e.Sidechain).Select(e =>
-                (e.To < nodeCount ? nodeLatency[e.To] : 0) + distance[e.To]).DefaultIfEmpty(0).Max();
+                e.DelayFrames + (e.To < nodeCount ? nodeLatency[e.To] : 0) + distance[e.To]).DefaultIfEmpty(0).Max();
             distance[vertex] = downstream;
         }
 
@@ -810,7 +837,7 @@ public sealed class AudioGraphBuilder
 
     private void CheckStrip(int strip) => ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)strip, (uint)_strips.Count, nameof(strip));
 
-    private readonly record struct GraphEdge(int From, int To, bool Sidechain, bool Send = false);
+    private readonly record struct GraphEdge(int From, int To, bool Sidechain, bool Send = false, bool Events = false, int DelayFrames = 0);
 
     private readonly record struct RouteTarget(bool IsNode, int Index)
     {

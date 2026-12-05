@@ -25,6 +25,8 @@ public sealed class PluginNode : AudioNode
     private readonly PluginEvent[] _events;
     private readonly PluginEvent[] _outputEvents;
     private readonly bool[] _sounding = new bool[NoteSlots];
+    private readonly bool[] _emitted = new bool[NoteSlots];
+    private int _emittedCount;
     private PluginSchedule _schedule = PluginSchedule.Empty;
     private PluginSchedule? _cursorSchedule;
     private ILiveEventSource? _liveSource;
@@ -53,6 +55,7 @@ public sealed class PluginNode : AudioNode
         _output = new float[instance.OutputChannels * instance.MaxBlockFrames];
         _events = new PluginEvent[instance.EventCapacity];
         _outputEvents = new PluginEvent[instance.EventCapacity];
+        EventOutput = new PluginEventOutput(instance.EventCapacity);
     }
 
     public override string Name { get; }
@@ -83,6 +86,12 @@ public sealed class PluginNode : AudioNode
         get => Volatile.Read(ref _liveSource);
         set => Volatile.Write(ref _liveSource, value);
     }
+
+    /// <summary>
+    /// Where the plugin's output events go, block by block (ADR 0056). When the plugin does not deliver a block it puts out
+    /// nothing but releases for the notes it had put out and not ended.
+    /// </summary>
+    public PluginEventOutput EventOutput { get; }
 
     /// <summary>Blocks processed.</summary>
     public long Blocks => Interlocked.Read(ref _blocks);
@@ -138,10 +147,13 @@ public sealed class PluginNode : AudioNode
 
         var outcome = _instance.ProcessBlock(frames, inputAudio, outputAudio, _events.AsSpan(0, count), _outputEvents, new TransportState(context.SongFrame, context.Tempo, context.Playing), sidechainAudio);
         Interlocked.Increment(ref _blocks);
+        var delivered = outcome.Outcome is ProcessOutcome.Processed or ProcessOutcome.Priming && !outcome.Bypassed;
         if (outcome.Outcome is not (ProcessOutcome.Processed or ProcessOutcome.Priming))
         {
             Interlocked.Increment(ref _failedBlocks);
         }
+
+        EventOutput.Publish(context, _outputEvents.AsSpan(0, delivered ? Emit(outcome.OutputEventCount) : ReleaseEmitted()));
 
         if (outputChannels >= 2)
         {
@@ -273,6 +285,45 @@ public sealed class PluginNode : AudioNode
             {
                 _sounding[slot] = false;
                 _events[count++] = PluginEvent.NoteOff(offset, slot >> 7, slot & 127);
+            }
+        }
+
+        return count;
+    }
+
+    // Keeps the notes the plugin put out and has not ended.
+    private int Emit(int count)
+    {
+        count = Math.Clamp(count, 0, _outputEvents.Length);
+        for (var i = 0; i < count; i++)
+        {
+            var e = _outputEvents[i];
+            if (e.Kind is PluginEventKind.NoteOn or PluginEventKind.NoteOff && e.Channel < 16 && e.Data1 < 128)
+            {
+                var slot = PluginSchedule.SlotOf(e);
+                var on = PluginSchedule.IsNoteOn(e);
+                if (on != _emitted[slot])
+                {
+                    _emitted[slot] = on;
+                    _emittedCount += on ? 1 : -1;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    // A block the plugin did not deliver: releases, at its start, for every note it put out and has not ended.
+    private int ReleaseEmitted()
+    {
+        var count = 0;
+        for (var slot = 0; _emittedCount > 0 && slot < NoteSlots && count < _outputEvents.Length; slot++)
+        {
+            if (_emitted[slot])
+            {
+                _emitted[slot] = false;
+                _emittedCount--;
+                _outputEvents[count++] = PluginEvent.NoteOff(0, slot >> 7, slot & 127);
             }
         }
 

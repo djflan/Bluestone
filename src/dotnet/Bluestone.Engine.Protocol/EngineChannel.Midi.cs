@@ -110,12 +110,20 @@ public sealed partial class EngineChannel
                     {
                         WritePlugin(ref writer, plugin);
                     }
+
+                    writer.Int32(stage.Handles);
                 }
 
                 writer.Bool(route.Instrument is not null);
                 if (route.Instrument is { } instrument)
                 {
                     writer.Guid(instrument);
+                }
+
+                writer.Bool(route.Source is not null);
+                if (route.Source is { } source)
+                {
+                    writer.Guid(source);
                 }
 
                 break;
@@ -297,13 +305,14 @@ public sealed partial class EngineChannel
                         }
 
                         var plugin = reader.Bool() ? ReadPlugin(ref reader) : null;
+                        var handles = reader.Int32In(0, int.MaxValue);
                         var kinds = (device.Length > 0 ? 1 : 0) + (channel >= 0 ? 1 : 0) + (plugin is not null ? 1 : 0);
                         if (kinds != 1)
                         {
                             throw new EngineProtocolException("A route stage is a device, a plugin, or a channel: exactly one.");
                         }
 
-                        stages.Add(new RouteStageSpec(device, channel, parameters.MoveToImmutable(), plugin));
+                        stages.Add(new RouteStageSpec(device, channel, parameters.MoveToImmutable(), plugin, handles));
                     }
 
                     Guid? instrument = reader.Bool() ? reader.Guid() : null;
@@ -312,7 +321,8 @@ public sealed partial class EngineChannel
                         throw new EngineProtocolException("A route plays to an output or into an instrument: exactly one.");
                     }
 
-                    return new SetRoute(route, track, output, ppqn, stages.MoveToImmutable(), instrument);
+                    Guid? source = reader.Bool() ? reader.Guid() : null;
+                    return new SetRoute(route, track, output, ppqn, stages.MoveToImmutable(), instrument, source);
                 }
 
             case EngineMessageType.RemoveRoute:

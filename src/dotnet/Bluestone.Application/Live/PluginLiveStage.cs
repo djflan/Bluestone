@@ -9,8 +9,8 @@ namespace Bluestone.Application.Live;
 /// <summary>
 /// A plugin MIDI effect on a live route (ADR 0035): each block goes to the device's own running instance through its
 /// data plane (<see cref="PluginInstance.ProcessBlock"/>), not to the plan-time render. Output comes back one pipeline
-/// block later. While the instance cannot deliver (its worker crashed, hung, or is restarting) events pass through
-/// unchanged, as at plan time; whenever that changes either way, every note the stage had put out is released first,
+/// block later. While the instance cannot deliver (its worker crashed, hung, or is restarting) the stage puts out
+/// nothing (ADR 0056), as at plan time; whenever that changes either way, every note the stage had put out is released first,
 /// so nothing it started can hang. The only thread that processes the instance is the one running this stage.
 /// </summary>
 internal sealed class PluginLiveStage : ILiveProcessor
@@ -37,7 +37,7 @@ internal sealed class PluginLiveStage : ILiveProcessor
 
     public PluginInstance Instance => _instance;
 
-    /// <summary>Blocks the instance did not deliver (its events passed through instead).</summary>
+    /// <summary>Blocks the instance did not deliver (the stage put out nothing).</summary>
     public long FailedBlocks { get; private set; }
 
     public void SetParameter(ParameterId parameter, ControlValue value)
@@ -83,7 +83,6 @@ internal sealed class PluginLiveStage : ILiveProcessor
         if (!delivered)
         {
             FailedBlocks++;
-            PassThrough(input, output);
             return;
         }
 
@@ -168,7 +167,7 @@ internal sealed class PluginLiveStage : ILiveProcessor
         _ => PluginEvent.PitchBend(offset, e.Channel, e.Data1 | (e.Data2 << 7)),
     };
 
-    private static LiveEvent? FromPlugin(in PluginEvent e, in LiveBlock block)
+    internal static LiveEvent? FromPlugin(in PluginEvent e, in LiveBlock block)
     {
         var tick = block.TickOf(e.SampleOffset);
         return e.Kind switch

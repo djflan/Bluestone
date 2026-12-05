@@ -9,8 +9,8 @@ namespace Bluestone.Engine;
 /// <summary>
 /// A plugin MIDI effect on a live route in the engine (ADR 0035, 0044 step 7), as Bluestone's <c>PluginLiveStage</c> runs
 /// it in its own process: each block goes to the device's instance through the exchange the engine drives
-/// (<see cref="IPluginProcessor.ProcessBlock"/>), at depth 1, so its output comes in the same block. While the instance cannot deliver (its worker crashed, hung, or is restarting) events pass through
-/// unchanged, as at plan time; whenever that changes either way, every note the stage had put out is released first,
+/// (<see cref="IPluginProcessor.ProcessBlock"/>), at depth 1, so its output comes in the same block. While the instance cannot deliver (its worker crashed, hung, or is restarting) the stage puts out
+/// nothing (ADR 0056), as at plan time; whenever that changes either way, every note the stage had put out is released first,
 /// so nothing it started can hang. The only thread that processes the instance is the one running this stage.
 /// </summary>
 internal sealed class EnginePluginStage : ILiveProcessor
@@ -36,7 +36,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
 
     public IPluginProcessor Instance => _instance;
 
-    /// <summary>Blocks the instance did not deliver (its events passed through instead).</summary>
+    /// <summary>Blocks the instance did not deliver (the stage put out nothing).</summary>
     public long FailedBlocks { get; private set; }
 
     public void SetParameter(ParameterId parameter, ControlValue value)
@@ -81,7 +81,6 @@ internal sealed class EnginePluginStage : ILiveProcessor
         if (!delivered)
         {
             FailedBlocks++;
-            PassThrough(input, output);
             return;
         }
 
@@ -165,7 +164,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
         _ => PluginEvent.PitchBend(offset, e.Channel, e.Data1 | (e.Data2 << 7)),
     };
 
-    private static LiveEvent? FromPlugin(in PluginEvent e, in LiveBlock block)
+    internal static LiveEvent? FromPlugin(in PluginEvent e, in LiveBlock block)
     {
         var tick = block.TickOf(e.SampleOffset);
         return e.Kind switch

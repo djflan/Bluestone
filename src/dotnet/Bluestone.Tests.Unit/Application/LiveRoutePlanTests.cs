@@ -186,4 +186,56 @@ public sealed class LiveRoutePlanTests
         Assert.Equal(a.Id, only.Instrument);
         Assert.Empty(only.Stages);
     }
+
+    private static readonly DeviceDefinition Chords = new()
+    {
+        Id = new DeviceDefinitionId("plugin:test.chords"),
+        Name = "Chords",
+        Origin = DeviceOrigin.Plugin,
+        Consumes = SignalKinds.Events,
+        Produces = SignalKinds.Audio | SignalKinds.Events,
+        Handles = EventClass.Transmitted,
+        EventThru = EventClass.None,
+    };
+
+    [Fact]
+    public void FromARunTimeSource_RoutesStartAfterIt_ThroughBuiltIns_ToTheNextInstrument_AndAlongConnections()
+    {
+        // ADR 0056: [Synth A, Chords, Transpose, Synth B]; Chords' output, not the track's input, reaches Transpose and Synth B.
+        var a = Of(SynthA);
+        var source = Of(Chords);
+        var transpose = Of(BuiltInDevices.Transpose);
+        var b = Of(SynthB);
+        var (project, _) = TrackWith(a, source, transpose, b);
+        var instrument = ExternalInstrument.Create("Hardware", new EndpointReference("loopback", "hw", "Hardware"));
+        project = project with
+        {
+            Instruments = [instrument],
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.Device(transpose.Id), SignalNode.ExternalPart(instrument.Id))],
+        };
+
+        var plans = LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords), (_, _) => Hardware);
+
+        Assert.Equal(2, plans.Length);
+        Assert.All(plans, p => Assert.Equal(source.Id, p.Source));
+        Assert.All(plans, p => Assert.Equal(default, p.Track));
+        Assert.Equal(LiveTargetKind.Software, plans[0].Target);
+        Assert.Equal(b.Id, plans[0].Instrument);
+        Assert.Equal([transpose.Id], plans[0].Stages.Select(s => s.Device!.Id));
+        Assert.Equal(LiveTargetKind.External, plans[1].Target);
+        Assert.Equal([transpose.Id], plans[1].Stages.Select(s => s.Device!.Id));
+    }
+
+    [Fact]
+    public void FromADeviceThatIsNotARunTimeSource_ThereAreNoRoutes()
+    {
+        var source = Of(Chords);
+        var b = Of(SynthB);
+        var (project, _) = TrackWith(Of(SynthA), source, b);
+        var bypassed = project.WithChain(project.Chains[0] with { Devices = [project.Chains[0].Devices[0], source with { IsBypassed = true }, b] });
+
+        Assert.Empty(LiveRoutePlan.FindFrom(project, project.Chains[0].Devices[0].Id, Catalog.With(Chords), (_, _) => null));
+        Assert.Empty(LiveRoutePlan.FindFrom(bypassed, source.Id, Catalog.With(Chords), (_, _) => null));
+        Assert.Single(LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords), (_, _) => null));
+    }
 }

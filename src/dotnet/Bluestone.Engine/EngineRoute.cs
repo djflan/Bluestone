@@ -34,9 +34,14 @@ namespace Bluestone.Engine;
 /// their own frame. Each note-on's latency, from its input timestamp to when it is heard (the plugins' latency and the
 /// compensation on the way to the master included), goes to the <see cref="LiveMeter"/>.
 /// </para>
+/// <para>
+/// A route from a plugin device (<see cref="Source"/>, ADR 0056) takes no input: it listens to that device's node in the
+/// graph and plays exactly what it puts out. Into an instrument the events keep their sample offsets in the same block;
+/// to an output they go through a lock-free ring to the live thread, placed at the start of its next pump.
+/// </para>
 /// <para>Processing allocates nothing.</para>
 /// </remarks>
-internal sealed class EngineRoute : ILiveEventSource
+internal sealed class EngineRoute : ILiveEventSource, IPluginEventListener
 {
     /// <summary>The block a plugin MIDI effect gets when the live thread runs it (1.3 ms at 48 kHz), as in Bluestone.</summary>
     public const int EffectBlockFrames = 64;
@@ -67,6 +72,13 @@ internal sealed class EngineRoute : ILiveEventSource
     private TimeSpan _nextBlock;
     private long _pumpedTo;
     private PluginNode? _node;
+    private PluginNode? _sourceNode;
+    private readonly PluginEvent[]? _received;
+    private readonly LiveEventRing? _ring;
+    private int _receivedCount;
+    private bool _releasePending;
+    private bool _wasPlaying;
+    private volatile bool _sourceChanged;
     private int _delayToMaster;
     private double _stoppedTempo = 120;
 
@@ -75,6 +87,7 @@ internal sealed class EngineRoute : ILiveEventSource
         Id = spec.Route;
         Track = spec.Track;
         Instrument = spec.Instrument;
+        Source = spec.Source;
         Output = output;
         PluginDevices = [.. spec.Stages.Where(s => s.Plugin is not null).Select(s => s.Plugin!.Device)];
         _chain = chain;
@@ -84,13 +97,27 @@ internal sealed class EngineRoute : ILiveEventSource
         _plugins = plugins;
         _fixedFrames = fixedFrames;
         _sampleRate = sampleRate;
-        _inbox = Instrument is null ? [] : new (LiveEvent, long)[MaxQueued];
+        _inbox = Instrument is null || Source is not null ? [] : new (LiveEvent, long)[MaxQueued];
+        if (Source is not null)
+        {
+            if (Instrument is not null)
+            {
+                _received = new PluginEvent[Capacity];
+            }
+            else
+            {
+                _ring = new LiveEventRing(Capacity * 4);
+            }
+        }
     }
 
     public int Id { get; }
 
     public Guid Track { get; }
 
+
+    /// <summary>The plugin device whose output the route starts from (ADR 0056), or null for a route from the track's input.</summary>
+    public Guid? Source { get; }
 
     /// <summary>The plugin instrument the route plays (rendered in the device callback), or null for an output.</summary>
     public Guid? Instrument { get; }
@@ -107,7 +134,7 @@ internal sealed class EngineRoute : ILiveEventSource
     public PluginNode? Node => _node;
 
     /// <summary>Events lost because a block or the queue was full.</summary>
-    public long Dropped => _chain.Dropped + _input.Dropped + _output.Dropped + Interlocked.Read(ref _overflow);
+    public long Dropped => _chain.Dropped + _input.Dropped + _output.Dropped + Interlocked.Read(ref _overflow) + (_ring?.Dropped ?? 0);
 
     /// <summary>The tempo while the transport is stopped (the tempo at the playhead). Any thread.</summary>
     public double StoppedTempo
@@ -139,8 +166,7 @@ internal sealed class EngineRoute : ILiveEventSource
 
             if (stage.Plugin is { } effect)
             {
-                // Plugin MIDI effects handle every transmitted class, as their device definitions say (ADR 0056). Only
-                // MIDI effects are route stages until engine protocol 15 carries each stage's classes.
+                // The classes the plugin's device definition handles (ADR 0056); the others go around it.
                 var pluginStage = new EnginePluginStage(plugin(effect));
                 if (plugins.Count == 0)
                 {
@@ -148,7 +174,7 @@ internal sealed class EngineRoute : ILiveEventSource
                 }
 
                 plugins.Add(pluginStage);
-                stages.Add((pluginStage, EventClass.Transmitted));
+                stages.Add((pluginStage, stage.Handles == 0 ? EventClass.Transmitted : (EventClass)stage.Handles & EventClass.Transmitted));
                 continue;
             }
 
@@ -198,6 +224,77 @@ internal sealed class EngineRoute : ILiveEventSource
         }
     }
 
+    /// <summary>
+    /// Listens to the source's node (<paramref name="node"/>, or nothing while the graph has none). Under the route lock.
+    /// A route to an output releases what it sounds when the node changes.
+    /// </summary>
+    public void BindSource(PluginNode? node)
+    {
+        if (ReferenceEquals(node, _sourceNode))
+        {
+            return;
+        }
+
+        _sourceNode?.EventOutput.Remove(this);
+        if (_sourceNode is not null)
+        {
+            _sourceChanged = true;
+        }
+
+        _sourceNode = node;
+        node?.EventOutput.Add(this);
+    }
+
+    /// <summary>The source's node the route listens to now, if any. Under the route lock.</summary>
+    public PluginNode? SourceNode => _sourceNode;
+
+    /// <summary>The source's events of a block (ADR 0056). The device callback, before any instrument after it renders the block.</summary>
+    public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events)
+    {
+        if (Released)
+        {
+            return;
+        }
+
+        var restart = context.Jumped || (_wasPlaying && !context.Playing);
+        _wasPlaying = context.Playing;
+        if (_received is { } received)
+        {
+            if (restart)
+            {
+                _releasePending = true;
+                _receivedCount = 0;
+            }
+
+            foreach (var e in events)
+            {
+                if (_receivedCount < received.Length)
+                {
+                    received[_receivedCount++] = e;
+                }
+                else
+                {
+                    Interlocked.Increment(ref _overflow);
+                }
+            }
+        }
+        else if (_ring is { } ring)
+        {
+            if (restart)
+            {
+                ring.TryWriteRelease();
+            }
+
+            foreach (var e in events)
+            {
+                if (EnginePluginStage.FromPlugin(e, default) is { } live)
+                {
+                    ring.TryWrite(live);
+                }
+            }
+        }
+    }
+
     /// <summary>Leaves the node's live sources; the audio thread releases what the route sounds at its next block. Under the route lock.</summary>
     public void Unbind(Dictionary<PluginNode, LiveSourceSet> sets)
     {
@@ -228,7 +325,7 @@ internal sealed class EngineRoute : ILiveEventSource
     /// </summary>
     public void Post(in LiveEvent e, TimeSpan timestamp)
     {
-        if (Released)
+        if (Released || Source is not null)
         {
             return;
         }
@@ -286,7 +383,7 @@ internal sealed class EngineRoute : ILiveEventSource
             _nextBlock = now;
         }
 
-        while (_nextBlock <= now || (_pending.Count > 0 && _nextBlock <= now + period))
+        while (_nextBlock <= now || ((_pending.Count > 0 || _ring?.IsEmpty == false) && _nextBlock <= now + period))
         {
             var block = Advance(period.TotalSeconds * TicksPerSecond(tempo), _fixedFrames);
             _nextBlock += period;
@@ -310,7 +407,12 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         var start = _fixedFrames == 0 ? _pumpedTo : (long)_tick;
-        var block = new LiveBlock(start, start, _fixedFrames);
+        ReleaseExternal(new LiveBlock(start, start, _fixedFrames));
+    }
+
+    // Ends every note a route to an output sounds, at the block's start.
+    private void ReleaseExternal(in LiveBlock block)
+    {
         _output.Clear();
         _chain.Release(block, _output);
         Send();
@@ -328,6 +430,11 @@ internal sealed class EngineRoute : ILiveEventSource
     public int Render(in AudioRenderContext context, Span<PluginEvent> events)
     {
         var tempo = context.Playing ? context.Tempo : StoppedTempo;
+        if (_received is { } received)
+        {
+            return RenderFromSource(context, received, tempo, events);
+        }
+
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         var heard = TimeSpan.Zero;
         if (context.HeardTimestamp != 0 && _node is { } node)
@@ -361,6 +468,41 @@ internal sealed class EngineRoute : ILiveEventSource
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
         var count = 0;
+        foreach (var e in _output.Events)
+        {
+            if (count < events.Length && Admit(e))
+            {
+                events[count++] = EnginePluginStage.ToPlugin(e, block.OffsetOf(e.Tick));
+            }
+        }
+
+        return count;
+    }
+
+    // A route from a source: what the source put out this block, at its offsets, after any release it asked for.
+    private int RenderFromSource(in AudioRenderContext context, PluginEvent[] received, double tempo, Span<PluginEvent> events)
+    {
+        var count = 0;
+        if (_releasePending || _sourceChanged)
+        {
+            _releasePending = false;
+            _sourceChanged = false;
+            count = Release(events);
+        }
+
+        var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
+        _input.Clear();
+        for (var i = 0; i < _receivedCount; i++)
+        {
+            if (EnginePluginStage.FromPlugin(received[i], block) is { } e)
+            {
+                _input.Add(e);
+            }
+        }
+
+        _receivedCount = 0;
+        _output.Clear();
+        _chain.Process(block, _input.Events, _output);
         foreach (var e in _output.Events)
         {
             if (count < events.Length && Admit(e))
@@ -426,6 +568,29 @@ internal sealed class EngineRoute : ILiveEventSource
     private void RunPending(in LiveBlock block)
     {
         _input.Clear();
+        if (_sourceChanged)
+        {
+            _sourceChanged = false;
+            ReleaseExternal(block);
+        }
+
+        if (_ring is { } ring)
+        {
+            // A source's output, placed at the block's start; a release it asked for drops what came before it.
+            while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var release))
+            {
+                if (release)
+                {
+                    _input.Clear();
+                    ReleaseExternal(block);
+                }
+                else
+                {
+                    _input.Add(e.At(block.StartTick));
+                }
+            }
+        }
+
         foreach (var e in _pending.Events)
         {
             _input.Add(e.At(block.StartTick));

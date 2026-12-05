@@ -142,6 +142,11 @@ public sealed class LiveInputPluginTests
 
         // The effect's note is released when its worker dies; the key's own release then finds nothing sounding.
         Assert.Equal(["904164", "804140"], synth.Sent.Select(m => Convert.ToHexString(m.Bytes)));
+
+        // ADR 0056: while it is down the effect is silent; a new key does not pass through it untransposed.
+        controller.Live.Post(track.Id, ChannelMessage.NoteOn(MidiChannel.FromIndex(0), new NoteNumber(62), new Velocity(100)), clock.Now);
+        Pump(controller, clock, milliseconds: 10);
+        Assert.Equal(["904164", "804140"], synth.Sent.Select(m => Convert.ToHexString(m.Bytes)));
     }
 
     [Fact]
@@ -158,6 +163,14 @@ public sealed class LiveInputPluginTests
 
         await rig.Instrument.RestartAsync(Ct);
         host.Track(rig.Instrument);
+
+        // The effect shares the worker; while it is down it is silent (ADR 0056), so it comes back too.
+        if (rig.EffectInstance.Status.State != PluginInstanceState.Running)
+        {
+            await rig.EffectInstance.RestartAsync(Ct);
+            host.Track(rig.EffectInstance);
+        }
+
         rig.Live.Post(rig.Track, ChannelMessage.NoteOff(MidiChannel.FromIndex(0), new NoteNumber(60), Velocity.DefaultRelease), rig.Clock.Now);
         rig.Driver.Render(8 * Block, Block);
         Assert.All(rig.Driver.Render(8 * Block, Block), s => Assert.Equal(0f, s));
@@ -271,6 +284,8 @@ public sealed class LiveInputPluginTests
         public DeviceInstance Effect { get; private set; } = null!;
 
         public PluginInstance Instrument { get; private set; } = null!;
+
+        public PluginInstance EffectInstance => _bridge.InstanceOf(Effect.Id)!;
 
         public static async Task<Rig> CreateAsync(PluginTestHost host, int transpose, DeviceInstance? arpeggiator = null)
         {

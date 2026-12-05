@@ -118,7 +118,7 @@ public sealed class ChainRunnerTests
     }
 
     [Fact]
-    public void AnOutOfProcessDevice_ThatFails_PassesItsEventsThroughUnchanged_AndTheFailureIsReported()
+    public void AnOutOfProcessDevice_ThatFails_PutsOutNothingOfWhatItHandles_AndTheFailureIsReported()
     {
         var plugin = Instance(PluginArp);
         var events = Keyed(0, XgOn(), Note(0, 60), Note(240, 64));
@@ -130,11 +130,12 @@ public sealed class ChainRunnerTests
         failing.Run(SignalBlock.Everything, events, failed);
         throwing.Run(SignalBlock.Everything, events, thrown);
 
-        Assert.Equal(events, failed.Events.ToArray());
-        Assert.Equal(events, thrown.Events.ToArray());
+        // ADR 0056: a failed MIDI effect is silent; what it does not handle (the SysEx) still goes around it.
+        Assert.Equal([events[0]], failed.Events.ToArray());
+        Assert.Equal([events[0]], thrown.Events.ToArray());
         var report = Assert.Single(failing.TakeReports());
         Assert.Equal(SignalDiagnosticCode.NotProcessedHere, report.Code);
-        Assert.Equal("Plugin Arp: is not running. Events pass through it unchanged.", report.Message);
+        Assert.Equal("Plugin Arp: is not running. It puts out nothing until it runs again.", report.Message);
         Assert.Contains("could not run", Assert.Single(throwing.TakeReports()).Message, StringComparison.Ordinal);
     }
 

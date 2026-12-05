@@ -37,6 +37,7 @@ public sealed class EngineMidiMessageTests
         new SetRoute(9, Track, 3, 32640, [new RouteStageSpec("bluestone.midi.transpose", -1, [new RouteParameter(1, 0x8000_0000)]), new RouteStageSpec(string.Empty, 9, [])]),
         new SetRoute(10, Track, -1, 32640, [new RouteStageSpec(string.Empty, -1, [], Plugin), new RouteStageSpec(string.Empty, 3, [])], Instrument),
         new SetRoute(11, Track, 3, 960, [new RouteStageSpec(string.Empty, -1, [], Plugin with { ExchangePath = null, Generation = 0 })]),
+        new SetRoute(12, Guid.Empty, -1, 960, [new RouteStageSpec(string.Empty, -1, [], Plugin, Handles: 3), new RouteStageSpec("bluestone.midi.transpose", -1, [])], Instrument, Source: Track),
         new RemoveRoute(9),
         new RouteInput(9, 123_456_789, 0x90, 60, 100),
         new SetThru(Track),
@@ -89,6 +90,7 @@ public sealed class EngineMidiMessageTests
         { new SetRoute(1, Track, -1, 960, [new RouteStageSpec(string.Empty, -1, [], Plugin with { ExchangePath = string.Empty })], Instrument), "cannot be empty" },
         { new SetRoute(1, Track, 1, 960, [new RouteStageSpec("bluestone.midi.transpose", 3, [])]), "exactly one" },
         { new SetRoute(1, Track, 1, 960, [new RouteStageSpec(string.Empty, -1, [])]), "exactly one" },
+        { new SetRoute(1, Track, 1, 960, [new RouteStageSpec(string.Empty, -1, [], Plugin, Handles: -1)]), "outside 0" },
         { new RouteInput(1, 0, 0xF8, 0, 0), "status" },
         { new RouteInput(1, 0, 0x90, 128, 0), "above 127" },
         { new SetMetronome(new MetronomeSpec(0, 16, 76, 110, 77, 80, 1), true, true), "above 15" },
@@ -118,6 +120,18 @@ public sealed class EngineMidiMessageTests
         Assert.Equal(status, RoundTrip(status));
 
         static EngineMessage RoundTrip(EngineMessage message) => EngineChannel.Decode(Encoded(message));
+    }
+
+    [Fact]
+    public void ARouteFromAPluginDevice_CarriesItsSource_AndEachStagesClasses()
+    {
+        var route = new SetRoute(12, Guid.Empty, -1, 960, [new RouteStageSpec(string.Empty, -1, [], Plugin, Handles: 3)], Instrument, Source: Track);
+
+        var read = (SetRoute)EngineChannel.Decode(Encoded(route));
+
+        Assert.Equal(Track, read.Source);
+        Assert.Equal(3, read.Stages[0].Handles);
+        Assert.Null(((SetRoute)EngineChannel.Decode(Encoded(route with { Source = null }))).Source);
     }
 
     [Fact]

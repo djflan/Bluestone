@@ -163,7 +163,7 @@ public sealed class PluginMidiInThePlanTests
     }
 
     [Fact]
-    public async Task WhenThePluginsWorkerIsKilled_ThePlanStillCompiles_WithTheNotesUnchanged_AndSaysWhy()
+    public async Task WhenThePluginsWorkerIsKilled_ThePlanStillCompiles_WithThePluginSilent_AndSaysWhy()
     {
         await using var host = new PluginTestHost();
         using var provider = new LoopbackMidiProvider(new VirtualClock(TimeSpan.FromSeconds(1)));
@@ -179,11 +179,12 @@ public sealed class PluginMidiInThePlanTests
         await WaitForStateAsync(instance, PluginInstanceState.Unavailable);
         var prepared = PlaybackRouting.Prepare(session.Project, catalog, ProfileCatalog.Empty, directory.GetEndpoints());
 
-        Assert.Equal(["0:sysex9", "0:cc7", "0:60/240", "240:64/240", "480:60/240", "480:67/240"], Notes(prepared.Graph));
+        // ADR 0056: a failed MIDI effect puts out nothing of what it handles (every transmitted class).
+        Assert.Empty(Notes(prepared.Graph));
         var diagnostic = Assert.Single(prepared.Graph.Diagnostics, d => d.Device == transpose.Id);
         Assert.Equal(SignalDiagnosticCode.NotProcessedHere, diagnostic.Code);
         Assert.Contains("is not running", diagnostic.Message, StringComparison.Ordinal);
-        Assert.Contains("pass through it unchanged", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Contains("puts out nothing until it runs again", diagnostic.Message, StringComparison.Ordinal);
 
         // A restart brings the transposition back on the next compile.
         Assert.True(await bridge.RestartAsync(transpose.Id, Ct));
@@ -227,7 +228,8 @@ public sealed class PluginMidiInThePlanTests
 
         var graph = SignalGraph.Evaluate(session.Project, bridge.Extend(DeviceCatalog.BuiltIn));
 
-        Assert.Equal(["0:sysex9", "0:cc7", "0:60/240", "240:64/240", "480:60/240", "480:67/240"], Notes(graph));
+        // ADR 0056: the hung effect is silent.
+        Assert.Empty(Notes(graph));
         Assert.Contains(graph.Diagnostics, d => d.Device == transpose.Id && d.Message.Contains("stopped while", StringComparison.Ordinal));
         await WaitUntilAsync(() => !IsRunning(worker), StatusTimeout, "the hung worker to be stopped");
         await WaitForStateAsync(instance, PluginInstanceState.Unavailable);

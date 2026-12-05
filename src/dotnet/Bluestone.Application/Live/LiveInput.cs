@@ -64,6 +64,8 @@ public sealed class LiveInput : IDisposable
     private readonly Lock _gate = new();
     // Every way each track's live input is heard (LiveRoutePlan.FindAll), nearest first; never empty.
     private readonly Dictionary<TrackId, LiveRunner[]> _runners = [];
+    // Every way each run-time source's output is heard (LiveRoutePlan.FindFrom, ADR 0056), in playback and live alike.
+    private readonly Dictionary<DeviceId, LiveRunner[]> _sources = [];
     private readonly Dictionary<PluginNode, LiveSourceSet> _players = [];
     // Held keys change under _gate (then _heldGate, always in that order) and are read under _heldGate alone: the UI reads
     // them every frame and must never wait behind route processing.
@@ -275,7 +277,7 @@ public sealed class LiveInput : IDisposable
             var now = _clock.Now;
             var tempo = Tempo();
             var stopped = StoppedTempo();
-            foreach (var runners in _runners.Values)
+            foreach (var runners in _runners.Values.Concat(_sources.Values))
             {
                 foreach (var runner in runners)
                 {
@@ -312,6 +314,22 @@ public sealed class LiveInput : IDisposable
             foreach (var track in _runners.Keys.ToList())
             {
                 Replace(track, [.. _runners[track].Select(r => Create(r.Plan))]);
+            }
+
+            foreach (var (source, runners) in _sources.ToList())
+            {
+                var next = runners.Select(r => Create(r.Plan)).ToArray();
+                foreach (var runner in runners)
+                {
+                    Retire(runner);
+                }
+
+                foreach (var runner in next)
+                {
+                    Attach(runner);
+                }
+
+                _sources[source] = next;
             }
         }
     }
@@ -385,12 +403,13 @@ public sealed class LiveInput : IDisposable
         _thread = null;
         lock (_gate)
         {
-            foreach (var runner in _runners.Values.SelectMany(r => r))
+            foreach (var runner in _runners.Values.Concat(_sources.Values).SelectMany(r => r))
             {
                 Retire(runner);
             }
 
             _runners.Clear();
+            _sources.Clear();
         }
 
         _wake.Dispose();
@@ -454,7 +473,7 @@ public sealed class LiveInput : IDisposable
     private ImmutableArray<LiveRoutePlan> PlansFor(Project project, TrackId track, HashSet<DeviceId>? claimed = null)
     {
         var plans = LiveRoutePlan.FindAll(project, track, _devices, _endpoints);
-        var elsewhere = claimed ?? _runners.Where(r => r.Key != track).SelectMany(r => r.Value).SelectMany(r => r.Plan.PluginStages).ToHashSet();
+        var elsewhere = claimed ?? _runners.Where(r => r.Key != track).SelectMany(r => r.Value).Concat(_sources.Values.SelectMany(r => r)).SelectMany(r => r.Plan.PluginStages).ToHashSet();
         if (elsewhere.Count == 0)
         {
             return plans;
@@ -501,9 +520,30 @@ public sealed class LiveInput : IDisposable
             _runners.Remove(track);
         }
 
-        // Plugin effects are claimed afresh in this pass, in the order the tracks' routes were first made, so an effect a
-        // track no longer reaches is free for the next one at once.
+        // Plugin effects are claimed afresh in this pass: first by routes from run-time sources (they play in playback too),
+        // then in the order the tracks' routes were first made, so an effect a track no longer reaches is free for the next
+        // one at once.
         var claimed = new HashSet<DeviceId>();
+        var sourceReplacements = new List<(DeviceId Source, LiveRunner[] Next)>();
+        var sources = project.Chains.SelectMany(c => c.Devices).Where(d => LiveRoutePlan.IsRunTimeSource(d, _devices)).Select(d => d.Id).ToList();
+        foreach (var source in _sources.Keys.Where(s => !sources.Contains(s)).ToList())
+        {
+            sourceReplacements.Add((source, []));
+        }
+
+        foreach (var source in sources)
+        {
+            var current = _sources.GetValueOrDefault(source) ?? [];
+            var plans = LiveRoutePlan.FindFrom(project, source, _devices, _endpoints).Where(p => !p.PluginStages.Any(claimed.Contains)).ToList();
+            claimed.UnionWith(plans.SelectMany(p => p.PluginStages));
+            LiveRunner[] fresh = [.. plans.Select(Create)];
+            var next = fresh.Select(f => current.FirstOrDefault(c => c.Plan.IsSameAs(f.Plan) && SameBinding(c, f)) ?? f).ToArray();
+            if (next.Length != current.Length || next.Zip(current).Any(p => !ReferenceEquals(p.First, p.Second)))
+            {
+                sourceReplacements.Add((source, next));
+            }
+        }
+
         var replacements = new List<(TrackId Track, LiveRunner[] Next)>();
         foreach (var track in _runners.Keys.ToList())
         {
@@ -529,13 +569,39 @@ public sealed class LiveInput : IDisposable
             }
         }
 
-        // Every route that goes is retired before any new one starts, across all tracks: a plugin effect passing from one
-        // track's route to another's is never driven by both.
+        // Every route that goes is retired before any new one starts, across all tracks and sources: a plugin effect passing
+        // from one route to another is never driven by both.
+        foreach (var (source, next) in sourceReplacements)
+        {
+            foreach (var runner in (_sources.GetValueOrDefault(source) ?? []).Where(r => !next.Contains(r)))
+            {
+                Retire(runner);
+            }
+        }
+
         foreach (var (track, next) in replacements)
         {
             foreach (var runner in _runners[track].Where(r => !next.Contains(r)))
             {
                 Retire(runner);
+            }
+        }
+
+        foreach (var (source, next) in sourceReplacements)
+        {
+            var old = _sources.GetValueOrDefault(source) ?? [];
+            foreach (var runner in next.Where(r => !old.Contains(r)))
+            {
+                Attach(runner);
+            }
+
+            if (next.Length == 0)
+            {
+                _sources.Remove(source);
+            }
+            else
+            {
+                _sources[source] = next;
             }
         }
 
@@ -557,6 +623,7 @@ public sealed class LiveInput : IDisposable
 
     private static bool SameBinding(LiveRunner a, LiveRunner b) =>
         ReferenceEquals(a.Node, b.Node)
+        && ReferenceEquals(a.SourceNode, b.SourceNode)
         && a.IsRemote == b.IsRemote
         && (!a.IsRemote || ReferenceEquals(a.External, b.External))
         && a.ExternalEndpoint?.Id == b.ExternalEndpoint?.Id
@@ -587,7 +654,7 @@ public sealed class LiveInput : IDisposable
     {
         if (runner.IsRemote && runner.RemoteRoute < 0)
         {
-            runner.RemoteRoute = _remote!.Add(runner.Plan, runner.External, new LiveContext(_project!, _devices, _outputs, _ => null, null, _engine).Ppqn, id => _instances.GetValueOrDefault(id));
+            runner.RemoteRoute = _remote!.Add(runner.Plan, runner.External, new LiveContext(_project!, _devices, _outputs, _ => null, null, _engine).Ppqn, id => _instances.GetValueOrDefault(id), device => _devices.Find(device.Definition.Id)?.Handles ?? EventClass.Transmitted);
         }
 
         if (runner.Node is { } node)
@@ -601,11 +668,18 @@ public sealed class LiveInput : IDisposable
             players.Add(runner);
             node.LiveSource = players;
         }
+
+        // A route from a run-time source listens once it plays (ADR 0056).
+        if (!runner.IsRemote && runner.SourceNode is { } source)
+        {
+            source.EventOutput.Add(runner);
+        }
     }
 
     // The audio thread releases what a node's runner sounds when it leaves the set; others release here and now.
     private void Retire(LiveRunner runner)
     {
+        runner.SourceNode?.EventOutput.Remove(runner);
         if (runner.Node is { } node)
         {
             if (_players.TryGetValue(node, out var players))

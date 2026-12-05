@@ -109,6 +109,12 @@ public sealed class AudioGraphRealizer : IDisposable
         }
     }
 
+    /// <summary>
+    /// How a plugin's output events reach a plugin node after it (ADR 0056): false (the default), in the same block, the
+    /// source rendering first; true, one block later, compensated. Takes effect at the next realization. Control thread.
+    /// </summary>
+    public bool DelayEventsOneBlock { get; set; }
+
     /// <summary>Every plugin node kept, by device key. Any thread.</summary>
     public ImmutableDictionary<Guid, PluginNode> PluginNodes { get; private set; } = ImmutableDictionary<Guid, PluginNode>.Empty;
 
@@ -146,18 +152,30 @@ public sealed class AudioGraphRealizer : IDisposable
 
         // Builder node indices are the description's AddNode steps in order; nodes[i] is the description's node i.
         var indices = new int[description.Nodes.Length];
+        var nodes = new AudioNode[description.Nodes.Length];
+        var eventSources = new HashSet<PluginNode>();
         foreach (var step in description.Steps)
         {
             switch (step.Kind)
             {
                 case DescribedStepKind.AddNode:
-                    indices[step.A] = builder.AddNode(NodeFor(description.Nodes[step.A], problems, latency));
+                    var added = NodeFor(description.Nodes[step.A], problems, latency);
+                    nodes[step.A] = added;
+                    indices[step.A] = builder.AddNode(added);
                     break;
                 case DescribedStepKind.Connect:
                     builder.Connect(indices[step.A], indices[step.B]);
                     break;
                 case DescribedStepKind.ConnectSidechain:
                     builder.ConnectSidechain(indices[step.A], indices[step.B]);
+                    break;
+                case DescribedStepKind.ConnectEvents:
+                    builder.ConnectEvents(indices[step.A], indices[step.B], DelayEventsOneBlock ? _blockFrames : 0);
+                    if (nodes[step.A] is PluginNode source)
+                    {
+                        eventSources.Add(source);
+                    }
+
                     break;
                 case DescribedStepKind.Monitor:
                     builder.Monitor(indices[step.A]);
@@ -215,6 +233,11 @@ public sealed class AudioGraphRealizer : IDisposable
         }
 
         LetGo(description.Retained);
+        foreach (var plugin in _plugins.Values)
+        {
+            plugin.EventOutput.DelayBlocks = DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0;
+        }
+
         PluginNodes = _plugins.ToImmutableDictionary();
         var graph = builder.Build(
             _blockFrames,

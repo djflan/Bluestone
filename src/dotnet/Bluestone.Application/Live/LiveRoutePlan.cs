@@ -40,12 +40,18 @@ public sealed record LiveRouteStage(DeviceInstance? Device, MidiChannel? Channel
 /// effects alike), and every connection's forced channel is a stage where the connection is. A built-in stage runs as a
 /// copy per route; a plugin MIDI effect is one instance, so only the first route through it is played live.
 /// </summary>
-public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage> Stages, LiveTargetKind Target, EndpointDescriptor? Endpoint, DeviceId? Instrument)
+/// <remarks>
+/// A route can also start at the junction after a run-time event source (ADR 0056, <see cref="FindFrom"/>): a plugin that
+/// makes audio and events. Its <see cref="Source"/> is that device, its <see cref="Track"/> the default, and its input the
+/// events the plugin puts out while it runs, in playback and live alike.
+/// </remarks>
+public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage> Stages, LiveTargetKind Target, EndpointDescriptor? Endpoint, DeviceId? Instrument, DeviceId? Source = null)
 {
-    /// <summary>The same stages (devices with the same settings) to the same target.</summary>
+    /// <summary>The same stages (devices with the same settings) from the same source to the same target.</summary>
     public bool IsSameAs(LiveRoutePlan? other) =>
         other is not null
         && Track == other.Track
+        && Source == other.Source
         && Target == other.Target
         && Endpoint?.Id == other.Endpoint?.Id
         && Instrument == other.Instrument
@@ -69,23 +75,64 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(devices);
         ArgumentNullException.ThrowIfNull(endpoints);
-        var plans = ImmutableArray.CreateBuilder<LiveRoutePlan>();
+        var plans = Walk(project, track, null, SignalNode.Track(track), 0, devices, endpoints);
+        return plans.Count > 0 ? [.. OnePerPluginStage(plans)] : [new LiveRoutePlan(track, [], LiveTargetKind.None, null, null)];
+    }
+
+    /// <summary>
+    /// Every way the events a run-time source (ADR 0056: a plugin that makes audio and events) puts out are heard, nearest
+    /// first: from the junction after it, through the rest of its chain and along every event connection from there on,
+    /// as <see cref="FindAll"/> finds them from a track's input. Empty when the device is not a run-time source (missing,
+    /// bypassed, or without an event output) or nothing playable is reached.
+    /// </summary>
+    public static ImmutableArray<LiveRoutePlan> FindFrom(Project project, DeviceId source, DeviceCatalog devices, Func<ExternalInstrumentId, string?, EndpointDescriptor?> endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(devices);
+        ArgumentNullException.ThrowIfNull(endpoints);
+        if (project.FindDevice(source) is not var (chain, device) || !IsRunTimeSource(device, devices))
+        {
+            return [];
+        }
+
+        SignalNode? owner = chain.Owner.Kind switch
+        {
+            ChainOwnerKind.Track => SignalNode.Track(chain.Owner.Track),
+            ChainOwnerKind.Rack => SignalNode.Rack(chain.Id),
+            _ => null,
+        };
+        return owner is { } start ? [.. OnePerPluginStage(Walk(project, default, source, start, chain.IndexOf(device.Id) + 1, devices, endpoints))] : [];
+    }
+
+    /// <summary>Whether a device is a run-time event source (ADR 0056): not bypassed, and it makes audio and events.</summary>
+    public static bool IsRunTimeSource(DeviceInstance device, DeviceCatalog devices)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(devices);
+        return !device.IsBypassed && devices.Find(device.Definition.Id) is { ProducesAudioAndEvents: true };
+    }
+
+    // Breadth-first from junction `startJunction` of `start`'s chain (0: its input), along event connections.
+    private static List<LiveRoutePlan> Walk(Project project, TrackId track, DeviceId? source, SignalNode start, int startJunction, DeviceCatalog devices, Func<ExternalInstrumentId, string?, EndpointDescriptor?> endpoints)
+    {
+        var plans = new List<LiveRoutePlan>();
         var played = new HashSet<DeviceId>();
-        var queue = new Queue<(SignalNode Node, ImmutableArray<LiveRouteStage> Stages)>();
-        var start = SignalNode.Track(track);
+        var queue = new Queue<(SignalNode Node, ImmutableArray<LiveRouteStage> Stages, int From)>();
         var seen = new HashSet<SignalNode> { start };
-        queue.Enqueue((start, []));
+        queue.Enqueue((start, [], startJunction));
         while (queue.Count > 0)
         {
-            var (node, stages) = queue.Dequeue();
+            var (node, stages, first) = queue.Dequeue();
             var chain = node.Kind == SignalNodeKind.Track ? project.ChainOf(node.AsTrack()) : project.FindChain(node.AsRack());
 
-            // The stages in front of each junction of the chain: [0] its input, [i + 1] after device i. Null once notes have ended.
+            // The stages in front of each junction of the chain: [0] its input, [i + 1] after device i. Null once notes have
+            // ended, and before the junction the walk starts at.
             var devicesInChain = chain?.Devices ?? [];
             var at = new ImmutableArray<LiveRouteStage>?[devicesInChain.Length + 1];
-            at[0] = stages;
+            first = Math.Min(first, devicesInChain.Length);
+            at[first] = stages;
             ImmutableArray<LiveRouteStage>? current = stages;
-            for (var i = 0; i < devicesInChain.Length; i++)
+            for (var i = first; i < devicesInChain.Length; i++)
             {
                 var device = devicesInChain[i];
                 if (current is { } before && !device.IsBypassed && devices.Find(device.Definition.Id) is { } definition
@@ -103,7 +150,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                         // reaches what follows it only while it runs (ADR 0056), so the route ends there.
                         if (definition.Produces.HasFlag(SignalKinds.Audio) && device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal) && played.Add(device.Id))
                         {
-                            plans.Add(new LiveRoutePlan(track, before, LiveTargetKind.Software, null, device.Id));
+                            plans.Add(new LiveRoutePlan(track, before, LiveTargetKind.Software, null, device.Id, source));
                         }
 
                         if (definition.ProducesAudioAndEvents || (definition.PassesThrough & EventClass.Notes) == EventClass.None)
@@ -133,7 +180,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                 {
                     if (endpoints(destination.AsInstrument(), destination.Port) is { } endpoint)
                     {
-                        var plan = new LiveRoutePlan(track, next, LiveTargetKind.External, endpoint, null);
+                        var plan = new LiveRoutePlan(track, next, LiveTargetKind.External, endpoint, null, source);
                         if (!plans.Any(p => p.IsSameAs(plan)))
                         {
                             plans.Add(plan);
@@ -142,12 +189,12 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                 }
                 else if (destination.Kind is SignalNodeKind.Track or SignalNodeKind.Rack && seen.Add(destination))
                 {
-                    queue.Enqueue((destination, next));
+                    queue.Enqueue((destination, next, 0));
                 }
             }
         }
 
-        return plans.Count > 0 ? [.. OnePerPluginStage(plans)] : [new LiveRoutePlan(track, [], LiveTargetKind.None, null, null)];
+        return plans;
     }
 
     /// <summary>The plugin MIDI effects the route runs: each is one running instance, which only one route may drive.</summary>

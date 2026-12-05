@@ -19,7 +19,7 @@ namespace Bluestone.Application.Plugins;
 /// from the state and parameter values the project stores; the live instance is not touched. Positions travel as
 /// sample frames on the project's tempo map and come back as ticks: an event the plugin puts out in answer to an input
 /// takes that input's exact tick, even when several ticks share a frame. A failure (worker gone or not answering, plugin error, request over the protocol's limits) leaves the
-/// events unchanged and is reported; it never fails the plan.
+/// device silent (ADR 0056: its output replaces what it handles) and is reported; it never fails the plan.
 /// </summary>
 internal sealed class PluginEventRenderer(PluginDeviceHost host) : IOutOfProcessRenderer
 {

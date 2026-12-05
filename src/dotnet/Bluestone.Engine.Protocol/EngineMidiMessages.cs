@@ -132,17 +132,21 @@ public sealed record PluginStageSpec(Guid Device, string Name, int SampleRate, i
 /// <summary>
 /// One stage of a live route: a built-in device by definition id with its parameters, a plugin MIDI effect
 /// (<paramref name="Plugin"/>), or, with an empty <paramref name="Device"/>, a connection's forced
-/// <paramref name="Channel"/> (0–15; -1 otherwise).
+/// <paramref name="Channel"/> (0–15; -1 otherwise). <paramref name="Handles"/> is a plugin stage's event classes (the
+/// <c>EventClass</c> flags its device definition handles; 0 for every transmitted class); classes it does not handle go
+/// around it (ADR 0056).
 /// </summary>
-public sealed record RouteStageSpec(string Device, int Channel, ImmutableArray<RouteParameter> Parameters, PluginStageSpec? Plugin = null);
+public sealed record RouteStageSpec(string Device, int Channel, ImmutableArray<RouteParameter> Parameters, PluginStageSpec? Plugin = null, int Handles = 0);
 
 /// <summary>
 /// Bluestone → engine: run live route <paramref name="Route"/> for <paramref name="Track"/>: its stages, at
 /// <paramref name="Ppqn"/>, to the output under <paramref name="Output"/>, or (with <paramref name="Output"/> -1) into
 /// the plugin instrument <paramref name="Instrument"/> of the audio graph, rendered in the device callback. It replaces
-/// the route with the same id, and the track's earlier route for thru.
+/// the route with the same id, and the track's earlier route for thru. With a <paramref name="Source"/> the route starts
+/// after that plugin device in the audio graph instead (ADR 0056): it plays exactly the events the plugin puts out, block
+/// by block, and takes no input from the track.
 /// </summary>
-public sealed record SetRoute(int Route, Guid Track, int Output, int Ppqn, ImmutableArray<RouteStageSpec> Stages, Guid? Instrument = null) : EngineMessage
+public sealed record SetRoute(int Route, Guid Track, int Output, int Ppqn, ImmutableArray<RouteStageSpec> Stages, Guid? Instrument = null, Guid? Source = null) : EngineMessage
 {
     public override EngineMessageType Type => EngineMessageType.SetRoute;
 }

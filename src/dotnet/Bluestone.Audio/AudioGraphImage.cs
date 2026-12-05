@@ -203,6 +203,9 @@ public static class AudioGraphImage
                     case DescribedStepKind.ConnectSidechain:
                         builder.ConnectSidechain(step.A, step.B);
                         break;
+                    case DescribedStepKind.ConnectEvents:
+                        builder.ConnectEvents(step.A, step.B);
+                        break;
                     case DescribedStepKind.Monitor:
                         builder.Monitor(step.A);
                         break;
