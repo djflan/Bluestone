@@ -140,6 +140,19 @@ public sealed partial class EngineChannel
                     writer.Guid(source);
                 }
 
+                var routeJunctions = route.Junctions.IsDefault ? [] : route.Junctions;
+                WriteCount(ref writer, routeJunctions.Length, EngineLimits.MaxWatchedJunctions);
+                foreach (var junction in routeJunctions)
+                {
+                    if (junction.Stage < 0 || junction.Stage > route.Stages.Length)
+                    {
+                        throw new EngineProtocolException("A junction must name a position within its route.");
+                    }
+
+                    writer.Guid(junction.Key);
+                    writer.Int32(junction.Stage);
+                }
+
                 break;
             case RemoveRoute remove:
                 writer.Int32(remove.Route);
@@ -348,7 +361,13 @@ public sealed partial class EngineChannel
                     }
 
                     Guid? source = reader.Bool() ? reader.Guid() : null;
-                    return new SetRoute(route, track, output, ppqn, stages.MoveToImmutable(), instrument, source);
+                    var junctions = ImmutableArray.CreateBuilder<RouteJunction>(reader.Count(EngineLimits.MaxWatchedJunctions));
+                    for (var j = 0; j < junctions.Capacity; j++)
+                    {
+                        junctions.Add(new RouteJunction(reader.Guid(), reader.Int32In(0, stages.Count)));
+                    }
+
+                    return new SetRoute(route, track, output, ppqn, stages.MoveToImmutable(), instrument, source) { Junctions = junctions.MoveToImmutable() };
                 }
 
             case EngineMessageType.RemoveRoute:

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
 using Bluestone.Plugins;
@@ -12,6 +13,23 @@ public sealed class PluginNodeEventOutputTests
     private const int Block = 64;
 
     [Fact]
+    public void OutputTelemetry_CountsOverlaps_AndAllNotesOff_WithoutAnyListener()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        processor.Next = [PluginEvent.NoteOn(0, 1, 60, 100), PluginEvent.NoteOn(1, 1, 60, 100)];
+        Render(node, 0);
+        Assert.True(node.NotesHeld);
+        Assert.False(node.EventOutput.HasHeldNotes(Stopwatch.GetTimestamp() + Stopwatch.Frequency));
+        processor.Next = [PluginEvent.NoteOff(0, 1, 60)];
+        Render(node, Block);
+        Assert.True(node.NotesHeld);
+        processor.Next = [PluginEvent.ControlChange(0, 1, 123, 0)];
+        Render(node, 2 * Block);
+        Assert.False(node.NotesHeld);
+    }
+
+    [Fact]
     public void OutputEvents_ReachListeners_InTheSameBlock_WithTheirOffsets()
     {
         var processor = new EmittingProcessor();
@@ -21,6 +39,7 @@ public sealed class PluginNodeEventOutputTests
 
         processor.Next = [PluginEvent.NoteOn(17, 0, 72, 100)];
         Render(node, songFrame: 0);
+        Assert.True(node.NotesHeld);
 
         var (frame, e) = Assert.Single(listener.Events);
         Assert.Equal(0, frame);
@@ -44,6 +63,7 @@ public sealed class PluginNodeEventOutputTests
         processor.Fail = true;
         processor.Next = [PluginEvent.NoteOn(0, 0, 90, 100)];
         Render(node, songFrame: Block);
+        Assert.False(node.NotesHeld);
         var (_, released) = Assert.Single(listener.Events);
         Assert.Equal(PluginEventKind.NoteOff, released.Kind);
         Assert.Equal(72, released.Data1);
@@ -64,8 +84,10 @@ public sealed class PluginNodeEventOutputTests
         processor.Next = [PluginEvent.NoteOn(9, 0, 72, 100)];
         Render(node, songFrame: 0);
         Assert.Empty(listener.Events);
+        Assert.False(node.NotesHeld);
 
         Render(node, songFrame: Block);
+        Assert.True(node.NotesHeld);
         var (frame, e) = Assert.Single(listener.Events);
         Assert.Equal(0, frame);
         Assert.Equal(9, e.SampleOffset);

@@ -34,8 +34,8 @@ public sealed class EngineAudioMessageTests
         new TestRendered(1, null),
         new TestRendered(2, "No audio device is open."),
         new EngineProblem(-1, "Studio is not available. Playing through the system default output until it returns.", EngineProblemArea.Audio),
-        new AudioStatus(default, [], default) { Junctions = [new StripMeter(Strip, new MeterSpec(0.5f, 0.5f, 0.25f, 0.25f)), new StripMeter(Guid.Empty, default)] },
-        new WatchJunctions([Strip, Guid.Empty]),
+        new AudioStatus(default, [], default) { Junctions = [new StripMeter(Strip, new MeterSpec(0.5f, 0.5f, 0.25f, 0.25f) { NotesHeld = true }), new StripMeter(Guid.Empty, default)] },
+        new WatchJunctions([Strip, Guid.Empty]) { NoteSources = [new JunctionNoteSource(Guid.Empty, Strip)] },
         new WatchJunctions([]),
     ];
 
@@ -76,6 +76,7 @@ public sealed class EngineAudioMessageTests
         Assert.Equal(junctions.Junctions, ((AudioStatus)EngineChannel.Decode(Encoded(junctions))).Junctions);
         var watch = All.OfType<WatchJunctions>().First();
         Assert.Equal(watch.Keys, ((WatchJunctions)EngineChannel.Decode(Encoded(watch))).Keys);
+        Assert.Equal(watch.NoteSources, ((WatchJunctions)EngineChannel.Decode(Encoded(watch))).NoteSources);
     }
 
     public static TheoryData<EngineMessage, string> Malformed() => new()
@@ -145,7 +146,7 @@ public sealed class EngineAudioMessageTests
     {
         var frame = new byte[EngineLimits.MaxFrameBytes];
 
-        var meter = new MeterSpec(1, 1, 1, 1) { DisplayMode = 1, LeftValue = -3, RightValue = -4, IsReady = true, LastOverTimestamp = long.MaxValue };
+        var meter = new MeterSpec(1, 1, 1, 1) { DisplayMode = 1, LeftValue = -3, RightValue = -4, IsReady = true, LastOverTimestamp = long.MaxValue, NotesHeld = true };
         var full = new AudioStatus(meter, [.. Enumerable.Repeat(new StripMeter(Strip, meter), EngineLimits.MaxMeters)], default)
         {
             Junctions = [.. Enumerable.Repeat(new StripMeter(Strip, meter), EngineLimits.MaxWatchedJunctions)],
@@ -153,8 +154,8 @@ public sealed class EngineAudioMessageTests
         var length = EngineChannel.Encode(full, frame);
         var empty = EngineChannel.Encode(new AudioStatus(meter, [], default), new byte[EngineLimits.MaxFrameBytes]);
 
-        // Each strip or junction is its key and a 42-byte meter (four levels, mode, two values, ready, last over).
-        Assert.Equal(empty + ((EngineLimits.MaxMeters + EngineLimits.MaxWatchedJunctions) * (16 + 42)), length);
+        // Each strip or junction is its key and a 43-byte meter (four levels, mode, two values, ready, last over, notes).
+        Assert.Equal(empty + ((EngineLimits.MaxMeters + EngineLimits.MaxWatchedJunctions) * (16 + 43)), length);
         Assert.InRange(length, 1, EngineLimits.MaxFrameBytes);
         var decoded = (AudioStatus)EngineChannel.Decode(frame.AsSpan(0, length));
         Assert.Equal(meter, decoded.Master);

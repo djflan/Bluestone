@@ -90,6 +90,8 @@ public sealed record AudioGraphLoaded(long GraphId, bool Applied, int LatencyFra
 /// <summary>A mixer or junction meter's reading: legacy linear peak/RMS plus the selected mixer display value.</summary>
 public readonly record struct MeterSpec(float PeakLeft, float PeakRight, float RmsLeft, float RmsRight)
 {
+    public bool NotesHeld { get; init; }
+
     /// <summary>The stable wire value of the mixer display mode (0–5); junction meters leave this at PeakRms.</summary>
     public byte DisplayMode { get; init; }
 
@@ -147,8 +149,13 @@ public sealed record AudioStatus(MeterSpec Master, ImmutableArray<StripMeter> St
 /// </summary>
 public sealed record WatchJunctions(ImmutableArray<Guid> Keys) : EngineMessage
 {
+    /// <summary>Transparent junctions read the actual note publisher at Source, without synthesizing track input.</summary>
+    public ImmutableArray<JunctionNoteSource> NoteSources { get; init; } = [];
+
     public override EngineMessageType Type => EngineMessageType.WatchJunctions;
 }
+
+public readonly record struct JunctionNoteSource(Guid Key, Guid Source);
 
 /// <summary>
 /// Bluestone → engine, tests only (and only with an engine started for tests, whose audio device is a stand-in that does

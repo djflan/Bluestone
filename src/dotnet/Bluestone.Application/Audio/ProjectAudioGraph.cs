@@ -145,6 +145,38 @@ public sealed class ProjectAudioGraph : IDisposable
     /// <summary>A chain junction's meter (a chain's ID for its input, a device's for the point after it), once a graph has it. Any thread.</summary>
     public AudioMeter? JunctionMeterOf(Guid junction) => _realizer.JunctionMeterOf(junction);
 
+    /// <summary>
+    /// Junctions that pass notes unchanged share their last event-processing junction's runtime snapshot. This also
+    /// covers transparent tails after a generator with no playable event destination (and hence no live route).
+    /// </summary>
+    public static ImmutableDictionary<Guid, Guid> TransparentNoteSources(Domain.Projects.Project project, DeviceCatalog devices)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(devices);
+        var sources = ImmutableDictionary.CreateBuilder<Guid, Guid>();
+        foreach (var chain in project.Chains)
+        {
+            var source = chain.Id.Value;
+            foreach (var device in chain.Devices)
+            {
+                var definition = devices.Find(device.Definition.Id);
+                var transparent = device.IsBypassed || definition is { ProducesAudioAndEvents: false } known
+                    && ((known.Handles & EventClass.Notes) == EventClass.None
+                        || !known.Produces.HasFlag(SignalKinds.Events) && (known.PassesThrough & EventClass.Notes) != EventClass.None);
+                if (transparent)
+                {
+                    sources[device.Id.Value] = source;
+                }
+                else
+                {
+                    source = device.Id.Value;
+                }
+            }
+        }
+
+        return sources.ToImmutable();
+    }
+
     /// <summary>The junctions to measure, replacing the previous set (see <see cref="AudioGraphRealizer.Watch"/>). Any thread.</summary>
     public void WatchJunctions(IEnumerable<Guid> junctions) => _realizer.Watch(junctions);
 

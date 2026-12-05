@@ -109,11 +109,21 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
 
 ## Consequences
 
-- Engine protocol 15: `SetRoute` names its source (a track's input or a device's output), plugin route stages carry the
+- Engine protocol 16: `SetRoute` names its source (a track's input or a device's output), plugin route stages carry the
   classes they handle (the engine hard-codes notes today) and their channel maps, and graph descriptions gain
   `ConnectEvents` with its delay in frames (graph image version 7).
-- Events after a run-time source exist only while playing: playback note lamps after it are dark (live lamps remain),
-  and offline renders must drive its routes from the audio context.
+- Junction note lamps follow actual run-time events, including autonomous sources while transport is stopped. Each
+  route owns fixed per-channel/key counters at its input and after its stages; plugin outputs own independent counters.
+  Note-offs decrement overlapping note-ons, and channel resets and route releases clear state. Readers combine
+  lock-free held flags, never writers' counters. Failed publishers reset telemetry independently of their bounded
+  release ledgers. A publisher that stops rendering or processing expires after the
+  routes' 250 ms heartbeat; a transport stop alone does not clear a source that still renders.
+  `SetRoute.Junctions` carries junction positions, and watched `AudioStatus` meters carry held-note flags even at
+  junctions with no audio meter. `WatchJunctions.NoteSources` identifies transparent junctions that share the last
+  event-processing junction's actual snapshot, including a generator's transparent tail with no playable event
+  destination (and hence no live route). Ordinary playback still uses valid compiled note ranges; track-wide live keys light
+  only the input, never downstream junctions. The graph image remains version 7. Offline renders drive source routes
+  from the audio context.
 - A plugin's first instantiation can change its definition and the routes after it once.
 - Events a MIDI effect cannot be sent (banked program changes, SysEx over the limit) are dropped with a diagnostic, no
   longer passed around it.

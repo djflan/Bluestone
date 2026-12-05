@@ -107,6 +107,8 @@ internal sealed class LiveRunner : ILiveEventSource
 
     public LiveRoutePlan Plan { get; }
 
+    public LiveNoteTelemetry Notes => _chain.Notes;
+
     /// <summary>The instrument's node when the route ends at a plugin instrument that the audio engine plays.</summary>
     public PluginNode? Node { get; }
 
@@ -176,6 +178,7 @@ internal sealed class LiveRunner : ILiveEventSource
             }
             else if (stage.Device is { } device)
             {
+                var before = stages.Count;
                 if (context.Devices.CreateLiveStage(device, context.Ppqn) is { } builtIn)
                 {
                     stages.Add(builtIn);
@@ -198,6 +201,10 @@ internal sealed class LiveRunner : ILiveEventSource
                 }
 
                 // A device that runs nowhere and passes events on passes them through unchanged, as at plan time.
+                if (stages.Count == before)
+                {
+                    stages.Add((LiveSilentProcessor.Instance, EventClass.None));
+                }
             }
         }
 
@@ -217,7 +224,7 @@ internal sealed class LiveRunner : ILiveEventSource
         // A route with plugin effects that the live thread runs needs fixed blocks at their rate (one block size throughout).
         var rate = plugins.Count > 0 ? (int)plugins[0].Instance.Request.SampleRate : 48_000;
         var fixedFrames = node is null && plugins.Count > 0 ? plugins.Min(p => Math.Min(LiveInput.EffectBlockFrames, p.Instance.Request.MaxBlockFrames)) : 0;
-        return new LiveRunner(plan, new LiveChain(stages, Capacity), context.Ppqn, external, context.Engine, node, node is null || plan.Source is not null ? null : latency, fixedFrames, rate, source, systemExclusive)
+        return new LiveRunner(plan, new LiveChain(stages, Capacity, plan.Junctions), context.Ppqn, external, context.Engine, node, node is null || plan.Source is not null ? null : latency, fixedFrames, rate, source, systemExclusive)
         {
             PluginStages = plugins,
         };
@@ -394,7 +401,7 @@ internal sealed class LiveRunner : ILiveEventSource
         {
             // Rebound or detached (what the old binding queued was not taken), not handed a block, or a release was lost.
             _activeGeneration = generation;
-            _releaseOwed |= _ledger.Any || lostRelease;
+            _releaseOwed |= _ledger.Any || _chain.Notes.Any || lostRelease;
         }
 
         var count = _releaseOwed ? Release(events) : 0;
@@ -410,6 +417,11 @@ internal sealed class LiveRunner : ILiveEventSource
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+        if (SourceNode?.EventOutput.IsAvailable == false)
+        {
+            _chain.Notes.Clear();
+        }
+
         return Emit(block, events, count);
     }
 
@@ -514,7 +526,7 @@ internal sealed class LiveRunner : ILiveEventSource
                 }
             }
 
-            if (_ledger.Any && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
+            if ((_ledger.Any || _chain.Notes.Any) && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
             {
                 ReleaseExternal(block);
             }
@@ -532,6 +544,10 @@ internal sealed class LiveRunner : ILiveEventSource
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+        if (SourceNode?.EventOutput.IsAvailable == false)
+        {
+            _chain.Notes.Clear();
+        }
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.

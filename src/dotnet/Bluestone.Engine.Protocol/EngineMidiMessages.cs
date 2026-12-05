@@ -156,8 +156,13 @@ public sealed record RouteStageSpec(string Device, int Channel, ImmutableArray<R
 /// </summary>
 public sealed record SetRoute(int Route, Guid Track, int Output, int Ppqn, ImmutableArray<RouteStageSpec> Stages, Guid? Instrument = null, Guid? Source = null) : EngineMessage
 {
+    public ImmutableArray<RouteJunction> Junctions { get; init; } = [];
+
     public override EngineMessageType Type => EngineMessageType.SetRoute;
 }
+
+/// <summary>A junction after this many route stages (0 is the input), for actual-event note telemetry.</summary>
+public readonly record struct RouteJunction(Guid Key, int Stage);
 
 /// <summary>Bluestone → engine: end live route <paramref name="Route"/>, releasing the notes it sounds.</summary>
 public sealed record RemoveRoute(int Route) : EngineMessage

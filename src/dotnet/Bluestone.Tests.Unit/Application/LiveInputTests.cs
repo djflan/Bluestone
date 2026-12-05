@@ -78,6 +78,27 @@ public sealed class LiveInputTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task JunctionTelemetry_FollowsTheArpeggiatorGate_AndDiscardsRetiredRoutes()
+    {
+        var arp = BuiltInDevices.CreateArpeggiator(rate: 2);
+        var track = await TrackWith(arp);
+        var input = _session.Project.ChainOf(track)!.Id.Value;
+        _controller.SetThruTrack(track);
+        Play(60);
+        Assert.True(_controller.Live.HasJunctionNotes(input));
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+        Advance(70);
+        Assert.True(_controller.Live.HasJunctionNotes(input));
+        Assert.False(_controller.Live.HasJunctionNotes(arp.Id.Value));
+        Advance(60);
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+
+        _controller.Live.ReleaseAll();
+        Assert.False(_controller.Live.HasJunctionNotes(input));
+        Assert.False(_controller.Live.HasJunctionNotes(arp.Id.Value));
+    }
+
+    [Fact]
     public async Task TheArpeggiator_FollowsTheTempoAtThePlayhead()
     {
         _session.Execute(ProjectCommands.SetTempo(Tick.Zero, Tempo.FromBeatsPerMinute(60)));

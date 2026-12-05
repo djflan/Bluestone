@@ -70,6 +70,7 @@ internal sealed class AudioHost : IDisposable
     private AudioGraphRealizer? _realizer;
     private readonly Lock _watchGate = new();
     private Guid[] _watched = [];
+    private ImmutableDictionary<Guid, Guid> _noteSources = ImmutableDictionary<Guid, Guid>.Empty;
     private (LoadAudioGraph Load, AudioGraphDescription Description)? _lastGraph;
     private string? _problem;
     private string? _waitingReason;
@@ -118,6 +119,9 @@ internal sealed class AudioHost : IDisposable
     /// <summary>For tests: posts a channel message on a track's live route, as input received at the given time.</summary>
     public Func<Guid, byte, byte, byte, TimeSpan, bool>? PostLive { get; set; }
 
+    /// <summary>Lock-free note snapshots of independent live routes, read by the status reporter.</summary>
+    public Func<Guid, bool>? JunctionNotes { get; set; }
+
     /// <summary>The engine rendering now, if a device is open.</summary>
     internal AudioEngine? Engine => Volatile.Read(ref _engine);
 
@@ -136,7 +140,8 @@ internal sealed class AudioHost : IDisposable
             // Under the gate a realizer being created either sees the new set or is already published to receive it.
             lock (_watchGate)
             {
-                _watched = watch.Keys.IsDefault ? [] : [.. watch.Keys];
+                Volatile.Write(ref _watched, watch.Keys.IsDefault ? [] : [.. watch.Keys]);
+                Volatile.Write(ref _noteSources, watch.NoteSources.GroupBy(s => s.Key).ToImmutableDictionary(g => g.Key, g => g.Last().Source));
                 Volatile.Read(ref _realizer)?.Watch(_watched);
             }
 
@@ -782,11 +787,19 @@ internal sealed class AudioHost : IDisposable
             _liveQueue,
             (int)stream.CallbackThreadPolicy);
         var junctions = ImmutableArray.CreateBuilder<StripMeter>();
-        foreach (var (key, meter) in realizer.WatchedJunctions)
+        foreach (var key in Volatile.Read(ref _watched))
         {
             if (junctions.Count < EngineLimits.MaxWatchedJunctions)
             {
-                junctions.Add(new StripMeter(key, Meter(meter.Read())));
+                var reading = realizer.JunctionMeterOf(key)?.Read() ?? default;
+                var source = Volatile.Read(ref _noteSources).GetValueOrDefault(key, key);
+                reading = reading with
+                {
+                    NotesHeld = JunctionNotes?.Invoke(key) == true
+                        || JunctionNotes?.Invoke(source) == true
+                        || realizer.PluginNodes.GetValueOrDefault(source)?.NotesHeld == true,
+                };
+                junctions.Add(new StripMeter(key, Meter(reading)));
             }
         }
 
@@ -797,6 +810,7 @@ internal sealed class AudioHost : IDisposable
         new(Level(reading.PeakLeft), Level(reading.PeakRight), Level(reading.RmsLeft), Level(reading.RmsRight))
         {
             LastOverTimestamp = reading.LastOverTimestamp,
+            NotesHeld = reading.NotesHeld,
         };
 
     private static MeterSpec Meter(MixerMeterReading reading) =>

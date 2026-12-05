@@ -51,7 +51,10 @@ internal static class AllocationCheck
         Apply(midi, new SetRoute(1, track, 1, 960 * 34, [
             new RouteStageSpec(BuiltInDevices.Transpose.Id.Value, -1, [new RouteParameter(BuiltInDevices.TransposeSemitones.Value, BuiltInDevices.Transpose.Parameters[0].ToStored(12).Value)]),
             new RouteStageSpec(string.Empty, 3, []),
-        ]));
+        ])
+        {
+            Junctions = [new RouteJunction(track, 0), new RouteJunction(Guid.NewGuid(), 2)],
+        });
         Apply(midi, new SetThru(track));
         Apply(midi, new TransportPlay(0, null, 1));
         var input = midi.AddTestInput(2, "test", "Keys");
@@ -286,9 +289,9 @@ internal static class AllocationCheck
             host.RunPending();
             Apply(midi, new OpenOutput(1, "test", "out", "Out", Forwarded: true, Scheduled: false));
             Apply(midi, new SetSlots([1]));
-            Apply(midi, new SetRoute(1, keys, -1, 960 * 34, [], source));
-            Apply(midi, new SetRoute(2, Guid.NewGuid(), -1, 960 * 34, [], synth, source));
-            Apply(midi, new SetRoute(3, Guid.NewGuid(), 1, 960 * 34, [], null, source));
+            Apply(midi, new SetRoute(1, keys, -1, 960 * 34, [], source) { Junctions = [new RouteJunction(keys, 0)] });
+            Apply(midi, new SetRoute(2, Guid.NewGuid(), -1, 960 * 34, [], synth, source) { Junctions = [new RouteJunction(source, 0), new RouteJunction(synth, 0)] });
+            Apply(midi, new SetRoute(3, Guid.NewGuid(), 1, 960 * 34, [], null, source) { Junctions = [new RouteJunction(source, 0)] });
             host.Apply(new LoadAudioGraph(2, SourceGraph(folder, 2, shape, synth, source), Rate, Block));
             host.RunPending();
             var engine = host.Engine ?? throw new InvalidOperationException("The test device did not open.");

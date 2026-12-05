@@ -636,9 +636,10 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                 }
             }
 
-            return plan.Target == LiveTargetKind.Software
+            var spec = plan.Target == LiveTargetKind.Software
                 ? new SetRoute(Id, plan.Track.Value, -1, ppqn.TicksPerQuarterNote, [.. stages], plan.Instrument!.Value.Value, plan.Source?.Value)
                 : new SetRoute(Id, plan.Track.Value, ((IEngineEndpoint)output!).Handle, ppqn.TicksPerQuarterNote, [.. stages], Source: plan.Source?.Value);
+            return spec with { Junctions = [.. plan.Junctions.Select(j => new RouteJunction(j.Key, j.Stage))] };
         }
 
         public void Watch()

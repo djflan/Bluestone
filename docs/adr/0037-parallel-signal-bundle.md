@@ -60,10 +60,10 @@ with its output, and a note effect leaves audio alone. Only the event side was e
   at one junction can read lower there than where compensation aligns them. Each junction also has a
   **note lamp**, lit while notes are held there: during playback from the compiled signal graph
   (`SignalGraphResult.NoteActivity`, the held tick ranges at every junction, read at the playhead, so nothing is added
-  to the real-time path), and for live input while keys are held on the chain's track (`LiveInput.HasHeldNotes`) at
-  every junction notes can reach. The live lamp is therefore approximate: it does not follow what a device does to live
-  notes (an arpeggiator's steps, a filter that blocks them), is not shown for racks, and counts a key by channel and
-  pitch, so two inputs holding the same note on one track share it. The playback lamp reads each note's held range, so
+  to the real-time path), supplemented by actual per-junction runtime telemetry (ADR 0056) for live and generated
+  events. Independent route and plugin-output publishers count overlapping notes by channel/key and expose lock-free
+  held flags through watched junction meters, including racks and note-only junctions. Track-wide live keys light only
+  the chain input; downstream lamps follow transformations, gates, replacements, and releases. The playback lamp reads each note's held range, so
   after starting or seeking into the middle of a note (which playback does not restart) its lamp is lit until that note
   ends. The Device View keeps the
   indicators in `JunctionSignal`s, which the UI draws as Bitwig-style indicators between devices, not as meters.

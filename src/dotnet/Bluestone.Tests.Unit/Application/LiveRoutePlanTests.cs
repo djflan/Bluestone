@@ -1,3 +1,4 @@
+using Bluestone.Application.Audio;
 using Bluestone.Application.Live;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
@@ -6,6 +7,7 @@ using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Signal;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Tests.Unit.Application;
 
@@ -50,6 +52,38 @@ public sealed class LiveRoutePlanTests
         Assert.Equal([(a.Id, 0), (b.Id, 1)], plans.Select(p => (p.Instrument!.Value, p.Stages.Length)));
         Assert.All(plans, p => Assert.Equal(LiveTargetKind.Software, p.Target));
         Assert.Equal(a.Id, LiveRoutePlan.Find(project, track.Id, Catalog, (_, _) => null).Instrument);
+    }
+
+    [Fact]
+    public void RuntimeJunctions_ArePlacedAfterTheirOwnStages_IncludingTransparentAudioEffectsAndBypasses()
+    {
+        var sourceDefinition = SynthA with { Produces = SignalKinds.Audio | SignalKinds.Events, EventThru = EventClass.None };
+        var source = Of(sourceDefinition);
+        var arp = BuiltInDevices.CreateArpeggiator();
+        var synth = Of(SynthB);
+        var audioEffect = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.audio"),
+            Name = "Audio effect",
+            Consumes = SignalKinds.Audio,
+            Produces = SignalKinds.Audio,
+        };
+        var effect = Of(audioEffect);
+        var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        var (project, track) = TrackWith(source, arp, synth, effect, bypass);
+
+        var plan = Assert.Single(LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(sourceDefinition).With(audioEffect), (_, _) => null));
+
+        Assert.Equal(
+            [new LiveJunction(source.Id.Value, 0), new LiveJunction(arp.Id.Value, 1), new LiveJunction(synth.Id.Value, 1), new LiveJunction(effect.Id.Value, 1), new LiveJunction(bypass.Id.Value, 1)],
+            plan.Junctions);
+        Assert.DoesNotContain(plan.Junctions, j => j.Key == project.ChainOf(track.Id)!.Id.Value);
+        var aliases = ProjectAudioGraph.TransparentNoteSources(project, Catalog.With(sourceDefinition).With(audioEffect));
+        Assert.Equal(arp.Id.Value, aliases[synth.Id.Value]);
+        Assert.Equal(arp.Id.Value, aliases[effect.Id.Value]);
+        Assert.Equal(arp.Id.Value, aliases[bypass.Id.Value]);
+        Assert.False(aliases.ContainsKey(source.Id.Value));
+        Assert.False(aliases.ContainsKey(arp.Id.Value));
     }
 
     [Fact]

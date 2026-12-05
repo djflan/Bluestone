@@ -128,6 +128,7 @@ internal sealed class EngineRoute : ILiveEventSource
 
     public Guid Track { get; }
 
+    public LiveNoteTelemetry Notes => _chain.Notes;
 
     /// <summary>The plugin device whose output the route starts from (ADR 0056), or null for a route from the track's input.</summary>
     public Guid? Source { get; }
@@ -205,6 +206,7 @@ internal sealed class EngineRoute : ILiveEventSource
             if (DeviceCatalog.BuiltIn.Find(id) is not { } definition || DeviceCatalog.BuiltIn.CreateLiveProcessor(id, ppqn) is not { } processor)
             {
                 unknown = stage.Device;
+                stages.Add((LiveSilentProcessor.Instance, EventClass.None));
                 continue;
             }
 
@@ -218,7 +220,7 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         var fixedFrames = spec.Instrument is null && plugins.Count > 0 ? plugins.Min(p => Math.Min(EffectBlockFrames, p.Instance.MaxBlockFrames)) : 0;
-        return new EngineRoute(spec, output, new LiveChain(stages, Capacity), ppqn, engine, meter, [.. plugins], fixedFrames, rate, systemExclusive);
+        return new EngineRoute(spec, output, new LiveChain(stages, Capacity, spec.Junctions.Select(j => new LiveJunction(j.Key, j.Stage))), ppqn, engine, meter, [.. plugins], fixedFrames, rate, systemExclusive);
     }
 
     /// <summary>
@@ -514,7 +516,7 @@ internal sealed class EngineRoute : ILiveEventSource
         {
             // Rebound or unbound (what the old binding queued was not taken), not handed a block, or a release was lost.
             _activeGeneration = generation;
-            _releaseOwed |= _ledger.Any || lostRelease;
+            _releaseOwed |= _ledger.Any || _chain.Notes.Any || lostRelease;
         }
 
         var count = _releaseOwed ? Release(events) : 0;
@@ -530,6 +532,11 @@ internal sealed class EngineRoute : ILiveEventSource
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+        if (_sourceNode?.EventOutput.IsAvailable == false)
+        {
+            _chain.Notes.Clear();
+        }
+
         return Emit(block, events, count);
     }
 
@@ -655,7 +662,7 @@ internal sealed class EngineRoute : ILiveEventSource
                 }
             }
 
-            if (_ledger.Any && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
+            if ((_ledger.Any || _chain.Notes.Any) && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
             {
                 ReleaseExternal(block);
             }
@@ -669,6 +676,10 @@ internal sealed class EngineRoute : ILiveEventSource
         _pending.Clear();
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+        if (_sourceNode?.EventOutput.IsAvailable == false)
+        {
+            _chain.Notes.Clear();
+        }
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.

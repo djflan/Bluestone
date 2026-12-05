@@ -8,6 +8,7 @@ using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Protocol.Exchange;
 using Bluestone.Signal;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Tests.Unit.Application;
 
@@ -19,6 +20,69 @@ namespace Bluestone.Tests.Unit.Application;
 public sealed class LiveSourceRouteTests
 {
     private const int Block = 64;
+
+    [Fact]
+    public void AutonomousOutput_LightsSourceAndDownstream_WithoutLightingTrackInput()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play(playing: false);
+        Assert.True(rig.Source.NotesHeld);
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.SourceId.Value));
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.Input));
+
+        rig.Emitter.Next = [PluginEvent.NoteOff(0, 0, 60)];
+        rig.Play(playing: false);
+        Assert.False(rig.Source.NotesHeld);
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.SourceId.Value));
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+    }
+
+    [Fact]
+    public void ASourceThatStopsRendering_ClearsItsStageInput_EvenWhenTheStageDroppedEveryNote()
+    {
+        var rig = new Rig(stage: BuiltInDevices.CreateEventFilter(Bluestone.Domain.Sequencing.EventClass.Notes));
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play();
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.SourceId.Value));
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+        rig.Play(renderSource: false);
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.SourceId.Value));
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+    }
+
+    [Fact]
+    public void SourceFailure_ClearsTelemetry_EvenWhenItsReleaseLedgerSaturated()
+    {
+        var rig = new Rig();
+        for (var block = 0; block < 10; block++)
+        {
+            rig.Emitter.Next = [.. Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60)];
+            rig.Play();
+        }
+
+        Assert.True(rig.Source.NotesHeld);
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+        rig.Emitter.Fail = true;
+        for (var block = 0; block < 5; block++)
+        {
+            rig.Play();
+        }
+
+        Assert.False(rig.Source.NotesHeld);
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+
+        rig.Emitter.Fail = false;
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 62, 100)];
+        rig.Play();
+        Assert.True(rig.Source.NotesHeld);
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+        rig.Emitter.Next = [PluginEvent.NoteOff(0, 0, 62)];
+        rig.Play();
+        Assert.False(rig.Source.NotesHeld);
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+    }
 
     [Fact]
     public void SampleOffsets_ArriveUnchanged_AtSlowTempo_AndAHighRate()
@@ -37,6 +101,7 @@ public sealed class LiveSourceRouteTests
         var rig = new Rig();
         rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100), PluginEvent.NoteOn(4, 0, 60, 100)];
         rig.Play();
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
         rig.Emitter.Next = [PluginEvent.NoteOff(1, 0, 60), PluginEvent.NoteOff(2, 0, 60), PluginEvent.NoteOff(3, 0, 61)];
 
         var heard = rig.Play();
@@ -71,6 +136,7 @@ public sealed class LiveSourceRouteTests
         // The transport stops (and later jumps); the source still renders, and puts out nothing: nothing is released.
         Assert.Empty(rig.Play(playing: false, songFrame: Block));
         Assert.Empty(rig.Play(playing: false, songFrame: 10 * Block, jumped: true));
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
 
         rig.Emitter.Next = [PluginEvent.NoteOff(3, 0, 60)];
         var off = Assert.Single(rig.Play(playing: false, songFrame: 10 * Block));
@@ -88,6 +154,7 @@ public sealed class LiveSourceRouteTests
 
         Assert.Equal([(PluginEventKind.ControlChange, 64), (PluginEventKind.NoteOff, 60), (PluginEventKind.NoteOff, 60)], released.Select(e => (e.Kind, (int)e.Data1)));
         Assert.Empty(rig.Play(renderSource: false));
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
     }
 
     [Fact]
@@ -107,6 +174,7 @@ public sealed class LiveSourceRouteTests
         var off = Assert.Single(rig.Sink.Blocks[^1]);
         Assert.Equal((PluginEventKind.NoteOff, 60), (off.Kind, (int)off.Data1));
         Assert.Empty(rig.Play());
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
     }
 
     [Fact]
@@ -121,6 +189,14 @@ public sealed class LiveSourceRouteTests
 
         Assert.Equal([(PluginEventKind.ControlChange, 64, 0), (PluginEventKind.NoteOff, 60, 0)], released.Select(e => (e.Kind, (int)e.Data1, (int)e.Data2)));
         Assert.All(released, e => Assert.Equal(2, e.Channel));
+        Assert.False(rig.Source.NotesHeld);
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+
+        rig.Emitter.Fail = false;
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 2, 62, 100)];
+        rig.Play();
+        Assert.True(rig.Source.NotesHeld);
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
     }
 
     [Fact]
@@ -187,21 +263,30 @@ public sealed class LiveSourceRouteTests
 
     private sealed class Rig
     {
-        public Rig(int targetCapacity = 64)
+        public Rig(int targetCapacity = 64, DeviceInstance? stage = null)
         {
-            var sourceId = DeviceId.New();
-            var targetId = DeviceId.New();
+            var sourceId = SourceId;
+            var targetId = TargetId;
             Source = new PluginNode(Emitter, "Source", Block);
             Sink = new Sink(targetCapacity);
             Target = new PluginNode(Sink, "Target", Block);
             var nodes = new Dictionary<DeviceId, PluginNode> { [sourceId] = Source, [targetId] = Target };
             var context = new LiveContext(Project.CreateNew(), DeviceCatalog.BuiltIn, new Dictionary<EndpointId, IMidiOutput>(), _ => null, nodes, null!);
-            Runner = LiveRunner.Create(new LiveRoutePlan(default, [], LiveTargetKind.Software, null, targetId, sourceId), context, new LiveLatencyMeter());
+            Runner = LiveRunner.Create(new LiveRoutePlan(default, stage is null ? [] : [LiveRouteStage.Run(stage)], LiveTargetKind.Software, null, targetId, sourceId)
+            {
+                Junctions = [new LiveJunction(sourceId.Value, 0), new LiveJunction(targetId.Value, stage is null ? 0 : 1)],
+            }, context, new LiveLatencyMeter());
             Source.EventOutput.Add(Runner.SourceListener!);
             Target.LiveSource = Runner;
         }
 
         public Emitter Emitter { get; } = new();
+
+        public DeviceId SourceId { get; } = DeviceId.New();
+
+        public DeviceId TargetId { get; } = DeviceId.New();
+
+        public Guid Input { get; } = Guid.NewGuid();
 
         public Sink Sink { get; }
 

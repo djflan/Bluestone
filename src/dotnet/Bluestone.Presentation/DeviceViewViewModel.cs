@@ -694,8 +694,8 @@ public sealed partial class DeviceViewViewModel : ObservableObject
 
     /// <summary>
     /// Updates this view's signal indicators. A junction's lamp is lit while the song, playing at <paramref name="tick"/>,
-    /// holds notes there (<paramref name="playing"/>, null when stopped), or while live notes are held on the view's track
-    /// (<paramref name="liveHeld"/>) and can reach it. <paramref name="levels"/> reads a junction's audio. Allocates nothing.
+    /// holds notes there (<paramref name="playing"/>, null when stopped), or runtime events hold notes at that junction.
+    /// Track keys (<paramref name="liveHeld"/>) light only the input. <paramref name="levels"/> reads notes and audio.
     /// </summary>
     internal void RefreshSignals(SignalGraphResult? playing, long tick, Func<TrackId, bool> liveHeld, Func<Guid, MeterReading?> levels, long timestamp)
     {
@@ -705,11 +705,13 @@ public sealed partial class DeviceViewViewModel : ObservableObject
         }
 
         var live = Track is { } track && liveHeld(track);
-        Input.Update(live || playing?.NotesAt(Input.Key, tick) == true, levels(Input.Key), timestamp);
+        var input = levels(Input.Key);
+        Input.Update(live || input?.NotesHeld == true || playing?.NotesAt(Input.Key, tick) == true, input, timestamp);
         for (var i = 0; i < Devices.Count; i++)
         {
             var output = Devices[i].Output;
-            output.Update(live || playing?.NotesAt(output.Key, tick) == true, levels(output.Key), timestamp);
+            var reading = levels(output.Key);
+            output.Update(reading?.NotesHeld == true || playing?.NotesAt(output.Key, tick) == true, reading, timestamp);
         }
     }
 
