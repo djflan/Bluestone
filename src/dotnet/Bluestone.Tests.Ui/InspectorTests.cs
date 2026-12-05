@@ -203,7 +203,8 @@ public sealed class InspectorTests
             worker.Kill();
         }
 
-        await AppUnderTest.WaitUntilAsync(() => Played() == 60, "the plan to fall back to the untransposed note");
+        // A failed event source goes silent rather than passing its input on (ADR 0056).
+        await AppUnderTest.WaitUntilAsync(() => Played() is null, "the plan to go silent while the effect is down");
         Assert.Contains(app.Playback.Routing!.Graph.Diagnostics, d => d.Device == device.Id && d.Code == SignalDiagnosticCode.NotProcessedHere);
         Assert.Equal("Crashed", strip.Status);
 
