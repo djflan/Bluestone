@@ -1669,15 +1669,19 @@ public partial class MainWindow : Window
             return;
         }
 
-        // The window clock is shared with the activation snapshot; keep each observation strictly after the last one.
-        var now = CurrentClockTime();
+        _ = keyboard.ObserveCapsLock(state, StrictlyAfterLastCaps(CurrentClockTime()), CapsLockObservationKind.Event);
+    }
+
+    // Polling and the activation snapshot share one clock; keep each observation strictly after the last one.
+    private uint StrictlyAfterLastCaps(uint now)
+    {
         if (_lastCapsTimestamp is { } last && unchecked((int)(now - last)) <= 0)
         {
             now = unchecked(last + 1);
         }
 
         _lastCapsTimestamp = now;
-        _ = keyboard.ObserveCapsLock(state, now, CapsLockObservationKind.Event);
+        return now;
     }
 
     private void ObserveCapsLock(CapsLockObservationKind kind = CapsLockObservationKind.Snapshot, bool keyRelease = false)
@@ -1693,8 +1697,8 @@ public partial class MainWindow : Window
         {
             if (CapsLockReader() is { } state)
             {
-                _lastCapsTimestamp = request.Timestamp;
-                _ = keyboard.ObserveCapsLock(state, request.Timestamp, request.Kind);
+                var timestamp = PollCapsLock ? StrictlyAfterLastCaps(request.Timestamp) : request.Timestamp;
+                _ = keyboard.ObserveCapsLock(state, timestamp, request.Kind);
             }
             return;
         }

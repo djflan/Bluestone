@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Plugins;
 using Bluestone.Application.Sessions;
@@ -725,5 +726,41 @@ public sealed class EditorKeyForwardingTests
             Assert.Equal(caps, keyboard.IsEnabled);
             Assert.Equal(KeyboardTimelineResult.Applied, keyboard.TimelineStatus);
         }
+    });
+
+    [Fact]
+    public Task PolledCapsLock_ThenASnapshotInTheSameClockTick_DoesNotLatchAnAmbiguousTimestamp() => HeadlessApp.RunAsync(async () =>
+    {
+        using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(provider);
+        var caps = false;
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => 1000, pollCapsLock: true, isActive: () => true);
+
+        caps = true;
+        app.Window.PollCapsLockState();
+        app.Window.KeyRelease(Key.CapsLock, RawInputModifiers.None, PhysicalKey.CapsLock, null);
+        Assert.True(keyboard.IsEnabled);
+        Assert.Equal(KeyboardTimelineResult.Applied, keyboard.TimelineStatus);
+    });
+
+    [Fact]
+    public Task PolledCapsLock_RunsFromTheFrameTimer() => HeadlessApp.RunAsync(async () =>
+    {
+        using var provider = new ComputerKeyboardProvider(SystemMonotonicClock.Instance);
+        var keyboard = new ComputerKeyboardViewModel(provider);
+        var caps = false;
+        uint time = 0;
+        await using var app = await AppUnderTest.OpenAsync(
+            keyboard: keyboard, capsLockReader: () => caps, inputTimestampReader: () => ++time, pollCapsLock: true, isActive: () => true);
+
+        caps = true;
+        for (var i = 0; i < 100 && !keyboard.IsEnabled; i++)
+        {
+            await Task.Delay(50);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Assert.True(keyboard.IsEnabled);
     });
 }
