@@ -42,7 +42,7 @@ public enum StageKind
     /// </summary>
     Instrument,
 
-    /// <summary>Changes no events here: bypassed, audio only, not installed, or an event plugin nothing can run.</summary>
+    /// <summary>Changes no events here: bypassed, audio only, or not installed.</summary>
     Transparent,
 
     /// <summary>
@@ -57,6 +57,12 @@ public enum StageKind
     /// only while it runs, so nothing continues in the plan after it.
     /// </summary>
     RunTime,
+
+    /// <summary>
+    /// A plugin MIDI effect nothing can run here (no worker, or no renderer): its output replaces its input (ADR 0056), so
+    /// the classes it handles go nowhere until it runs; only bypassing it passes them on.
+    /// </summary>
+    Silent,
 }
 
 /// <summary>
@@ -97,9 +103,15 @@ public sealed class ChainRunner
         _tempo = tempo ?? TempoMap.Constant(ppqn, Tempo.Default);
         var stages = new Stage[chain.Devices.Length];
         var diagnostics = ImmutableArray.CreateBuilder<SignalDiagnostic>();
+        var afterRunTime = false;
         for (var i = 0; i < stages.Length; i++)
         {
-            stages[i] = CreateStage(chain.Devices[i], catalog, ppqn, diagnostics);
+            var stage = CreateStage(chain.Devices[i], catalog, ppqn, diagnostics);
+
+            // After a run-time source, the chain's events are what it puts out while it runs (ADR 0056): the live route
+            // from it runs the effects that follow, so the plan does not work their output out too.
+            stages[i] = afterRunTime && stage.Kind == StageKind.OutOfProcess ? stage with { FedAtRunTime = true } : stage;
+            afterRunTime |= stage.Kind == StageKind.RunTime && !stage.Device.IsBypassed;
         }
 
         _stages = stages;
@@ -193,7 +205,11 @@ public sealed class ChainRunner
             else
             {
                 _produced.Clear();
-                if (stage.Kind == StageKind.OutOfProcess)
+                if (stage.Kind == StageKind.Silent || stage.FedAtRunTime)
+                {
+                    // Puts out nothing of what it handles here; what goes around it still does.
+                }
+                else if (stage.Kind == StageKind.OutOfProcess)
                 {
                     // A failed device puts out nothing of what it handles (ADR 0056): what goes around it still does.
                     RunOutOfProcess(stage, block, changes);
@@ -395,6 +411,16 @@ public sealed class ChainRunner
             return new Stage(device, StageKind.OutOfProcess, definition.Handles, definition.PassesThrough, null, renderer, definition);
         }
 
+        if (consumesEvents && definition.Origin == DeviceOrigin.Plugin && definition.Produces.HasFlag(SignalKinds.Events))
+        {
+            if (!device.IsBypassed)
+            {
+                diagnostics.Add(new SignalDiagnostic(SignalDiagnosticCode.NotProcessedHere, $"{device.DisplayName} is not running in a plugin worker, so plan compilation cannot use it; the events it handles go nowhere until it runs.") { Device = device.Id });
+            }
+
+            return new Stage(device, StageKind.Silent, definition.Handles, definition.PassesThrough, null, null, definition);
+        }
+
         if (consumesEvents && !device.IsBypassed)
         {
             var message = definition.Origin == DeviceOrigin.Plugin
@@ -410,5 +436,8 @@ public sealed class ChainRunner
     {
         /// <summary>The device has an event input: the runner adds what it receives to what it puts out.</summary>
         public bool Receives { get; init; }
+
+        /// <summary>An out-of-process device after a run-time source: the live route from the source runs it, not the plan.</summary>
+        public bool FedAtRunTime { get; init; }
     }
 }

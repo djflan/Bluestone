@@ -346,8 +346,9 @@ public sealed class AudioPlayback : IAudioPlayback
             var directory = _session.FilePath is { } path ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;
             graph.Monitored = _wanted?.LowLatencyMonitoring == true ? _playback.Live.MonitoredInstruments : [];
             var result = graph.Build(_session.Project, routing.Graph, _playback.Devices, directory);
-            engine.Publish(result.Graph);
+            // Live routes bind to the new graph's nodes before it renders, so its first block already plays them.
             _playback.Live.UseInstruments(graph.PluginNodes, node => result.Graph.DelayToMasterOf(node) ?? 0);
+            engine.Publish(result.Graph);
             var changed = !result.Problems.SequenceEqual(GraphProblems);
             GraphProblems = result.Problems;
             if (changed)

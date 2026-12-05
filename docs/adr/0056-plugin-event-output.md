@@ -19,9 +19,10 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
 ## Decision
 
 - **Capability.** `InstanceCreated.ProducesEvents` (plugin protocol 9) reports the output. `PluginDeviceHost` remembers
-  it per definition, as it does a plugin's parameter list, and refines the definition (`DefinitionOf` gains the flag);
-  the catalog version changes and the plan recompiles. Before any instance has reported, the kind's default applies.
-  Nothing is persisted.
+  it per definition, as it does a plugin's parameter list, and refines the definition (`DefinitionOf` gains the flag)
+  every time an instance reaches Running: first start, restart, or recovery. A change bumps the catalog version and
+  makes `ShapesThePlan` true for the device, so the app takes the catalog again and recompiles the plan, the live
+  routes, and the audio graph. Before any instance has reported, the kind's default applies. Nothing is persisted.
 - **The definition is the matrix** (no new abstraction). A plugin whose output replaces events has
   `Produces |= Events`, `Handles = EventClass.Transmitted`, and `EventThru = None`:
 
@@ -45,23 +46,52 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
     input as source, so built-in devices, plugin MIDI effects, forced channels, other tracks, racks, and external
     instruments all work after it, in playback and live alike. The same instance answers both arrangement and live
     input, as it is heard.
-  - Into a plugin node, delivery is in the same block: the graph gets an event edge (`ConnectEvents`), which orders the
-    source first and carries its latency into delay compensation but no audio, and a node feeding routes runs at
-    pipeline depth 1. If measurement shows the serial round trips do not fit the callback, the edge delays one block
-    instead (compensated). To an external output, delivery is the next pump of the MIDI thread (at least one block).
+  - Into a plugin node, delivery is in the same block, every class (system exclusive up to the exchange's bound) at its
+    own frame: the graph gets an event edge (`ConnectEvents`), which orders the source first and carries its latency,
+    plus the latency of plugin MIDI effects on the route, into delay compensation but no audio. The source runs at
+    pipeline depth 1 only when it feeds a plugin instrument; in process the instance's depth is changed to match
+    (`PluginInstance.RequestPipelineDepth`), and plugin MIDI effects on live routes run at depth 1 as the engine runs
+    them. If measurement shows the serial round trips do not fit the callback, the edge delays one block instead
+    (compensated); switching that delay hands the held block on with the context it was made in, so no note-off is lost.
+  - To an external output, delivery is the next pump of the MIDI thread (at least one block), at the start of the pumped
+    block: sample offsets are lost there, and system exclusive is not sent to an output from a source route. Both are
+    known limitations.
+  - Channel filters and remaps on the connections a route follows are applied as `SignalGraph` maps them (engine
+    protocol 15 carries the table); connections the validator rejects are not followed.
+  - **The source owns its note-offs.** A transport stop or jump does not force releases on a route whose source still
+    renders; the source's schedule relocates and sends them. The route releases what it sounded only when the source did
+    not render the block, failed, was removed or replaced (rebinding discards events queued by the old binding), or went
+    quiet past a heartbeat toward an external output. Releases cover pedals (CC 64) as well as notes, counted per key,
+    and are never dropped: a full queue drops note-ons before note-offs and keeps a release owed until it is delivered.
+  - Routes bind to a new graph's nodes before it is published, every plugin node whether or not its audio reaches the
+    master, so the first block of a new graph already plays them.
+  - An event edge that would close a loop (the target's audio reaches the source) is refused with a graph problem, in
+    both planners; nothing is sent on it rather than a block late.
   - A source that cannot deliver puts out nothing and releases the notes it put out. It does not pass its input on.
+  - A plugin MIDI effect serves one source route at a time. A route or destination left out because its effect is
+    claimed by another is reported (`LiveInput.RouteProblems`), and only routes that can play claim effects. Sharing one
+    effect between several routes is backlogged.
+- **Fail silent.** A plugin whose output replaces its input (a MIDI effect, or one known to produce events) that cannot
+  run, because it has no instance, no renderer, or a block it cannot take, puts out nothing of what it handles and
+  releases what it sounded: `StageKind.Silent` at plan time, a silent stage on live routes in process and in the engine.
+  Only an explicit bypass passes input on.
+- **After a run-time source in the plan,** out-of-process stages on that branch are not rendered at plan time
+  (`Stage.FedAtRunTime`), since the live route already runs them; connection inputs merged later are kept. Run-time
+  plugin stages on routes are given the song's transport (position, tempo, playing), not a clock of their own.
 - **Rejected: rendering instruments at plan time like MIDI effects.** It loads a second instance at every compile,
   cannot render output that depends on audio or a sidechain, and diverges from the heard instance for plugins that
   randomize or humanize.
 - **Bypass** is pure pass-through everywhere: `ChainRunner` and `SignalPresence` skip the device, the audio graph adds no
   node, and route planning goes past it, so no route starts there and the routes it fed are released.
-- **Presence.** After a plugin that produces events, `SignalPresence.Through` holds the transmitted classes it handles
-  (it may make events from nothing), so event connections from its junction validate.
+- **Presence.** After a plugin that produces events, `SignalPresence.Through` holds only the transmitted classes it
+  handles, since its output replaces what it was given (it may make events from nothing), so event connections from its
+  junction validate.
 
 ## Consequences
 
 - Engine protocol 15: `SetRoute` names its source (a track's input or a device's output), plugin route stages carry the
-  classes they handle (the engine hard-codes notes today), and graph descriptions gain `ConnectEvents`.
+  classes they handle (the engine hard-codes notes today) and their channel maps, and graph descriptions gain
+  `ConnectEvents` with its delay in frames (graph image version 7).
 - Events after a run-time source exist only while playing: playback note lamps after it are dark (live lamps remain),
   and offline renders must drive its routes from the audio context.
 - A plugin's first instantiation can change its definition and the routes after it once.

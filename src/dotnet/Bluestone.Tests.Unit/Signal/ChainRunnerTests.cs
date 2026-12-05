@@ -74,7 +74,7 @@ public sealed class ChainRunnerTests
     }
 
     [Fact]
-    public void APluginMidiEffect_IsNotRunInProcess_ItsEventsPassThrough_AndThatIsReported()
+    public void APluginMidiEffect_NothingCanRun_PutsOutNothingOfWhatItHandles_AndThatIsReported()
     {
         var plugin = Instance(PluginArp);
         var events = Keyed(0, Note(0), Note(10, 64));
@@ -83,8 +83,13 @@ public sealed class ChainRunnerTests
         var output = new SignalBuffer();
         runner.Run(SignalBlock.Everything, events, output);
 
-        Assert.Equal(events, output.Events.ToArray());
-        Assert.Equal(StageKind.Transparent, runner.KindOf(plugin.Id));
+        // Its output replaces its input (ADR 0056): only bypassing it would pass the notes on.
+        Assert.Empty(output.Events.ToArray());
+        Assert.Equal(StageKind.Silent, runner.KindOf(plugin.Id));
+        var bypassed = new ChainRunner(Chain(plugin with { IsBypassed = true }), Catalog, Resolution);
+        var through = new SignalBuffer();
+        bypassed.Run(SignalBlock.Everything, events, through);
+        Assert.Equal(events, through.Events.ToArray());
         var diagnostic = Assert.Single(runner.Diagnostics);
         Assert.Equal(SignalDiagnosticCode.NotProcessedHere, diagnostic.Code);
         Assert.Contains("plugin worker", diagnostic.Message, StringComparison.Ordinal);
@@ -269,6 +274,23 @@ public sealed class ChainRunnerTests
         Assert.Empty(observer.Instruments[after.Id]);
         Assert.Equal(0, output.Count);
         Assert.Empty(runner.Diagnostics);
+    }
+
+    [Fact]
+    public void AnOutOfProcessEffect_AfterARunTimeSource_IsNotRenderedAtPlanTime()
+    {
+        // The live route from the source runs the effect on what the source puts out; the plan working out the effect's
+        // own output too (an arpeggiator's steps, say) would play it twice.
+        var source = Instance(EventSynth);
+        var effect = Instance(PluginArp);
+        var renderer = new ShiftingRenderer(semitones: 5);
+        var runner = new ChainRunner(Chain(source, effect), Catalog.With(EventSynth).WithRenderer(renderer), Resolution);
+        var output = new SignalBuffer();
+
+        runner.Run(SignalBlock.Everything, Keyed(0, Note(0)), output);
+
+        Assert.Null(renderer.LastBlock);
+        Assert.Equal(0, output.Count);
     }
 
     [Fact]

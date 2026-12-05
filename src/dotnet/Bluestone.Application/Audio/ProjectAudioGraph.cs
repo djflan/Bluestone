@@ -642,15 +642,21 @@ public sealed class ProjectAudioGraph : IDisposable
         {
             foreach (var (device, source) in _pluginNodes)
             {
-                foreach (var plan in LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null))
+                foreach (var plan in LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null, _problems))
                 {
                     if (plan.Target == LiveTargetKind.Software && plan.Instrument is { } instrument && _pluginNodes.TryGetValue(instrument, out var target))
                     {
-                        _builder.ConnectEvents(source, target);
+                        // The plugin MIDI effects on the way (run at depth 1) add their own latency.
+                        var delay = plan.PluginStages.Sum(stage => owner._instances(stage) is { } effect ? effect.PluginLatencyFrames : 0);
+                        _builder.ConnectEvents(source, target, delay);
                     }
                 }
             }
         }
+
+        // Whether a run-time source's output is played by a plugin instrument (ADR 0056): only then is it run at depth 1.
+        private bool FeedsAnInstrument(DeviceId device) =>
+            LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null).Any(p => p.Target == LiveTargetKind.Software && p.Instrument is { } i && owner._instances(i) is not null);
 
         private DescribedNode? NodeOf(DeviceInstance device)
         {
@@ -677,7 +683,7 @@ public sealed class ProjectAudioGraph : IDisposable
             var schedule = Schedule(feed?.Events ?? [], parameters?.Changes ?? [], project.Sequence.TempoMap, owner._sampleRate);
             var request = instance.Request;
             // Played live, or a run-time source whose output is played in the same block (ADR 0056): no pipelining.
-            var depth = _livePlayed.Contains(device.Id) || LiveRoutePlan.IsRunTimeSource(device, devices) ? 1 : instance.PipelineDepth;
+            var depth = _livePlayed.Contains(device.Id) || FeedsAnInstrument(device.Id) ? 1 : instance.PipelineDepth;
             var link = new DescribedPluginLink(
                 instance.ExchangeShape,
                 depth,

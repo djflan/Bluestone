@@ -62,7 +62,7 @@ public sealed class PluginInstance : IPluginProcessor
         CollectWait = collectWait;
         ExchangeShape = new ExchangeOptions(request.MaxBlockFrames, request.InputChannels, request.OutputChannels, slotCount, request.EventCapacity, request.ParameterChangeCapacity, request.SidechainChannels);
         _lastSnapshot = request.RestoreFrom;
-        _pipeline = new PluginBlockPipeline(request.MaxBlockFrames, request.InputChannels, request.ParameterChangeCapacity, pipelineDepth, collectWait, request.FailurePolicy == FailurePolicy.BypassInput);
+        _pipeline = new PluginBlockPipeline(request.MaxBlockFrames, request.InputChannels, request.ParameterChangeCapacity, pipelineDepth, collectWait, request.FailurePolicy == FailurePolicy.BypassInput, slotCount);
         _restartPolicy = request.RestartPolicy;
         Guard = new RestartGuard(request.RestartPolicy);
         Hosting = request.Hosting;
@@ -151,10 +151,20 @@ public sealed class PluginInstance : IPluginProcessor
     /// </summary>
     public bool PluginProducesEvents { get; private set; }
 
+    /// <summary>The depth the host was configured with: what the instance plays at unless asked otherwise.</summary>
     public int PipelineDepth { get; }
 
+    /// <summary>The depth it plays at now (<see cref="RequestPipelineDepth"/>).</summary>
+    public int CurrentPipelineDepth => _pipeline.PipelineDepth;
+
     /// <summary>Total latency to compensate: plugin latency plus (depth - 1) blocks of <see cref="PluginInstanceRequest.MaxBlockFrames"/>.</summary>
-    public int ReportedLatencyFrames => PipelineLatency.ReportedLatencyFrames(PluginLatencyFrames, PipelineDepth, Request.MaxBlockFrames);
+    public int ReportedLatencyFrames => PipelineLatency.ReportedLatencyFrames(PluginLatencyFrames, CurrentPipelineDepth, Request.MaxBlockFrames);
+
+    /// <summary>
+    /// Plays at <paramref name="depth"/> (1 to the slot count) from the next block: the graph asks for depth 1 when what the
+    /// instance puts out is played in the same block (a live-played instrument, a run-time event source, ADR 0056). Any thread.
+    /// </summary>
+    public void RequestPipelineDepth(int depth) => _pipeline.SetPipelineDepth(depth);
 
     /// <summary>The last state captured from the live plugin (or the snapshot it was created from). Recovery restores this.</summary>
     public PluginStateSnapshot? LastSnapshot => _lastSnapshot;

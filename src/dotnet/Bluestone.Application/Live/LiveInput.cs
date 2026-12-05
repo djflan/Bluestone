@@ -106,6 +106,12 @@ public sealed class LiveInput : IDisposable
     public LiveLatencyMeter Latency { get; } = new();
 
     /// <summary>Raised (on the posting thread) whenever input goes to a plugin instrument: live monitoring is active.</summary>
+    /// <summary>
+    /// Routes from run-time sources left out at the last rebuild, and why (ADR 0056): one plugin effect runs for one route
+    /// only. Any thread.
+    /// </summary>
+    public ImmutableArray<string> RouteProblems { get; private set; } = [];
+
     public event EventHandler? SoftwareInput;
 
     /// <summary>Raised when the plugin instrument the monitored track plays changes.</summary>
@@ -524,6 +530,7 @@ public sealed class LiveInput : IDisposable
         // then in the order the tracks' routes were first made, so an effect a track no longer reaches is free for the next
         // one at once.
         var claimed = new HashSet<DeviceId>();
+        var problems = new List<string>();
         var sourceReplacements = new List<(DeviceId Source, LiveRunner[] Next)>();
         var sources = project.Chains.SelectMany(c => c.Devices).Where(d => LiveRoutePlan.IsRunTimeSource(d, _devices)).Select(d => d.Id).ToList();
         foreach (var source in _sources.Keys.Where(s => !sources.Contains(s)).ToList())
@@ -534,9 +541,23 @@ public sealed class LiveInput : IDisposable
         foreach (var source in sources)
         {
             var current = _sources.GetValueOrDefault(source) ?? [];
-            var plans = LiveRoutePlan.FindFrom(project, source, _devices, _endpoints).Where(p => !p.PluginStages.Any(claimed.Contains)).ToList();
-            claimed.UnionWith(plans.SelectMany(p => p.PluginStages));
+            var plans = new List<LiveRoutePlan>();
+            foreach (var plan in LiveRoutePlan.FindFrom(project, source, _devices, _endpoints, problems))
+            {
+                var shared = plan.PluginStages.Where(claimed.Contains).ToList();
+                if (shared.Count > 0)
+                {
+                    problems.Add(LiveRoutePlan.Unshared(project, plan, shared[0]));
+                }
+                else
+                {
+                    plans.Add(plan);
+                }
+            }
+
+            // Only a route that can play claims its plugin effects: one that cannot leaves them to routes that can.
             LiveRunner[] fresh = [.. plans.Select(Create)];
+            claimed.UnionWith(fresh.Where(r => r.CanPlay).SelectMany(r => r.Plan.PluginStages));
             var next = fresh.Select(f => current.FirstOrDefault(c => c.Plan.IsSameAs(f.Plan) && SameBinding(c, f)) ?? f).ToArray();
             if (next.Length != current.Length || next.Zip(current).Any(p => !ReferenceEquals(p.First, p.Second)))
             {
@@ -615,6 +636,7 @@ public sealed class LiveInput : IDisposable
             _runners[track] = next;
         }
 
+        RouteProblems = [.. problems.Distinct()];
         if (_monitored is { } monitored)
         {
             RunnersFor(monitored);
@@ -670,16 +692,22 @@ public sealed class LiveInput : IDisposable
         }
 
         // A route from a run-time source listens once it plays (ADR 0056).
-        if (!runner.IsRemote && runner.SourceNode is { } source)
+        if (!runner.IsRemote && runner.SourceNode is { } source && runner.SourceListener is { } listener)
         {
-            source.EventOutput.Add(runner);
+            source.EventOutput.Add(listener);
         }
     }
 
     // The audio thread releases what a node's runner sounds when it leaves the set; others release here and now.
     private void Retire(LiveRunner runner)
     {
-        runner.SourceNode?.EventOutput.Remove(runner);
+        // What the source queued for it is never played; the release that follows ends what it sounds.
+        if (runner.SourceListener is { } listener)
+        {
+            runner.SourceNode?.EventOutput.Remove(listener);
+        }
+
+        runner.Detach();
         if (runner.Node is { } node)
         {
             if (_players.TryGetValue(node, out var players))

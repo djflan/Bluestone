@@ -91,6 +91,7 @@ public sealed class AudioGraphEventEdgeTests
         Render(graph);
 
         Assert.Equal(["a", "b"], order);
+        Assert.Equal([(b, a)], builder.LoopingEventEdges());
     }
 
     private static void Render(AudioGraph graph)

@@ -11,6 +11,7 @@ using Bluestone.Midi.Wire;
 using Bluestone.Playback;
 using Bluestone.Plugins;
 using Bluestone.Signal;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Application.Engine;
 
@@ -598,11 +599,13 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
     /// <summary>A live route the engine runs, as Bluestone planned it, with the plugin effects it watches.</summary>
     private sealed class RemoteRoute(EnginePlayback owner, LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins, Func<DeviceInstance, EventClass>? handles)
     {
+        private static readonly ImmutableArray<int> Silent = [.. Enumerable.Repeat(-1, RouteStageSpec.MapLength)];
         private readonly List<PluginInstance> _watched = [];
 
         public int Id { get; set; }
 
-        // The route as the engine runs it. A plugin effect with no instance runs nowhere and is left out (it passes events through).
+        // The route as the engine runs it. A plugin effect with no instance runs nowhere: its output replaces its input
+        // (ADR 0056), so nothing it handles passes it (a map that drops every channel stands in for it).
         public SetRoute Spec()
         {
             var stages = new List<RouteStageSpec>();
@@ -612,6 +615,10 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                 {
                     stages.Add(new RouteStageSpec(string.Empty, channel.Index, []));
                 }
+                else if (stage.Mapping is { } mapping)
+                {
+                    stages.Add(new RouteStageSpec(string.Empty, -1, [], Map: [.. LiveMappingProcessor.Table(mapping)]));
+                }
                 else if (stage.Device is { } device && DeviceCatalog.BuiltIn.HasLiveProcessor(device.Definition.Id))
                 {
                     stages.Add(new RouteStageSpec(device.Definition.Id.Value, -1, [.. (DeviceCatalog.BuiltIn.Find(device.Definition.Id)?.Parameters ?? [])
@@ -620,6 +627,10 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                 else if (stage.Device is { } effect && plugins(effect.Id) is { } instance)
                 {
                     stages.Add(new RouteStageSpec(string.Empty, -1, [], Effect(effect, instance), (int)(handles?.Invoke(effect) ?? EventClass.Transmitted)));
+                }
+                else if (stage.Device is not null)
+                {
+                    stages.Add(new RouteStageSpec(string.Empty, -1, [], Map: Silent));
                 }
             }
 

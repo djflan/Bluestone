@@ -58,6 +58,55 @@ public sealed class EnginePluginEventOutputTests
         Assert.True(mono[(KeyFrame + (18 * Block))..].All(s => Math.Abs(s) < 0.001f), "the octave-up note ends with Echo's");
     }
 
+    [Fact]
+    public async Task WhenEchosWorkerFailsInTheEngine_TheSineFallsSilent_AndNothingHangs()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await Rig.StartAsync(host);
+        var held = Mono(await rig.Audio.RenderForTestAsync(rig.File(), 12 * Block, Block, Ct, [new TestNote(rig.Lead.Value, KeyFrame, 0, 0x90, 69, 127)]));
+        Assert.True(Peak(held, 10 * Block, 12 * Block) > 0.05f, "the octave-up note sounds while the key is down");
+
+        var echo = rig.Devices.InstanceOf(rig.Echo.Id)!;
+        KillProcess(echo.WorkerProcessId!.Value);
+        await WaitForStateAsync(echo, Bluestone.Plugins.PluginInstanceState.Unavailable);
+        var after = Mono(await rig.Audio.RenderForTestAsync(rig.File(), 12 * Block, Block, Ct));
+
+        // The key is still down, but Echo is gone: what it sounded is released, and its input does not pass in its place.
+        Assert.True(Peak(after, 4 * Block, 12 * Block) < 0.001f, "the note Echo put out is released when it fails");
+    }
+
+    [Fact]
+    public async Task BypassingEchoInTheEngine_WhileItsNoteSounds_LeavesNothingHanging_AndThenPassesKeysThrough()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await Rig.StartAsync(host);
+        var held = Mono(await rig.Audio.RenderForTestAsync(rig.File(), 12 * Block, Block, Ct, [new TestNote(rig.Lead.Value, KeyFrame, 0, 0x90, 69, 127)]));
+        Assert.True(Peak(held, 10 * Block, 12 * Block) > 0.05f, "the octave-up note sounds while the key is down");
+
+        await rig.SetEchoBypassedAsync(true);
+        var after = Mono(await rig.Audio.RenderForTestAsync(rig.File(), 12 * Block, Block, Ct));
+        Assert.True(Peak(after, 4 * Block, 12 * Block) < 0.001f, "the note Echo put out is released when it is bypassed");
+
+        // Bypassed, Echo passes the key on as it is: A4 (440 Hz), about 14 upward zero crossings in 32 ms.
+        var through = Mono(await rig.Audio.RenderForTestAsync(rig.File(), 16 * Block, Block, Ct, [new TestNote(rig.Lead.Value, KeyFrame, 0, 0x90, 69, 127)]));
+        Assert.InRange(Crossings(through, KeyFrame + (4 * Block), KeyFrame + (10 * Block)), 12, 16);
+    }
+
+    private static float[] Mono(float[] interleaved) => [.. interleaved.Where((_, i) => i % 2 == 0)];
+
+    private static float Peak(float[] mono, int from, int to) => mono[from..to].Select(Math.Abs).Max();
+
+    private static int Crossings(float[] mono, int from, int to)
+    {
+        var crossings = 0;
+        for (var i = from; i < to; i++)
+        {
+            crossings += mono[i - 1] < 0 && mono[i] >= 0 ? 1 : 0;
+        }
+
+        return crossings;
+    }
+
     private sealed class Rig : IAsyncDisposable
     {
         private readonly string _files;
@@ -131,6 +180,18 @@ public sealed class EnginePluginEventOutputTests
             rig.Controller.Live.Prepare(rig.Lead);
             Assert.True(rig.Controller.Live.RunnerOf(rig.Lead)!.IsRemote);
             return rig;
+        }
+
+        public async Task SetEchoBypassedAsync(bool bypassed)
+        {
+            var project = Session.Project;
+            var chain = project.ChainOf(Lead)!;
+            Session.Execute(new ProjectCommand("Bypass", _ => project.WithChain(chain with { Devices = [.. chain.Devices.Select(d => d.Id == Echo.Id ? d with { IsBypassed = bypassed } : d)] })));
+            await Controller.RefreshAsync(Ct);
+            Audio.Rebuild();
+            var described = Audio.DescribedGraph;
+            await WaitUntilAsync(() => Audio.PlayingGraph >= described, Patience, $"the engine to play graph {described}");
+            Controller.Live.Prepare(Lead);
         }
 
         public string File() => Path.Combine(_files, $"render-{Interlocked.Increment(ref _renders)}.f32");

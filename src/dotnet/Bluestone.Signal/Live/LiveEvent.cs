@@ -14,6 +14,12 @@ public enum LiveEventKind : byte
 
     /// <summary>A 14-bit bend: <see cref="LiveEvent.Data1"/> is the low seven bits, <see cref="LiveEvent.Data2"/> the high.</summary>
     PitchBend,
+
+    /// <summary>
+    /// A system exclusive message (F0 to F7) in <see cref="LiveEvent.Payload"/>. Only a run-time source's output (ADR 0056)
+    /// carries one, through the stages of a route into a plugin instrument.
+    /// </summary>
+    SystemExclusive,
 }
 
 /// <summary>
@@ -30,6 +36,23 @@ public readonly record struct LiveEvent(long Tick, LiveEventKind Kind, byte Chan
     /// <summary>Channels times note numbers: the size of a table keyed by <see cref="NoteSlot"/>.</summary>
     public const int NoteSlots = 16 * 128;
 
+    // The frame inside the audio block the event came from, plus one (0: none).
+    private readonly int _frame;
+
+    /// <summary>
+    /// The sample frame inside the audio block it came from, when it came from one (a run-time source's output, ADR 0056),
+    /// so it reaches a plugin at that exact frame however coarse the live clock's ticks are at the tempo. Null otherwise.
+    /// <see cref="At"/> clears it.
+    /// </summary>
+    public int? Frame
+    {
+        get => _frame > 0 ? _frame - 1 : null;
+        init => _frame = value is { } frame ? Math.Max(0, frame) + 1 : 0;
+    }
+
+    /// <summary>A system exclusive message's bytes (F0 to F7); empty for channel messages.</summary>
+    public ReadOnlyMemory<byte> Payload { get; init; }
+
     public bool IsNoteOn => Kind == LiveEventKind.NoteOn;
 
     public bool IsNoteOff => Kind == LiveEventKind.NoteOff;
@@ -42,6 +65,7 @@ public readonly record struct LiveEvent(long Tick, LiveEventKind Kind, byte Chan
     {
         LiveEventKind.NoteOff or LiveEventKind.NoteOn or LiveEventKind.PolyPressure => EventClass.Notes,
         LiveEventKind.ProgramChange => EventClass.Programs,
+        LiveEventKind.SystemExclusive => EventClass.SystemExclusive,
         _ => EventClass.Controllers,
     };
 
@@ -54,8 +78,9 @@ public readonly record struct LiveEvent(long Tick, LiveEventKind Kind, byte Chan
         LiveEventKind.ControlChange => 0xB0,
         LiveEventKind.ProgramChange => 0xC0,
         LiveEventKind.ChannelPressure => 0xD0,
+        LiveEventKind.SystemExclusive => 0xF0,
         _ => 0xE0,
-    } | Channel);
+    } | (Kind == LiveEventKind.SystemExclusive ? 0 : Channel));
 
     public static LiveEvent NoteOn(long tick, int channel, int note, int velocity) =>
         velocity == 0 ? NoteOff(tick, channel, note) : new(tick, LiveEventKind.NoteOn, (byte)channel, (byte)note, (byte)velocity);
@@ -88,7 +113,11 @@ public readonly record struct LiveEvent(long Tick, LiveEventKind Kind, byte Chan
         return true;
     }
 
-    public LiveEvent At(long tick) => this with { Tick = tick };
+    /// <summary>The event at another tick (and no longer at a frame of the block it came from).</summary>
+    public LiveEvent At(long tick) => this with { Tick = tick, Frame = null };
+
+    /// <summary>The same event at the frame it came from in its audio block (ADR 0056).</summary>
+    public LiveEvent AtFrame(int frame) => this with { Frame = frame };
 }
 
 /// <summary>

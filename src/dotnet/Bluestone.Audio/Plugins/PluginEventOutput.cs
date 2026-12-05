@@ -21,6 +21,7 @@ public sealed class PluginEventOutput
     private readonly PluginEvent[] _held;
     private IPluginEventListener[] _listeners = [];
     private int _heldCount;
+    private AudioRenderContext _heldContext;
     private int _delayBlocks;
 
     /// <param name="capacity">The most events one block holds.</param>
@@ -65,13 +66,29 @@ public sealed class PluginEventOutput
         }
     }
 
-    /// <summary>Hands a block's events to every listener. Audio thread.</summary>
+    /// <summary>
+    /// Hands a block's events to every listener. Audio thread. With a delay, the block held from before goes out first,
+    /// with the context it was put out in; when the delay is switched off, what is still held goes out before this block's
+    /// events, so nothing (a note-off above all) is lost on the switch.
+    /// </summary>
     public void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events)
     {
         var listeners = Volatile.Read(ref _listeners);
-        if (Volatile.Read(ref _delayBlocks) == 0)
+        var delayed = Volatile.Read(ref _delayBlocks) != 0;
+        if (delayed || _heldCount > 0)
         {
+            var held = _held.AsSpan(0, _heldCount);
+            var heldContext = _heldContext.Frames > 0 ? _heldContext : context;
+            foreach (var listener in listeners)
+            {
+                listener.Receive(heldContext, held);
+            }
+
             _heldCount = 0;
+        }
+
+        if (!delayed)
+        {
             foreach (var listener in listeners)
             {
                 listener.Receive(context, events);
@@ -80,12 +97,8 @@ public sealed class PluginEventOutput
             return;
         }
 
-        foreach (var listener in listeners)
-        {
-            listener.Receive(context, _held.AsSpan(0, _heldCount));
-        }
-
         _heldCount = Math.Min(events.Length, _held.Length);
+        _heldContext = context;
         events[.._heldCount].CopyTo(_held);
     }
 }

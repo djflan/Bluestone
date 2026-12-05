@@ -52,6 +52,17 @@ public sealed class SignalFlowTests
     }
 
     [Fact]
+    public void AfterAPluginThatPutsOutEvents_OnlyTheClassesItCanPutOutArePresent_NotWhatItWasGiven()
+    {
+        var notesOnly = EventSynth with { Id = new DeviceDefinitionId("plugin:test.notes-only"), Handles = EventClass.Notes };
+        var presence = new SignalPresence(EventClass.Controllers | EventClass.SystemExclusive, Audio: false);
+
+        var after = presence.Through(TestDevices.Instance(notesOnly), id => id == notesOnly.Id ? notesOnly : Lookup(id));
+
+        Assert.Equal(EventClass.Notes, after.Events);
+    }
+
+    [Fact]
     public void ABypassedEventSource_ChangesNothing()
     {
         var presence = new SignalPresence(EventClass.None, Audio: true);

@@ -153,6 +153,7 @@ public sealed class AudioGraphRealizer : IDisposable
         // Builder node indices are the description's AddNode steps in order; nodes[i] is the description's node i.
         var indices = new int[description.Nodes.Length];
         var nodes = new AudioNode[description.Nodes.Length];
+        var byIndex = new Dictionary<int, AudioNode>();
         var eventSources = new HashSet<PluginNode>();
         foreach (var step in description.Steps)
         {
@@ -162,6 +163,7 @@ public sealed class AudioGraphRealizer : IDisposable
                     var added = NodeFor(description.Nodes[step.A], problems, latency);
                     nodes[step.A] = added;
                     indices[step.A] = builder.AddNode(added);
+                    byIndex[indices[step.A]] = added;
                     break;
                 case DescribedStepKind.Connect:
                     builder.Connect(indices[step.A], indices[step.B]);
@@ -170,7 +172,7 @@ public sealed class AudioGraphRealizer : IDisposable
                     builder.ConnectSidechain(indices[step.A], indices[step.B]);
                     break;
                 case DescribedStepKind.ConnectEvents:
-                    builder.ConnectEvents(indices[step.A], indices[step.B], DelayEventsOneBlock ? _blockFrames : 0);
+                    builder.ConnectEvents(indices[step.A], indices[step.B], (int)step.Level + (DelayEventsOneBlock ? _blockFrames : 0));
                     if (nodes[step.A] is PluginNode source)
                     {
                         eventSources.Add(source);
@@ -236,6 +238,27 @@ public sealed class AudioGraphRealizer : IDisposable
         foreach (var plugin in _plugins.Values)
         {
             plugin.EventOutput.DelayBlocks = DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0;
+        }
+
+        // A source route that would close a loop is refused (ADR 0056): its events would arrive a block late.
+        var looping = new Dictionary<PluginNode, List<PluginNode>>();
+        foreach (var (from, to) in builder.LoopingEventEdges())
+        {
+            if (byIndex.GetValueOrDefault(from) is PluginNode source && byIndex.GetValueOrDefault(to) is PluginNode target)
+            {
+                if (!looping.TryGetValue(target, out var sources))
+                {
+                    looping[target] = sources = [];
+                }
+
+                sources.Add(source);
+                problems.Add($"{source.Name}'s events cannot reach {target.Name}: {target.Name}'s audio already reaches {source.Name}, so the route would close a loop. Nothing is sent on it.");
+            }
+        }
+
+        foreach (var plugin in _plugins.Values)
+        {
+            plugin.LoopingSources = looping.TryGetValue(plugin, out var sources) ? [.. sources] : [];
         }
 
         PluginNodes = _plugins.ToImmutableDictionary();
@@ -343,6 +366,12 @@ public sealed class AudioGraphRealizer : IDisposable
             node = new PluginNode(instance, described.Name, _blockFrames);
             instance.Changed += OnPluginChanged;
             _plugins[described.Key] = node;
+        }
+
+        // The depth the description asks for (1 where its output is played in the same block, ADR 0056), before its latency.
+        if (instance is PluginInstance hosted && described.Link is { } link)
+        {
+            hosted.RequestPipelineDepth(link.PipelineDepth);
         }
 
         // An unchanged schedule keeps its instance: replacing it would make the node look for notes to release.

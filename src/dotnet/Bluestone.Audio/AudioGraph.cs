@@ -363,8 +363,8 @@ public sealed class AudioGraphBuilder
     /// <summary>
     /// Node <paramref name="from"/>'s output events reach node <paramref name="to"/> (ADR 0056): no audio, but
     /// <paramref name="from"/> renders first and its latency, plus <paramref name="delayFrames"/> when its events arrive
-    /// that much later, is compensated at <paramref name="to"/>. An edge that would close a loop is left out (its events
-    /// then arrive a block late, uncompensated).
+    /// that much later, is compensated at <paramref name="to"/>. An edge that would close a loop is left out: see
+    /// <see cref="LoopingEventEdges"/>, whose events must not be delivered at all.
     /// </summary>
     public void ConnectEvents(int from, int to, int delayFrames = 0)
     {
@@ -683,7 +683,18 @@ public sealed class AudioGraphBuilder
         return count == vertexCount ? order : throw new InvalidOperationException("The audio graph contains a routing loop.");
     }
 
-    private List<GraphEdge> AllEdges()
+    /// <summary>
+    /// The event edges (<see cref="ConnectEvents"/>) that would close a loop with the graph as it stands: the target's
+    /// output already reaches the source, so the source cannot render first (ADR 0056). Their events must not be delivered.
+    /// </summary>
+    public IReadOnlyList<(int From, int To)> LoopingEventEdges()
+    {
+        var looping = new List<(int From, int To)>();
+        AllEdges(looping);
+        return looping;
+    }
+
+    private List<GraphEdge> AllEdges(List<(int From, int To)>? looping = null)
     {
         var edges = new List<GraphEdge>(_nodeEdges.Count + _toStrips.Count + _stripOutputs.Count + _sends.Count);
         foreach (var (from, to, sidechain) in _nodeEdges)
@@ -719,6 +730,10 @@ public sealed class AudioGraphBuilder
             if (!Reach(to, edges, _nodes.Count + _strips.Count, false).Contains(from))
             {
                 edges.Add(new GraphEdge(from, to, false, false, true, delay));
+            }
+            else
+            {
+                looping?.Add((from, to));
             }
         }
 

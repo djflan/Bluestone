@@ -51,6 +51,24 @@ public sealed class PluginEventOutputAudioTests
     }
 
     [Fact]
+    public async Task EchosOutput_StartsTheSineInTheSameBlock_AsTheBypassedPathWould()
+    {
+        // Echo runs at depth 1 when it feeds an instrument (ADR 0056): its note reaches the Sine when the track's own note
+        // would, not a block or more later.
+        await using var through = await Rig.CreateAsync("clap", Note(480), bypassEcho: true);
+        through.Engine.Transport.Play(0);
+        var direct = Onset(through.Render(1.0));
+        await using var rig = await Rig.CreateAsync("clap", Note(480));
+        rig.Engine.Transport.Play(0);
+
+        var echoed = Onset(rig.Render(1.0));
+
+        Assert.True(direct > 0, "the bypassed path sounds");
+        Assert.InRange(echoed - direct, -8, 8);
+        Assert.Equal(1, rig.EchoInstance.CurrentPipelineDepth);
+    }
+
+    [Fact]
     public async Task ABypassedEcho_PassesTheTracksNotesThrough_ToTheSine()
     {
         await using var rig = await Rig.CreateAsync("clap", Note(480), bypassEcho: true);
@@ -124,6 +142,9 @@ public sealed class PluginEventOutputAudioTests
     }
 
     private static NoteEvent Note(long tick, long length = 480) => new(new Tick(tick), new TickSpan(length), MidiChannel.FromIndex(0), new NoteNumber(60), new Velocity(127));
+
+    // The first frame that sounds.
+    private static int Onset(float[] samples) => Array.FindIndex(samples, s => Math.Abs(s) > 0.01f);
 
     private static float Peak(float[] samples, double from, double to) => Window(samples, from, to).Select(Math.Abs).DefaultIfEmpty(0).Max();
 

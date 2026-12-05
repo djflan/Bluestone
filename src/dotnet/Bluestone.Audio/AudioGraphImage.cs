@@ -33,7 +33,7 @@ namespace Bluestone.Audio;
 /// </remarks>
 public static class AudioGraphImage
 {
-    public const int Version = 6;
+    public const int Version = 7;
 
     private const uint Magic = 0x52475342; // "BSGR"
     private const int HeaderSize = 144;
@@ -204,7 +204,9 @@ public static class AudioGraphImage
                         builder.ConnectSidechain(step.A, step.B);
                         break;
                     case DescribedStepKind.ConnectEvents:
-                        builder.ConnectEvents(step.A, step.B);
+                        builder.ConnectEvents(step.A, step.B, step.Level is >= 0 and <= int.MaxValue && step.Level == Math.Floor(step.Level)
+                            ? (int)step.Level
+                            : throw new InvalidDataException("The audio graph image is damaged: an event connection's delay is not a frame count."));
                         break;
                     case DescribedStepKind.Monitor:
                         builder.Monitor(step.A);

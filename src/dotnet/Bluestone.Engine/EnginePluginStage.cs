@@ -22,12 +22,16 @@ internal sealed class EnginePluginStage : ILiveProcessor
     private readonly float[] _audioOut;
     private readonly bool[] _fed = new bool[LiveEvent.NoteSlots];
     private readonly bool[] _emitted = new bool[LiveEvent.NoteSlots];
+    private readonly LiveSystemExclusiveStore? _systemExclusive;
     private bool _failing;
     private long _songFrame;
 
-    public EnginePluginStage(IPluginProcessor instance)
+    /// <param name="instance">The device's instance.</param>
+    /// <param name="systemExclusive">Where system exclusive messages the plugin puts out are kept for the route's block; without it they are dropped.</param>
+    public EnginePluginStage(IPluginProcessor instance, LiveSystemExclusiveStore? systemExclusive = null)
     {
         _instance = instance ?? throw new ArgumentNullException(nameof(instance));
+        _systemExclusive = systemExclusive;
         _input = new PluginEvent[instance.EventCapacity];
         _output = new PluginEvent[instance.EventCapacity];
         _audioIn = new float[instance.InputChannels * instance.MaxBlockFrames];
@@ -39,6 +43,12 @@ internal sealed class EnginePluginStage : ILiveProcessor
     /// <summary>Blocks the instance did not deliver (the stage put out nothing).</summary>
     public long FailedBlocks { get; private set; }
 
+    /// <summary>
+    /// The transport the next block is played at, set by the route before it runs (ADR 0056): the song position, tempo, and
+    /// whether the transport plays. While the route does not know it, the live clock's own position at 120 BPM, stopped.
+    /// </summary>
+    public TransportState? Transport { get; set; }
+
     public void SetParameter(ParameterId parameter, ControlValue value)
     {
     }
@@ -49,7 +59,8 @@ internal sealed class EnginePluginStage : ILiveProcessor
         var frames = block.Frames;
         if (frames < 1 || frames > _instance.MaxBlockFrames)
         {
-            PassThrough(input, output);
+            // Not a block the plugin can run: it puts out nothing (its output replaces its input, ADR 0056).
+            Fail(block, output);
             return;
         }
 
@@ -58,8 +69,11 @@ internal sealed class EnginePluginStage : ILiveProcessor
         {
             if (count < _input.Length)
             {
-                _input[count++] = ToPlugin(e, block.OffsetOf(e.Tick));
-                Track(_fed, e);
+                if (ToPlugin(e, block.OffsetOf(e)) is { } plugin)
+                {
+                    _input[count++] = plugin;
+                    Track(_fed, e);
+                }
             }
         }
 
@@ -69,7 +83,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
             _audioOut.AsSpan(0, _instance.OutputChannels * frames),
             _input.AsSpan(0, count),
             _output,
-            new TransportState(_songFrame, 120, false));
+            TransportNow());
         _songFrame += frames;
         var delivered = outcome.Outcome is ProcessOutcome.Processed or ProcessOutcome.Priming;
         if (delivered == _failing)
@@ -86,7 +100,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
 
         for (var i = 0; i < outcome.OutputEventCount && i < _output.Length; i++)
         {
-            if (FromPlugin(_output[i], block) is { } e)
+            if (FromPlugin(_output[i], block, _systemExclusive) is { } e)
             {
                 Track(_emitted, e);
                 output.Add(e);
@@ -115,7 +129,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
         var frames = Math.Clamp(block.Frames, 1, _instance.MaxBlockFrames);
         if (count > 0 && !_failing)
         {
-            _instance.ProcessBlock(frames, _audioIn.AsSpan(0, _instance.InputChannels * frames), _audioOut.AsSpan(0, _instance.OutputChannels * frames), _input.AsSpan(0, count), _output, new TransportState(_songFrame, 120, false));
+            _instance.ProcessBlock(frames, _audioIn.AsSpan(0, _instance.InputChannels * frames), _audioOut.AsSpan(0, _instance.OutputChannels * frames), _input.AsSpan(0, count), _output, TransportNow());
             _songFrame += frames;
         }
     }
@@ -132,14 +146,18 @@ internal sealed class EnginePluginStage : ILiveProcessor
         }
     }
 
-    private void PassThrough(ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
+    // A block the plugin cannot run: it is told nothing and puts out only the releases of what it had put out.
+    private void Fail(in LiveBlock block, LiveEventBuffer output)
     {
-        foreach (var e in input)
+        FailedBlocks++;
+        if (!_failing)
         {
-            Track(_emitted, e);
-            output.Add(e);
+            ReleaseEmitted(block.StartTick, output);
+            _failing = true;
         }
     }
+
+    private TransportState TransportNow() => Transport ?? new TransportState(_songFrame, 120, false);
 
     private static void Track(bool[] notes, in LiveEvent e)
     {
@@ -153,7 +171,8 @@ internal sealed class EnginePluginStage : ILiveProcessor
         }
     }
 
-    internal static PluginEvent ToPlugin(in LiveEvent e, int offset) => e.Kind switch
+    /// <summary>The plugin form of a live event at a frame of its block; null for a system exclusive message that cannot be sent.</summary>
+    internal static PluginEvent? ToPlugin(in LiveEvent e, int offset) => e.Kind switch
     {
         LiveEventKind.NoteOn => PluginEvent.NoteOn(offset, e.Channel, e.Data1, e.Data2),
         LiveEventKind.NoteOff => PluginEvent.NoteOff(offset, e.Channel, e.Data1, e.Data2),
@@ -161,13 +180,18 @@ internal sealed class EnginePluginStage : ILiveProcessor
         LiveEventKind.ControlChange => PluginEvent.ControlChange(offset, e.Channel, e.Data1, e.Data2),
         LiveEventKind.ProgramChange => PluginEvent.ProgramChange(offset, e.Channel, e.Data1),
         LiveEventKind.ChannelPressure => PluginEvent.ChannelPressure(offset, e.Channel, e.Data1),
+        LiveEventKind.SystemExclusive => PluginEvent.TryCreateSystemExclusive(offset, e.Payload.Span, out var message) ? message : null,
         _ => PluginEvent.PitchBend(offset, e.Channel, e.Data1 | (e.Data2 << 7)),
     };
 
-    internal static LiveEvent? FromPlugin(in PluginEvent e, in LiveBlock block)
+    /// <summary>
+    /// The live form of a plugin's event at the tick of its frame, keeping the frame (<see cref="LiveEvent.Frame"/>); a system
+    /// exclusive message only with <paramref name="systemExclusive"/> to keep it in, else null.
+    /// </summary>
+    internal static LiveEvent? FromPlugin(in PluginEvent e, in LiveBlock block, LiveSystemExclusiveStore? systemExclusive = null)
     {
         var tick = block.TickOf(e.SampleOffset);
-        return e.Kind switch
+        LiveEvent? live = e.Kind switch
         {
             PluginEventKind.NoteOn => LiveEvent.NoteOn(tick, e.Channel, e.Data1, e.Data2),
             PluginEventKind.NoteOff => LiveEvent.NoteOff(tick, e.Channel, e.Data1, e.Data2),
@@ -176,7 +200,9 @@ internal sealed class EnginePluginStage : ILiveProcessor
             PluginEventKind.ProgramChange => new LiveEvent(tick, LiveEventKind.ProgramChange, e.Channel, e.Data1, 0),
             PluginEventKind.ChannelPressure => new LiveEvent(tick, LiveEventKind.ChannelPressure, e.Channel, e.Data1, 0),
             PluginEventKind.PitchBend => new LiveEvent(tick, LiveEventKind.PitchBend, e.Channel, e.Data1, e.Data2),
+            PluginEventKind.SystemExclusive when systemExclusive is not null && systemExclusive.TryAdd(tick, e.SystemExclusiveData, out var message) => message,
             _ => null,
         };
+        return block.Frames > 0 && live is { } found ? found.AtFrame(e.SampleOffset) : live;
     }
 }

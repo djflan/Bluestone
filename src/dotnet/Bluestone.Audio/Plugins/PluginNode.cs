@@ -18,6 +18,7 @@ namespace Bluestone.Audio.Plugins;
 public sealed class PluginNode : AudioNode
 {
     private const int NoteSlots = 16 * 128;
+    private const int Sustain = 64;
     private readonly IPluginProcessor _instance;
     private readonly float[] _input;
     private readonly float[] _sidechain;
@@ -25,11 +26,13 @@ public sealed class PluginNode : AudioNode
     private readonly PluginEvent[] _events;
     private readonly PluginEvent[] _outputEvents;
     private readonly bool[] _sounding = new bool[NoteSlots];
-    private readonly bool[] _emitted = new bool[NoteSlots];
+    private readonly byte[] _emitted = new byte[NoteSlots];
+    private readonly bool[] _pedals = new bool[16];
     private int _emittedCount;
     private PluginSchedule _schedule = PluginSchedule.Empty;
     private PluginSchedule? _cursorSchedule;
     private ILiveEventSource? _liveSource;
+    private PluginNode[] _loopingSources = [];
     private ILiveEventSource? _liveActive;
     private int _nextEvent;
     private int _nextParameter;
@@ -92,6 +95,31 @@ public sealed class PluginNode : AudioNode
     /// nothing but releases for the notes it had put out and not ended.
     /// </summary>
     public PluginEventOutput EventOutput { get; }
+
+    /// <summary>
+    /// Sources whose events must not reach this instrument: their route would close a loop in the graph (its audio reaches
+    /// them), so they cannot render first (ADR 0056). Set by the graph's realizer before the graph plays; any thread.
+    /// </summary>
+    public PluginNode[] LoopingSources
+    {
+        get => Volatile.Read(ref _loopingSources);
+        set => Volatile.Write(ref _loopingSources, value ?? []);
+    }
+
+    /// <summary>Whether <paramref name="source"/> is one of <see cref="LoopingSources"/>. Allocation-free.</summary>
+    public bool Loops(PluginNode source)
+    {
+        var sources = Volatile.Read(ref _loopingSources);
+        for (var i = 0; i < sources.Length; i++)
+        {
+            if (ReferenceEquals(sources[i], source))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Blocks processed.</summary>
     public long Blocks => Interlocked.Read(ref _blocks);
@@ -291,37 +319,63 @@ public sealed class PluginNode : AudioNode
         return count;
     }
 
-    // Keeps the notes the plugin put out and has not ended.
+    // Keeps the notes the plugin put out and has not ended (counted per key), and the sustain pedals it holds down.
     private int Emit(int count)
     {
         count = Math.Clamp(count, 0, _outputEvents.Length);
         for (var i = 0; i < count; i++)
         {
             var e = _outputEvents[i];
-            if (e.Kind is PluginEventKind.NoteOn or PluginEventKind.NoteOff && e.Channel < 16 && e.Data1 < 128)
+            if (e.Channel >= 16 || e.Data1 >= 128)
+            {
+                continue;
+            }
+
+            if (e.Kind is PluginEventKind.NoteOn or PluginEventKind.NoteOff)
             {
                 var slot = PluginSchedule.SlotOf(e);
-                var on = PluginSchedule.IsNoteOn(e);
-                if (on != _emitted[slot])
+                if (PluginSchedule.IsNoteOn(e))
                 {
-                    _emitted[slot] = on;
-                    _emittedCount += on ? 1 : -1;
+                    if (_emitted[slot] < byte.MaxValue)
+                    {
+                        _emitted[slot]++;
+                        _emittedCount++;
+                    }
                 }
+                else if (_emitted[slot] > 0)
+                {
+                    _emitted[slot]--;
+                    _emittedCount--;
+                }
+            }
+            else if (e.Kind == PluginEventKind.ControlChange && e.Data1 == Sustain)
+            {
+                _pedals[e.Channel] = e.Data2 >= 64;
             }
         }
 
         return count;
     }
 
-    // A block the plugin did not deliver: releases, at its start, for every note it put out and has not ended.
+    // A block the plugin did not deliver: at its start, sustain pedals up and a release for every note it put out and has
+    // not ended. What does not fit stays owed to the next block it does not deliver.
     private int ReleaseEmitted()
     {
         var count = 0;
+        for (var channel = 0; channel < _pedals.Length && count < _outputEvents.Length; channel++)
+        {
+            if (_pedals[channel])
+            {
+                _pedals[channel] = false;
+                _outputEvents[count++] = PluginEvent.ControlChange(0, channel, Sustain, 0);
+            }
+        }
+
         for (var slot = 0; _emittedCount > 0 && slot < NoteSlots && count < _outputEvents.Length; slot++)
         {
-            if (_emitted[slot])
+            while (_emitted[slot] > 0 && count < _outputEvents.Length)
             {
-                _emitted[slot] = false;
+                _emitted[slot]--;
                 _emittedCount--;
                 _outputEvents[count++] = PluginEvent.NoteOff(0, slot >> 7, slot & 127);
             }

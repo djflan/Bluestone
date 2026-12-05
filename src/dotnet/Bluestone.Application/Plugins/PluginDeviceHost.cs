@@ -67,6 +67,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
     private readonly ConcurrentDictionary<DeviceId, EventHandler<PluginStatusChangedEventArgs>> _handlers = new();
     private readonly ConcurrentDictionary<DeviceDefinitionId, ImmutableArray<WorkerParameter>> _parameters = new();
     private readonly ConcurrentDictionary<DeviceDefinitionId, bool> _producesEvents = new();
+    private readonly ConcurrentDictionary<DeviceId, byte> _reshaped = new();
     // Changes whenever a reported parameter list or event output changes a plugin's definition.
     private int _parametersVersion;
     private volatile ExtendedCatalog? _extended;
@@ -510,11 +511,17 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
     }
 
     /// <summary>
-    /// Whether <paramref name="device"/> is a plugin MIDI effect, whose output is worked out in its worker when the plan
-    /// is compiled: when its status changes, the plan should be compiled again.
+    /// Whether a status change of <paramref name="device"/> changes the plan: a plugin MIDI effect (its output is worked out
+    /// in its worker when the plan is compiled), a plugin with an event output (ADR 0056), or one whose event output was
+    /// just learned or lost, which changes its definition (call <see cref="Extend"/> again). Then the catalog, the plan,
+    /// the live routes, and the audio graph should be rebuilt.
     /// </summary>
-    public bool ShapesThePlan(DeviceId device) =>
-        _session.Project.FindDevice(device) is { } found && PluginOf(found.Device.Definition.Id) is { Kind: PluginKind.MidiEffect };
+    public bool ShapesThePlan(DeviceId device)
+    {
+        var reshaped = _reshaped.TryRemove(device, out _);
+        return reshaped || (_session.Project.FindDevice(device) is { } found
+            && (PluginOf(found.Device.Definition.Id) is { Kind: PluginKind.MidiEffect } || _producesEvents.GetValueOrDefault(found.Device.Definition.Id)));
+    }
 
     /// <summary>The available plugin a definition stands for, or null.</summary>
     internal PluginIdentity? PluginOf(DeviceDefinitionId definition) => _plugins.GetValueOrDefault(definition);
@@ -743,11 +750,7 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
         }
 
         // Whether it has an event output is known only now (ADR 0056); a change refines the definition and the plan.
-        if (instance.Status.State == PluginInstanceState.Running && _producesEvents.GetValueOrDefault(device.Definition.Id) != instance.PluginProducesEvents)
-        {
-            _producesEvents[device.Definition.Id] = instance.PluginProducesEvents;
-            Interlocked.Increment(ref _parametersVersion);
-        }
+        Refine(device.Id, device.Definition.Id, instance);
 
         instance.StatusChanged += Handler(device.Id);
         instance.ParameterEdited += EditHandler(device.Id);
@@ -995,7 +998,28 @@ public sealed class PluginDeviceHost : IAsyncDisposable, IPluginEditorHost
 
     // One handler per device, so the same delegate can be removed again.
     private EventHandler<PluginStatusChangedEventArgs> Handler(DeviceId device) =>
-        _handlers.GetOrAdd(device, id => (_, _) => StatusChanged?.Invoke(this, id));
+        _handlers.GetOrAdd(device, id => (sender, _) =>
+        {
+            // Every time it runs again (a restart, a recovery) what it reports can differ from the first start.
+            if (sender is PluginInstance instance && _session.Project.FindDevice(id) is { } found)
+            {
+                Refine(id, found.Device.Definition.Id, instance);
+            }
+
+            StatusChanged?.Invoke(this, id);
+        });
+
+    // Whether a running instance has an event output (ADR 0056) refines its definition; a change shapes the plan, the
+    // live routes, and the audio graph, so the next ShapesThePlan for the device says so.
+    private void Refine(DeviceId device, DeviceDefinitionId definition, PluginInstance instance)
+    {
+        if (instance.Status.State == PluginInstanceState.Running && _producesEvents.GetValueOrDefault(definition) != instance.PluginProducesEvents)
+        {
+            _producesEvents[definition] = instance.PluginProducesEvents;
+            Interlocked.Increment(ref _parametersVersion);
+            _reshaped[device] = 0;
+        }
+    }
 
     private EventHandler<PluginParameterEditedEventArgs> EditHandler(DeviceId device) =>
         _editHandlers.GetOrAdd(device, id => (_, e) => ParameterEdited?.Invoke(this, new PluginParameterEdit(id, e.ParameterId, e.Value)));

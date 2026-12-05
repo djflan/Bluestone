@@ -227,6 +227,42 @@ public sealed class PluginDeviceHostTests
     }
 
     [Fact]
+    public async Task AnEventOutputLearnedOnlyWhenARestartRuns_RefinesTheDefinition_AndShapesThePlan()
+    {
+        // ADR 0056: the first start fails (its module is not there yet); the restart that runs reports the event output.
+        await using var host = new PluginTestHost();
+        var echo = (await NativePluginTests.ScanAsync(host, "clap"))["Test Echo"];
+        var session = new ProjectSession();
+        var keys = Track.Create("Keys");
+        var device = DeviceInstance.Create(PluginDeviceHost.DefinitionOf(echo).ToReference());
+        Set(session, (session.Project with { Sequence = session.Project.Sequence.WithTrack(keys) }).WithChain(DeviceChain.Create(ChainOwner.ForTrack(keys.Id)) with { Devices = [device] }));
+        var module = Path.Combine(host.Directory, "later", "BluestoneTestPlugins.clap");
+        await using var bridge = new PluginDeviceHost(host.Manager, session, [], maxBlockFrames: Frames);
+        bridge.SetAvailable([echo], ImmutableDictionary<Bluestone.Plugins.Protocol.PluginIdentity, string>.Empty.Add(echo, module));
+        await bridge.SyncAsync(session.Project, Ct);
+        var instance = bridge.InstanceOf(device.Id)!;
+        Assert.NotEqual(PluginInstanceState.Running, instance.Status.State);
+        Assert.False(bridge.Extend(DeviceCatalog.BuiltIn).Find(device.Definition.Id)!.ProducesAudioAndEvents);
+
+        CopyDirectory(NativePluginTests.ModulePath("clap"), module);
+        Assert.True(await bridge.RestartAsync(device.Id, Ct));
+        host.Track(instance);
+
+        Assert.True(bridge.Extend(DeviceCatalog.BuiltIn).Find(device.Definition.Id)!.ProducesAudioAndEvents);
+        Assert.True(bridge.ShapesThePlan(device.Id));
+    }
+
+    private static void CopyDirectory(string from, string to)
+    {
+        foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(to, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+    }
+
+    [Fact]
     public async Task Scenarios11And13_OneWorkerCrashing_LeavesBluestoneTheProjectAndTheOtherPluginsRunning()
     {
         await using var host = new PluginTestHost();

@@ -112,6 +112,20 @@ public sealed partial class EngineChannel
                     }
 
                     writer.Int32(stage.Handles);
+                    var map = stage.Map.IsDefault ? [] : stage.Map;
+                    writer.Bool(!map.IsEmpty);
+                    if (!map.IsEmpty)
+                    {
+                        if (map.Length != RouteStageSpec.MapLength)
+                        {
+                            throw new EngineProtocolException("A route stage's channel map has 16 entries.");
+                        }
+
+                        foreach (var to in map)
+                        {
+                            writer.Int32(to);
+                        }
+                    }
                 }
 
                 writer.Bool(route.Instrument is not null);
@@ -306,13 +320,25 @@ public sealed partial class EngineChannel
 
                         var plugin = reader.Bool() ? ReadPlugin(ref reader) : null;
                         var handles = reader.Int32In(0, int.MaxValue);
-                        var kinds = (device.Length > 0 ? 1 : 0) + (channel >= 0 ? 1 : 0) + (plugin is not null ? 1 : 0);
-                        if (kinds != 1)
+                        var map = ImmutableArray<int>.Empty;
+                        if (reader.Bool())
                         {
-                            throw new EngineProtocolException("A route stage is a device, a plugin, or a channel: exactly one.");
+                            var entries = ImmutableArray.CreateBuilder<int>(RouteStageSpec.MapLength);
+                            for (var c = 0; c < RouteStageSpec.MapLength; c++)
+                            {
+                                entries.Add(reader.Int32In(-1, 15));
+                            }
+
+                            map = entries.MoveToImmutable();
                         }
 
-                        stages.Add(new RouteStageSpec(device, channel, parameters.MoveToImmutable(), plugin, handles));
+                        var kinds = (device.Length > 0 ? 1 : 0) + (channel >= 0 ? 1 : 0) + (plugin is not null ? 1 : 0) + (map.IsEmpty ? 0 : 1);
+                        if (kinds != 1)
+                        {
+                            throw new EngineProtocolException("A route stage is a device, a plugin, a channel, or a channel map: exactly one.");
+                        }
+
+                        stages.Add(new RouteStageSpec(device, channel, parameters.MoveToImmutable(), plugin, handles, map));
                     }
 
                     Guid? instrument = reader.Bool() ? reader.Guid() : null;

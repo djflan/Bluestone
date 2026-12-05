@@ -67,8 +67,47 @@ public sealed class PluginNodeEventOutputTests
 
         Render(node, songFrame: Block);
         var (frame, e) = Assert.Single(listener.Events);
-        Assert.Equal(Block, frame);
+        Assert.Equal(0, frame);
         Assert.Equal(9, e.SampleOffset);
+    }
+
+    [Fact]
+    public void SwitchingTheDelayOff_HandsOnWhatIsHeld_WithTheBlockItWasPutOutIn_BeforeTheNewBlock()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        node.EventOutput.DelayBlocks = 1;
+        var listener = new Recorder();
+        node.EventOutput.Add(listener);
+        processor.Next = [PluginEvent.NoteOn(0, 0, 72, 100)];
+        Render(node, songFrame: 0);
+        processor.Next = [PluginEvent.NoteOff(9, 0, 72)];
+        Render(node, songFrame: Block);
+        listener.Events.Clear();
+
+        // Switched off with the note-off held: it is handed on (with its own block's context, even across a seek), then the new block's events.
+        node.EventOutput.DelayBlocks = 0;
+        processor.Next = [PluginEvent.NoteOn(3, 0, 74, 100)];
+        Render(node, songFrame: 40 * Block);
+
+        Assert.Equal([(Block, PluginEventKind.NoteOff, 72), (40 * Block, PluginEventKind.NoteOn, 74)], listener.Events.Select(x => (x.Frame, x.Event.Kind, (int)x.Event.Data1)));
+    }
+
+    [Fact]
+    public void AFailedBlock_ReleasesTheSustainPedal_AndEveryOverlappingNote()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        var listener = new Recorder();
+        node.EventOutput.Add(listener);
+        processor.Next = [PluginEvent.ControlChange(0, 1, 64, 127), PluginEvent.NoteOn(0, 1, 60, 100), PluginEvent.NoteOn(2, 1, 60, 100)];
+        Render(node, songFrame: 0);
+        listener.Events.Clear();
+
+        processor.Fail = true;
+        Render(node, songFrame: Block);
+
+        Assert.Equal([(PluginEventKind.ControlChange, 64, 0), (PluginEventKind.NoteOff, 60, 0), (PluginEventKind.NoteOff, 60, 0)], listener.Events.Select(x => (x.Event.Kind, (int)x.Event.Data1, (int)x.Event.Data2)));
     }
 
     [Fact]

@@ -238,4 +238,60 @@ public sealed class LiveRoutePlanTests
         Assert.Empty(LiveRoutePlan.FindFrom(bypassed, source.Id, Catalog.With(Chords), (_, _) => null));
         Assert.Single(LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords), (_, _) => null));
     }
+    [Fact]
+    public void ARunTimeSourcesConnection_IsMappedAsItSays_AndARejectedConnectionIsNotFollowed()
+    {
+        var source = Of(Chords);
+        var (project, _) = TrackWith(Of(SynthA), source);
+        var kept = ExternalInstrument.Create("Kept", new EndpointReference("loopback", "hw", "Hardware"));
+        var refused = ExternalInstrument.Create("Refused", new EndpointReference("loopback", "hw", "Hardware"));
+        var mapping = new ChannelMapping { Only = [MidiChannel.FromNumber(1), MidiChannel.FromNumber(2)], Remap = [new ChannelRemap(MidiChannel.FromNumber(2), MidiChannel.FromNumber(10))] };
+        var invalid = new ChannelMapping { Force = MidiChannel.FromNumber(4), Remap = [new ChannelRemap(MidiChannel.FromNumber(2), MidiChannel.FromNumber(10))] };
+        project = project with
+        {
+            Instruments = [kept, refused],
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.ExternalPart(kept.Id)) with { Mapping = mapping },
+                SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.ExternalPart(refused.Id)) with { Mapping = invalid },
+            ],
+        };
+
+        var plan = Assert.Single(LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords), (_, _) => Hardware));
+
+        Assert.Equal(LiveTargetKind.External, plan.Target);
+        Assert.Equal(mapping, Assert.Single(plan.Stages).Mapping);
+    }
+
+    [Fact]
+    public void ARouteLeftOutBecauseItsPluginEffectRunsForAnother_IsReported()
+    {
+        var arp = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.arp"),
+            Name = "Arp",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Events,
+            Handles = EventClass.Notes,
+            EventThru = EventClass.None,
+        };
+        var source = Of(Chords);
+        var effect = Of(arp);
+        var (project, _) = TrackWith(source, effect, Of(SynthA));
+        var rack = DeviceChain.Create(ChainOwner.Rack, "Other") with { Devices = [Of(SynthB)] };
+        project = project.WithChain(rack) with
+        {
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.Device(effect.Id), SignalNode.Rack(rack.Id))],
+        };
+        var problems = new List<string>();
+
+        var plans = LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords).With(arp), (_, _) => null, problems);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(SynthA.Id, project.FindDevice(plan.Instrument!.Value)!.Value.Device.Definition.Id);
+        var problem = Assert.Single(problems);
+        Assert.Contains("Synth B", problem, StringComparison.Ordinal);
+        Assert.Contains("Arp", problem, StringComparison.Ordinal);
+    }
 }

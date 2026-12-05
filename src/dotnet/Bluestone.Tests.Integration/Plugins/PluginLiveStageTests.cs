@@ -1,0 +1,78 @@
+using Bluestone.Application.Live;
+using Bluestone.Application.Plugins;
+using Bluestone.Audio;
+using Bluestone.Domain.Devices;
+using Bluestone.Domain.Projects;
+using Bluestone.Midi.Endpoints;
+using Bluestone.Plugins.Protocol.Exchange;
+using Bluestone.Signal;
+using Bluestone.Signal.Live;
+using static Bluestone.Tests.Integration.Plugins.PluginTestHost;
+
+namespace Bluestone.Tests.Integration.Plugins;
+
+/// <summary>
+/// A plugin MIDI effect on a live route (ADR 0056): its output replaces its input, so a block it cannot run puts out
+/// nothing of what it was given, releases what it sounded, and the next block it can run plays again.
+/// </summary>
+[Collection(PluginProcessTests.Name)]
+public sealed class PluginLiveStageTests
+{
+    private const int Frames = 64;
+
+    [Fact]
+    public async Task OnARouteIntoAnInstrument_TheEffectRunsAtTheSongsTransport_NotAStoppedClockOfItsOwn()
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await NativePluginTests.ScanAsync(host, "clap");
+        var transpose = await host.CreateRunningAsync(NativePluginTests.Request(plugins["Test Transpose"], "clap", 0, 0, Frames));
+        var definition = PluginDeviceHost.DefinitionOf(plugins["Test Transpose"]);
+        var device = DeviceInstance.Create(definition.ToReference());
+        var context = new LiveContext(Project.CreateNew(), DeviceCatalog.BuiltIn.With(definition), new Dictionary<EndpointId, IMidiOutput>(), id => id == device.Id ? transpose : null, null, null!);
+        var runner = LiveRunner.Create(new LiveRoutePlan(default, [LiveRouteStage.Run(device)], LiveTargetKind.Software, null, DeviceId.New()), context, new LiveLatencyMeter());
+
+        runner.Render(new AudioRenderContext(Frames, 48_000, true, 4_800, false, 90), new PluginEvent[Frames]);
+
+        Assert.Equal(new TransportState(4_800, 90, true), Assert.Single(runner.PluginStages).Transport);
+    }
+
+    [Fact]
+    public async Task ABlockTheEffectCannotRun_PutsOutOnlyTheReleaseOfWhatItSounded_AndTheNextOneRunsAgain()
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await NativePluginTests.ScanAsync(host, "clap");
+        var transpose = await host.CreateRunningAsync(NativePluginTests.Request(plugins["Test Transpose"], "clap", 0, 0, Frames));
+        await transpose.SetParameterAsync(0, (7 + 24) / 48.0, Ct);
+        transpose.RequestPipelineDepth(1);
+        var stage = new PluginLiveStage(transpose);
+        var tick = 0L;
+
+        Assert.Contains(Run(LiveEvent.NoteOn(0, 0, 60, 100)), e => e.IsNoteOn && e.Data1 == 67);
+
+        // One frame more than the instance takes: the key is not passed on in its place, and the note it sounded ends.
+        var output = new LiveEventBuffer();
+        var key = LiveEvent.NoteOn(tick, 0, 62, 100);
+        stage.Process(new LiveBlock(tick, tick + 1, Frames + 1), [key], output);
+        tick++;
+        var released = output.Events.ToArray();
+        Assert.DoesNotContain(released, e => e.IsNoteOn);
+        Assert.Contains(released, e => e.IsNoteOff && e.Data1 == 67);
+
+        Assert.Contains(Run(LiveEvent.NoteOn(0, 0, 64, 100)), e => e.IsNoteOn && e.Data1 == 71);
+
+        // Valid blocks until the instance answers (it may prime first); the key goes into the first.
+        List<LiveEvent> Run(LiveEvent first)
+        {
+            var heard = new List<LiveEvent>();
+            for (var i = 0; i < 8 && !heard.Any(e => e.IsNoteOn); i++)
+            {
+                var buffer = new LiveEventBuffer();
+                stage.Process(new LiveBlock(tick, tick + 1, Frames), i == 0 ? [first.At(tick)] : [], buffer);
+                tick++;
+                heard.AddRange(buffer.Events.ToArray());
+            }
+
+            return heard;
+        }
+    }
+}

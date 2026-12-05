@@ -47,12 +47,13 @@ public sealed class LiveInputPluginTests
         Assert.True(rig.Live.Post(rig.Track, ChannelMessage.NoteOn(MidiChannel.FromIndex(0), new NoteNumber(60), new Velocity(127)), rig.Clock.Now));
         var left = Left(rig.Driver.Render(Rate / 2, Block));
 
-        // In the next block the effect gets the key; a block later the instrument gets its note; a block after that it sounds.
+        // In the next block the effect gets the key and, at depth 1 as in the engine (ADR 0056), the instrument its note in
+        // the same block; a block after that it sounds.
         var first = Array.FindIndex(left, s => s != 0f);
-        Assert.InRange(first, 2 * Block, (2 * Block) + 2);
+        Assert.InRange(first, Block, Block + 2);
         var latency = rig.Live.Latency.Read();
         Assert.Equal(1, latency.Count);
-        var expected = TimeSpan.FromMilliseconds(5) + TimeSpan.FromSeconds(2.0 * Block / Rate);
+        var expected = TimeSpan.FromMilliseconds(5) + TimeSpan.FromSeconds(1.0 * Block / Rate);
         Assert.InRange(latency.Min, expected - TimeSpan.FromMicroseconds(1), expected + TimeSpan.FromMicroseconds(1));
 
         // G4 (392 Hz): about 39 upward zero crossings in 0.1 s.
