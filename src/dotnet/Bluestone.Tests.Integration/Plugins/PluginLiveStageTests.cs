@@ -111,6 +111,45 @@ public sealed class PluginLiveStageTests
     }
 
     [Fact]
+    public async Task PluginStage_PreservesRetiredReleaseProvenanceAcrossRecoveredNotes()
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await NativePluginTests.ScanAsync(host, "clap");
+        var transpose = await host.CreateRunningAsync(NativePluginTests.Request(plugins["Test Transpose"], "clap", 0, 0, Frames));
+        transpose.RequestPipelineDepth(1);
+        var junction = new LiveJunction(Guid.NewGuid(), 1);
+        var chain = new LiveChain([(new PluginLiveStage(transpose), EventClass.Notes)], junctions: [junction]);
+        var tick = 0L;
+
+        Assert.Contains(Run(Versioned(LiveEvent.NoteOn(tick, 0, 60, 100), 0)), e => e.IsNoteOn);
+        Assert.True(chain.Notes.HasHeldNotes(junction.Key));
+
+        Assert.Contains(Run(Versioned(LiveEvent.NoteOn(tick, 0, 60, 100), 1)), e => e.IsNoteOn);
+        Assert.True(chain.Notes.HasHeldNotes(junction.Key));
+
+        var releases = Run(Versioned(LiveEvent.NoteOff(tick, 0, 60), 1) with { IsRetiredRelease = true });
+
+        Assert.Contains(releases, e => e.IsNoteOff && e.IsRetiredRelease);
+        Assert.True(chain.Notes.HasHeldNotes(junction.Key));
+
+        List<LiveEvent> Run(LiveEvent first)
+        {
+            var heard = new List<LiveEvent>();
+            for (var i = 0; i < 8 && !heard.Any(e => e.IsNoteOn || e.IsNoteOff); i++)
+            {
+                var output = new LiveEventBuffer();
+                chain.Process(new LiveBlock(tick, tick + 1, Frames), i == 0 ? [first.At(tick)] : [], output);
+                tick++;
+                heard.AddRange(output.Events.ToArray());
+            }
+
+            return heard;
+        }
+
+        static LiveEvent Versioned(LiveEvent e, long version) => e with { SourceVersion = version, HasSourceVersion = true };
+    }
+
+    [Fact]
     public async Task AFailedEffect_ClearsItsOutputObservationsWithoutClearingItsInput_AndRecovers()
     {
         await using var host = new PluginTestHost();
