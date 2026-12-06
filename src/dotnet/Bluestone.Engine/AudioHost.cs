@@ -671,6 +671,8 @@ internal sealed class AudioHost : IDisposable
 
         IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> RealizeInstruments()
         {
+            // Route installation can collect unused plugins before the candidate graph is published.
+            _plugins.RetainGraphCandidates(description.Nodes.Where(n => n.Kind == DescribedNodeKind.Plugin).Select(n => n.Key));
             _attachProblems.Clear();
             realized = realizer.Realize(description);
             realized.Graph.RouteVersion = load.GraphId;
@@ -778,7 +780,10 @@ internal sealed class AudioHost : IDisposable
                     if (note.Frame >= done && note.Frame < done + count)
                     {
                         var heard = Stopwatch.GetElapsedTime(0, driver.NextTimestamp);
-                        PostLive?.Invoke(note.Track, note.Status, note.Data1, note.Data2, heard - TimeSpan.FromTicks(note.Lead));
+                        if (PostLive?.Invoke(note.Track, note.Status, note.Data1, note.Data2, heard - TimeSpan.FromTicks(note.Lead)) != true)
+                        {
+                            return $"Test input at frame {note.Frame} did not reach a live route for track {note.Track} in graph {engine.Graph.RouteVersion}.";
+                        }
                     }
                 }
 
