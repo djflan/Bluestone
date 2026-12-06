@@ -5,6 +5,7 @@ using Bluestone.Domain.Projects;
 using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
+using Bluestone.Engine.Protocol;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
 using Bluestone.Midi.Wire;
@@ -134,6 +135,36 @@ public sealed class LiveInput : IDisposable
             var context = Context();
             var tracks = KnownTracks();
             var routes = context is null ? [] : Plans(context, _coordinateJunctionUpdates ? true : null);
+            if (retainOutputs && _remote is { } remote && context is not null)
+            {
+                // Inactive tracks can be ready for their first audition without claiming shared plugin effects.
+                // These routes only enter the engine graph; their independent MIDI routes remain lazy.
+                var known = tracks.ToHashSet();
+                var candidates = context.Project.Chains.Where(c => c.Owner.Kind == ChainOwnerKind.Track).Select(c => c.Owner.Track)
+                    .Concat(context.Project.Connections.Where(c => c.Kind == SignalKind.Events && c.Source.Kind == SignalNodeKind.Track)
+                        .Select(c => c.Source.AsTrack())).ToHashSet();
+                var readyRoutes = routes.ToBuilder();
+                var readyTracks = tracks.ToBuilder();
+                foreach (var track in context.Project.Sequence.Tracks)
+                {
+                    if (known.Contains(track.Id) || !candidates.Contains(track.Id))
+                    {
+                        continue;
+                    }
+
+                    var additional = TrackPlans(context, track.Id, true, []);
+                    if (!additional.IsEmpty && additional.All(p => p.Stages.Length <= EngineLimits.MaxRouteStages
+                        && !p.PluginStages.Any() && remote.CanRun(p, null)))
+                    {
+                        readyRoutes.AddRange(additional);
+                        readyTracks.Add(track.Id);
+                    }
+                }
+
+                routes = readyRoutes.ToImmutable();
+                tracks = readyTracks.ToImmutable();
+            }
+
             if (retainOutputs && (context is not null || _remote is not null))
             {
                 var outputs = context is null ? [] : routes.Where(r => r.UsesAudioGraph && r.Endpoint is not null)
@@ -175,11 +206,13 @@ public sealed class LiveInput : IDisposable
     {
         if (_coordinateJunctionUpdates && (_acceptedGraph is null || _acceptedGraph.Version < snapshot.Version))
         {
-            var newTracks = KnownTracks().Where(t => !snapshot.Tracks.Contains(t)).ToArray();
+            var knownTracks = KnownTracks();
+            var newTracks = knownTracks.Where(t => !snapshot.Tracks.Contains(t)).ToArray();
             _acceptedGraph = snapshot;
             _acceptedRemoteGraphId = remoteGraphId;
             var independentClaims = ActiveRunners.Where(r => !r.Plan.UsesAudioGraph).SelectMany(r => r.Plan.PluginStages).ToHashSet();
-            Reconcile([.. snapshot.Routes.Where(p => !p.PluginStages.Any(independentClaims.Contains))],
+            Reconcile([.. snapshot.Routes.Where(p => (p.Source is not null || knownTracks.Contains(p.Track))
+                && !p.PluginStages.Any(independentClaims.Contains))],
                 snapshot.Context, graph: true, graphInstalled: _remote is not null);
 
             // A track may have been auditioned for the first time while the graph was loading.
@@ -436,10 +469,22 @@ public sealed class LiveInput : IDisposable
             if (_coordinateJunctionUpdates && _remote is not null && (source is null || !_remote.IsEngineInput(source))
                 && HasRemoteGraphInput(track, runners))
             {
+                var awaitingFirstGraph = _acceptedRemoteGraphId == 0;
+                if (awaitingFirstGraph)
+                {
+                    _deferredGraphInputs.TryAdd(track, []);
+                }
+
                 // The accepting engine may already be running its next graph before its acknowledgement arrives.
                 if (!_deferredGraphInputs.TryGetValue(track, out var deferred))
                 {
                     _remote.PostGraph(track, message, timestamp);
+                }
+                else if (message.IsNoteOff && deferred.FindIndex(input => input.Message.IsNoteOn
+                    && input.Message.Channel == message.Channel && input.Message.Data1 == message.Data1) is var matching && matching >= 0)
+                {
+                    // A completed audition never sounded. Don't replay the press and release in one render block.
+                    deferred.RemoveAt(matching);
                 }
                 else if (deferred.Count < DeferredGraphInputCapacity)
                 {
@@ -451,6 +496,8 @@ public sealed class LiveInput : IDisposable
                     deferred.Clear();
                     graphInputAccepted = false;
                 }
+
+                played = awaitingFirstGraph && graphInputAccepted;
             }
 
             foreach (var runner in runners)
@@ -739,7 +786,14 @@ public sealed class LiveInput : IDisposable
         }
         foreach (var runner in runners)
         {
-            Attach(runner);
+            var installed = _acceptedRemoteGraphId > 0 && runner.Plan.UsesAudioGraph
+                && _acceptedGraph?.Routes.Any(r => r.IsSameAs(runner.Plan)) == true;
+            if (installed && IsManagedRemotely(runner) && PendingGraphOmits(track))
+            {
+                _deferredGraphInputs.TryAdd(track, []);
+            }
+
+            Attach(runner, graphInstalled: installed);
         }
 
         _runners[track] = runners;
@@ -961,7 +1015,7 @@ public sealed class LiveInput : IDisposable
         {
             // A newly auditioned track may be absent from a graph already running in the engine. Wait for
             // acknowledgement rather than sending a stale binding followed by input that would have no destination.
-            if (managed && runner.Plan.Track != _monitored && PendingGraphOmits(runner.Plan.Track))
+            if (managed && PendingGraphOmits(runner.Plan.Track))
             {
                 _deferredGraphInputs.TryAdd(runner.Plan.Track, []);
                 return;

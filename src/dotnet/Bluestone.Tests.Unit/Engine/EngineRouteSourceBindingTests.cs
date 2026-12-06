@@ -6,6 +6,7 @@ using Bluestone.Audio.Plugins;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
 using Bluestone.Domain.Projects;
+using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
 using Bluestone.Engine;
@@ -26,6 +27,119 @@ namespace Bluestone.Tests.Unit.Engine;
 
 public sealed class EngineRouteSourceBindingTests
 {
+    [Fact]
+    public async Task ClosingAnOutputDoesNotWaitForGraphRealization()
+    {
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        Assert.Empty(midi.Apply(new OpenOutput(1, "loopback", "out", "Forwarded", Forwarded: true, Scheduled: false)));
+        var route = new SetRoute(1, Guid.NewGuid(), 1, 960, [], Source: Guid.NewGuid()) { GraphId = 1 };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var timeout = TimeSpan.FromSeconds(5);
+        var ct = TestContext.Current.CancellationToken;
+        var problems = new List<EngineProblem>();
+        var publishing = Task.Run(() => midi.PublishGraph(1, () =>
+        {
+            entered.SetResult();
+            Assert.True(resume.Wait(timeout + timeout));
+            return new Dictionary<Guid, (PluginNode, int)>();
+        }, [route], () => { }, problems));
+
+        try
+        {
+            await entered.Task.WaitAsync(timeout, ct);
+            Assert.Empty(await Task.Run(() => midi.Apply(new CloseOutput(1)), ct).WaitAsync(timeout, ct));
+            Assert.False(midi.CheckGraphRoutes([route], []));
+        }
+        finally
+        {
+            resume.Set();
+            Assert.True(await publishing.WaitAsync(timeout, ct));
+        }
+
+        Assert.Empty(problems);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task APluginFreeTrack_IsReadyWithoutAnAdHocRouteCommand(bool nativeInput, bool firstGraph)
+    {
+        const int frames = 64;
+        await using var supervisor = new EngineSupervisor(new EngineSupervisorOptions(), new ActivityLog());
+        using var playback = new EnginePlayback(supervisor, new EnginePlaybackOptions());
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        using var live = new LiveInput(playback, new VirtualClock(TimeSpan.Zero), playback);
+        var link = new RecordingLink();
+        ((IEngineClient)playback).Connected(link, restarted: false);
+        live.CoordinateJunctionUpdatesWithGraph();
+        var definition = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.synth"),
+            Name = "Synth",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Audio,
+            Handles = EventClass.Notes,
+        };
+        var track = Track.Create("Not monitored");
+        var synth = DeviceInstance.Create(definition.ToReference());
+        var hardware = ExternalInstrument.Create("Hardware", new EndpointReference("test", "hw", "Hardware"));
+        var hardwareEndpoint = new EndpointDescriptor(new EndpointId("test", "hw"), "Hardware", EndpointDirection.Output, EndpointTransport.Virtual, default);
+        var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [synth] };
+        var project = Project.CreateNew();
+        project = (project with
+        {
+            Sequence = project.Sequence.WithTrack(track),
+            Instruments = [hardware],
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.ChainInput(chain.Id), SignalNode.ExternalPart(hardware.Id))],
+        }).WithChain(chain);
+        live.Update(project, DeviceCatalog.BuiltIn.With(definition), (_, _) => hardwareEndpoint, new Dictionary<EndpointId, IMidiOutput>());
+        var target = new PluginNode(new TestProcessor(), "Instrument", frames);
+        var instruments = new Dictionary<Guid, (PluginNode, int)> { [synth.Id.Value] = (target, 0) };
+
+        if (!firstGraph)
+        {
+            var accepted = live.CaptureJunctions(retainOutputs: true);
+            live.ApplyJunctions(accepted, remoteGraphId: 1);
+            live.FinishGraphSubmission(accepted.Version);
+        }
+
+        Assert.Null(live.RunnerOf(track.Id));
+        var snapshot = live.CaptureJunctions(retainOutputs: true);
+        using var image = new MemoryStream();
+        playback.WriteGraphRoutes(image, snapshot, graphId: 2);
+        image.Position = 0;
+        var routes = GraphRouteImage.Read(image);
+        Assert.Equal(track.Id.Value, Assert.Single(routes).Track);
+        Assert.True(midi.PublishGraph(2, () => instruments, routes, () => { }, []));
+        if (nativeInput)
+        {
+            live.Monitored = track.Id;
+            Assert.Empty(midi.Apply(new SetThru(track.Id.Value)));
+            midi.Receive(midi.AddTestInput(1, "test", "Input"), [0x90, 60, 100], TimeSpan.Zero);
+        }
+        else
+        {
+            var channel = MidiChannel.FromIndex(0);
+            Assert.True(live.Post(track.Id, ChannelMessage.NoteOn(channel, new NoteNumber(60), new Velocity(100)), TimeSpan.Zero));
+            if (firstGraph)
+            {
+                Assert.DoesNotContain(link.Sent, spec => spec is RouteInput);
+                live.ApplyJunctions(snapshot, remoteGraphId: 2);
+                live.FinishGraphSubmission(snapshot.Version);
+            }
+
+            Assert.Empty(midi.Apply(Assert.IsType<RouteInput>(link.Sent[^1])));
+        }
+
+        Assert.DoesNotContain(link.Sent, spec => spec is SetRoute);
+        var events = new PluginEvent[frames];
+        var count = target.LiveSource!.Render(new AudioRenderContext(frames, 48_000, false, 0, false) { RouteVersion = 2 }, events);
+        Assert.Equal(PluginEvent.NoteOn(0, 0, 60, 100), Assert.Single(events.Take(count)));
+    }
+
     [Theory]
     [InlineData(true, false, false, false)]
     [InlineData(false, false, false, false)]
@@ -54,10 +168,24 @@ public sealed class EngineRouteSourceBindingTests
         };
         var track = Track.Create("Not monitored");
         var synth = DeviceInstance.Create(definition.ToReference());
+        var effect = definition with
+        {
+            Id = new DeviceDefinitionId("plugin:test.effect"),
+            Name = "MIDI effect",
+            Produces = SignalKinds.Events,
+        };
+        var rack = DeviceChain.Create(ChainOwner.Rack, "Lazy plugin route") with
+        {
+            Devices = [DeviceInstance.Create(effect.ToReference()), DeviceInstance.Create(definition.ToReference())],
+        };
         var project = Project.CreateNew();
-        project = (project with { Sequence = project.Sequence.WithTrack(track) })
-            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [synth] });
-        live.Update(project, DeviceCatalog.BuiltIn.With(definition), (_, _) => null, new Dictionary<EndpointId, IMidiOutput>());
+        var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [synth] };
+        project = (project with
+        {
+            Sequence = project.Sequence.WithTrack(track),
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.ChainInput(chain.Id), SignalNode.Rack(rack.Id))],
+        }).WithChain(chain).WithChain(rack);
+        live.Update(project, DeviceCatalog.BuiltIn.With(definition).With(effect), (_, _) => null, new Dictionary<EndpointId, IMidiOutput>());
         var target = new PluginNode(new TestProcessor(), "Instrument", frames);
         var instruments = new Dictionary<Guid, (PluginNode, int)> { [synth.Id.Value] = (target, 0) };
         var problems = new List<EngineProblem>();
@@ -119,7 +247,7 @@ public sealed class EngineRouteSourceBindingTests
         var context = new AudioRenderContext(frames, 48_000, false, 0, false) { RouteVersion = runningGraph };
         var events = new PluginEvent[frames];
         var count = target.LiveSource!.Render(context, events);
-        if (panic)
+        if (panic || releasedBeforeAcknowledgement)
         {
             Assert.Equal(0, count);
             Assert.DoesNotContain(commands, message => message is RouteInput);
@@ -127,16 +255,12 @@ public sealed class EngineRouteSourceBindingTests
         }
 
         Assert.Single(events.Take(count), e => e.Kind == PluginEventKind.NoteOn && e.Data1 == 60);
-        Assert.Equal(releasedBeforeAcknowledgement, events.Take(count).Any(e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 60));
         var input = project.ChainOf(track.Id)!.Id.Value;
-        Assert.Equal(!releasedBeforeAcknowledgement, midi.HasJunctionNotes(input, audioRunning: true));
-        if (!releasedBeforeAcknowledgement)
-        {
-            Assert.True(live.Post(track.Id, off, TimeSpan.Zero));
-            Assert.Empty(midi.Apply(Assert.IsType<RouteInput>(link.Sent[^1])));
-            count = target.LiveSource.Render(context, events);
-            Assert.Single(events.Take(count), e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 60);
-        }
+        Assert.True(midi.HasJunctionNotes(input, audioRunning: true));
+        Assert.True(live.Post(track.Id, off, TimeSpan.Zero));
+        Assert.Empty(midi.Apply(Assert.IsType<RouteInput>(link.Sent[^1])));
+        count = target.LiveSource.Render(context, events);
+        Assert.Single(events.Take(count), e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 60);
     }
 
     [Fact]
