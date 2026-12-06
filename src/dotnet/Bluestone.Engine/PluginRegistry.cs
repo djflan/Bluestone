@@ -16,6 +16,7 @@ internal sealed class PluginRegistry : IDisposable
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, Entry> _plugins = [];
     private HashSet<Guid> _graph = [];
+    private readonly HashSet<Guid> _graphCandidates = [];
     private HashSet<Guid> _routes = [];
 
     /// <param name="restarted">Started after a crash: each instance sweeps its plugin's notes before its first block.</param>
@@ -68,7 +69,17 @@ internal sealed class PluginRegistry : IDisposable
     {
         lock (_gate)
         {
-            _graph.UnionWith(keys);
+            _graphCandidates.UnionWith(keys);
+        }
+    }
+
+    /// <summary>Releases candidate devices not committed by the current graph.</summary>
+    public void ReleaseGraphCandidates()
+    {
+        lock (_gate)
+        {
+            _graphCandidates.Clear();
+            ReleaseUnused();
         }
     }
 
@@ -86,11 +97,7 @@ internal sealed class PluginRegistry : IDisposable
                 _routes = [.. keys];
             }
 
-            foreach (var gone in _plugins.Keys.Where(k => !_graph.Contains(k) && !_routes.Contains(k)).ToList())
-            {
-                _plugins.Remove(gone, out var entry);
-                entry!.Instance.Dispose();
-            }
+            ReleaseUnused();
         }
     }
 
@@ -142,6 +149,16 @@ internal sealed class PluginRegistry : IDisposable
             }
 
             _plugins.Clear();
+            _graphCandidates.Clear();
+        }
+    }
+
+    private void ReleaseUnused()
+    {
+        foreach (var gone in _plugins.Keys.Where(k => !_graph.Contains(k) && !_graphCandidates.Contains(k) && !_routes.Contains(k)).ToList())
+        {
+            _plugins.Remove(gone, out var entry);
+            entry!.Instance.Dispose();
         }
     }
 

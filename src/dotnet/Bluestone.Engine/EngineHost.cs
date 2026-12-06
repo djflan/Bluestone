@@ -54,6 +54,7 @@ internal static class EngineHost
                 CheckGraphRoutes = midi.CheckGraphRoutes,
                 PublishGraph = midi.PublishGraph,
                 PostLive = midi.PostLive,
+                CanPostLive = midi.CanPostLive,
                 JunctionNotes = midi.HasJunctionNotes,
                 StreamClosed = midi.AudioStreamClosed,
             };

@@ -124,6 +124,9 @@ internal sealed class AudioHost : IDisposable
     /// <summary>For tests: posts a channel message on a track's live route, as input received at the given time.</summary>
     public Func<Guid, byte, byte, byte, TimeSpan, bool>? PostLive { get; set; }
 
+    /// <summary>For tests: checks a channel message can reach a live route without posting it.</summary>
+    public Func<Guid, byte, byte, byte, bool>? CanPostLive { get; set; }
+
     /// <summary>Lock-free note snapshots of live routes, filtered by whether audio is running.</summary>
     public Func<Guid, bool, bool>? JunctionNotes { get; set; }
 
@@ -638,36 +641,43 @@ internal sealed class AudioHost : IDisposable
         }
 
         AudioGraphRealization? realized = null;
-        if (PublishGraph is { } publish)
+        try
         {
-            if (!publish(load.GraphId, RealizeInstruments, routes, PublishAudio, routeProblems))
+            if (PublishGraph is { } publish)
             {
-                RejectRoutes();
-                return false;
+                if (!publish(load.GraphId, RealizeInstruments, routes, PublishAudio, routeProblems))
+                {
+                    RejectRoutes();
+                    return false;
+                }
             }
-        }
-        else
-        {
-            var instruments = RealizeInstruments();
-            InstrumentsChanged?.Invoke(instruments);
-            PublishAudio();
-        }
-
-        _noteSources = description.NoteSources;
-        _plugins.Use(graph: true, realizer.PluginNodes.Keys);
-        if (acknowledge)
-        {
-            var problems = realized!.Problems.Concat(_attachProblems).Concat(routeProblems.Select(p => p.Message))
-                .Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
-            var loaded = new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]);
-            lock (_queues)
+            else
             {
-                _meters = null;
-                _outbox.Enqueue(loaded);
+                var instruments = RealizeInstruments();
+                InstrumentsChanged?.Invoke(instruments);
+                PublishAudio();
             }
-        }
 
-        return true;
+            _noteSources = description.NoteSources;
+            _plugins.Use(graph: true, realizer.PluginNodes.Keys);
+            if (acknowledge)
+            {
+                var problems = realized!.Problems.Concat(_attachProblems).Concat(routeProblems.Select(p => p.Message))
+                    .Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
+                var loaded = new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]);
+                lock (_queues)
+                {
+                    _meters = null;
+                    _outbox.Enqueue(loaded);
+                }
+            }
+
+            return true;
+        }
+        finally
+        {
+            _plugins.ReleaseGraphCandidates();
+        }
 
         IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> RealizeInstruments()
         {
@@ -757,6 +767,17 @@ internal sealed class AudioHost : IDisposable
             return "No audio device is open.";
         }
 
+        var frames = (render.Frames + engine.BlockFrames - 1) / engine.BlockFrames * engine.BlockFrames;
+        var notes = render.Notes.IsDefault ? [] : render.Notes;
+        foreach (var note in notes)
+        {
+            if (note.Frame >= 0 && note.Frame < frames
+                && CanPostLive?.Invoke(note.Track, note.Status, note.Data1, note.Data2) != true)
+            {
+                return $"Test input at frame {note.Frame} did not reach a live route for track {note.Track} in graph {engine.Graph.RouteVersion}.";
+            }
+        }
+
         engine.Transport.Follow(null, 0);
         engine.Transport.Play(0);
 
@@ -766,10 +787,8 @@ internal sealed class AudioHost : IDisposable
         try
         {
             // Whole blocks, so the next render starts on a block boundary as this one did.
-            var frames = (render.Frames + engine.BlockFrames - 1) / engine.BlockFrames * engine.BlockFrames;
             var samples = new float[frames * 2];
             var driver = new OfflineAudioDriver(engine) { StartTimestamp = Stopwatch.GetTimestamp() };
-            var notes = render.Notes.IsDefault ? [] : render.Notes;
             for (var done = 0; done < frames; done += render.CallbackFrames)
             {
                 var count = Math.Min(render.CallbackFrames, frames - done);

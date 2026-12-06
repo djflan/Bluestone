@@ -568,6 +568,32 @@ internal sealed class MidiEngine : IDisposable
         }
     }
 
+    internal bool CanPostLive(Guid track, byte status, byte data1, byte data2)
+    {
+        if (!LiveEvent.TryFromMidi(0, status, data1, data2, out _))
+        {
+            return false;
+        }
+
+        lock (_routes)
+        {
+            if (!_routeByTrack.TryGetValue(track, out var routes))
+            {
+                return false;
+            }
+
+            foreach (var route in routes)
+            {
+                if (!route.Released)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>An input the allocation check feeds by hand, as an input callback would.</summary>
     internal InputEntry AddTestInput(int handle, string provider, string name)
     {

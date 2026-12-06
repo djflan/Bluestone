@@ -102,6 +102,59 @@ public sealed class EngineRouteSourceBindingTests
     }
 
     [Fact]
+    public void FailedGraphPublication_ReleasesCandidatePlugins()
+    {
+        const int frames = 64;
+        const int rate = 48_000;
+        using var directory = new TestDirectory();
+        var shape = new ExchangeOptions(frames, 0, 2);
+        var exchangePath = directory.File("plugin");
+        using var worker = WorkerBlockExchange.Create(exchangePath, shape, 1);
+        using var plugins = new PluginRegistry(restarted: false);
+        var activeInstrument = Guid.NewGuid();
+        var activeLink = new DescribedPluginLink(shape, 1, TimeSpan.Zero, false, 0, new PluginDataPlane(exchangePath, 1, shape));
+        var activeInstance = plugins.Attach(activeInstrument, "Active instrument", activeLink, []);
+        plugins.Use(graph: true, [activeInstrument]);
+        plugins.Use(graph: false, [activeInstrument]);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: plugins);
+        using var audio = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: true, startThread: false, plugins: plugins)
+        {
+            CheckGraphRoutes = midi.CheckGraphRoutes,
+        };
+        audio.Apply(new SetAudio(1, true, null, rate, frames, 0, frames, false));
+        audio.RunPending();
+
+        var instrument = Guid.NewGuid();
+        var node = new DescribedNode(DescribedNodeKind.Plugin, instrument, "Instrument")
+        {
+            Link = new DescribedPluginLink(shape, 1, TimeSpan.Zero, false, 0, new PluginDataPlane(exchangePath, 1, shape)),
+        };
+        var description = AudioGraphDescription.Empty with
+        {
+            Nodes = [node],
+            Steps = [new DescribedStep(DescribedStepKind.AddNode, 0), new DescribedStep(DescribedStepKind.ConnectToMaster, 0)],
+            Retained = [instrument],
+        };
+        AttachedPluginInstance? instance = null;
+        audio.PublishGraph = (_, realize, _, _, _) =>
+        {
+            var instruments = realize();
+            instance = Assert.IsType<AttachedPluginInstance>(instruments[instrument].Node.Processor);
+            Assert.True(instance.IsAttached);
+            return false;
+        };
+
+        var graphPath = directory.File("graph");
+        File.WriteAllBytes(graphPath, AudioGraphImage.ToArray(description));
+        audio.Apply(new LoadAudioGraph(1, graphPath, rate, frames));
+        audio.RunPending();
+
+        Assert.NotNull(instance);
+        Assert.False(instance.IsAttached);
+        Assert.True(activeInstance.IsAttached);
+    }
+
+    [Fact]
     public void TestRender_ReportsAnUnroutableNoteInsteadOfReturningSilentSamples()
     {
         const int frames = 64;
@@ -109,6 +162,7 @@ public sealed class EngineRouteSourceBindingTests
         using var audio = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: true, startThread: false)
         {
             PostLive = midi.PostLive,
+            CanPostLive = midi.CanPostLive,
         };
         audio.Apply(new SetAudio(1, true, null, 48_000, frames, 0, frames, false));
         audio.RunPending();
@@ -123,6 +177,53 @@ public sealed class EngineRouteSourceBindingTests
             var result = Assert.Single(messages.OfType<TestRendered>());
             Assert.Contains(track.ToString(), result.Problem, StringComparison.Ordinal);
             Assert.Equal(0L, new FileInfo(path).Length);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void TestRender_RejectsAllInputsBeforePostingAnyNote()
+    {
+        const int frames = 64;
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        var routableTrack = Guid.NewGuid();
+        var unroutableTrack = Guid.NewGuid();
+        var postedTracks = new List<Guid>();
+        using var audio = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: true, startThread: false)
+        {
+            CanPostLive = (track, _, _, _) => track == routableTrack,
+            PostLive = (track, _, _, _, _) =>
+            {
+                postedTracks.Add(track);
+                return true;
+            },
+        };
+        audio.Apply(new SetAudio(1, true, null, 48_000, frames, 0, frames, false));
+        audio.RunPending();
+        var path = Path.GetTempFileName();
+        try
+        {
+            audio.Apply(new TestRender(1, path, 2 * frames, frames / 2,
+            [
+                new TestNote(routableTrack, 0, 0, 0x90, 69, 127),
+                new TestNote(unroutableTrack, frames / 2, 0, 0x90, 69, 127),
+            ]));
+            audio.RunPending();
+            var messages = new List<EngineMessage>();
+            audio.Report(messages.Add);
+            var rejected = Assert.Single(messages.OfType<TestRendered>());
+            Assert.Contains(unroutableTrack.ToString(), rejected.Problem, StringComparison.Ordinal);
+            Assert.Empty(postedTracks);
+
+            audio.Apply(new TestRender(2, path, frames, frames, [new TestNote(routableTrack, 0, 0, 0x90, 69, 127)]));
+            audio.RunPending();
+            messages.Clear();
+            audio.Report(messages.Add);
+            Assert.Null(Assert.Single(messages.OfType<TestRendered>()).Problem);
+            Assert.Equal([routableTrack], postedTracks);
         }
         finally
         {
