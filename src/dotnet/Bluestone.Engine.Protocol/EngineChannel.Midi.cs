@@ -93,8 +93,22 @@ public sealed partial class EngineChannel
                 writer.Guid(route.Track);
                 writer.Int32(route.Output);
                 writer.Int32(route.Ppqn);
-                WriteCount(ref writer, route.Stages.Length, EngineLimits.MaxRouteStages);
-                foreach (var stage in route.Stages)
+                var stageCount = route.Stages.Length;
+                var routeJunctions = route.Junctions.IsDefault ? [] : route.Junctions;
+                if (stageCount > EngineLimits.MaxRouteStages && route.Source is not null && route.Instrument is null && route.Output == -1)
+                {
+                    // Optional telemetry can use a prefix. Never cut the stages of a route that delivers MIDI.
+                    if (routeJunctions.Any(j => j.Stage < 0 || j.Stage > stageCount))
+                    {
+                        throw new EngineProtocolException("A junction must name a position within its route.");
+                    }
+
+                    stageCount = EngineLimits.MaxRouteStages;
+                    routeJunctions = [.. routeJunctions.Where(j => j.Stage <= stageCount)];
+                }
+
+                WriteCount(ref writer, stageCount, EngineLimits.MaxRouteStages);
+                foreach (var stage in route.Stages.AsSpan(0, stageCount))
                 {
                     writer.String(stage.Device);
                     writer.Int32(stage.Channel);
@@ -140,11 +154,10 @@ public sealed partial class EngineChannel
                     writer.Guid(source);
                 }
 
-                var routeJunctions = route.Junctions.IsDefault ? [] : route.Junctions;
                 WriteCount(ref writer, routeJunctions.Length, EngineLimits.MaxWatchedJunctions);
                 foreach (var junction in routeJunctions)
                 {
-                    if (junction.Stage < 0 || junction.Stage > route.Stages.Length)
+                    if (junction.Stage < 0 || junction.Stage > stageCount)
                     {
                         throw new EngineProtocolException("A junction must name a position within its route.");
                     }

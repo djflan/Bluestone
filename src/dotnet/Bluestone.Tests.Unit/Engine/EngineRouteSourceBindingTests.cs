@@ -1,15 +1,23 @@
+using Bluestone.Application.Engine;
+using Bluestone.Application.Live;
+using Bluestone.Application.Status;
 using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
 using Bluestone.Domain.Devices;
+using Bluestone.Domain.Midi;
+using Bluestone.Domain.Projects;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
 using Bluestone.Engine;
 using Bluestone.Engine.Protocol;
+using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
+using Bluestone.Midi.Wire;
 using Bluestone.Playback;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Protocol.Exchange;
+using Bluestone.Signal;
 using Bluestone.Signal.Live;
 using Bluestone.Tests.Unit.Playback;
 using PluginTransport = Bluestone.Plugins.Protocol.Exchange.TransportState;
@@ -18,6 +26,197 @@ namespace Bluestone.Tests.Unit.Engine;
 
 public sealed class EngineRouteSourceBindingTests
 {
+    [Theory]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, false, false, true)]
+    public async Task FirstAudition_WaitsForItsLateGraphRouteAndRespectsReleaseAndPanic(
+        bool applied, bool releasedBeforeAcknowledgement, bool newerPendingGraph, bool panic)
+    {
+        const int frames = 64;
+        await using var supervisor = new EngineSupervisor(new EngineSupervisorOptions(), new ActivityLog());
+        using var playback = new EnginePlayback(supervisor, new EnginePlaybackOptions());
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        using var live = new LiveInput(playback, new VirtualClock(TimeSpan.Zero), playback);
+        var link = new RecordingLink();
+        ((IEngineClient)playback).Connected(link, restarted: false);
+        live.CoordinateJunctionUpdatesWithGraph();
+        var definition = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.synth"),
+            Name = "Synth",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Audio,
+            Handles = EventClass.Notes,
+        };
+        var track = Track.Create("Not monitored");
+        var synth = DeviceInstance.Create(definition.ToReference());
+        var project = Project.CreateNew();
+        project = (project with { Sequence = project.Sequence.WithTrack(track) })
+            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [synth] });
+        live.Update(project, DeviceCatalog.BuiltIn.With(definition), (_, _) => null, new Dictionary<EndpointId, IMidiOutput>());
+        var target = new PluginNode(new TestProcessor(), "Instrument", frames);
+        var instruments = new Dictionary<Guid, (PluginNode, int)> { [synth.Id.Value] = (target, 0) };
+        var problems = new List<EngineProblem>();
+        var a = live.CaptureJunctions();
+        Assert.True(midi.PublishGraph(1, () => instruments, [], () => { }, problems));
+        live.ApplyJunctions(a, remoteGraphId: 1);
+
+        var b = live.CaptureJunctions(retainOutputs: true);
+        Assert.Empty(b.Routes);
+        var c = newerPendingGraph ? live.CaptureJunctions(retainOutputs: true) : null;
+        var runningGraph = applied ? 2 : 1;
+        if (applied)
+        {
+            Assert.True(midi.PublishGraph(2, () => instruments, [], () => { }, problems));
+            if (c is not null)
+            {
+                Assert.True(midi.PublishGraph(3, () => instruments, [], () => { }, problems));
+                runningGraph = 3;
+            }
+        }
+
+        var channel = MidiChannel.FromIndex(0);
+        var note = new NoteNumber(60);
+        var on = ChannelMessage.NoteOn(channel, note, new Velocity(100));
+        var off = ChannelMessage.NoteOff(channel, note, Velocity.DefaultRelease);
+        Assert.True(live.Post(track.Id, on, TimeSpan.Zero));
+        if (releasedBeforeAcknowledgement)
+        {
+            Assert.True(live.Post(track.Id, off, TimeSpan.Zero));
+        }
+
+        if (panic)
+        {
+            live.ReleaseAll();
+        }
+
+        Assert.DoesNotContain(link.Sent, message => message is SetRoute or RouteInput);
+        if (applied)
+        {
+            live.ApplyJunctions(b, remoteGraphId: 2);
+        }
+
+        live.FinishGraphSubmission(b.Version);
+        if (c is not null)
+        {
+            // B's acknowledgement arrived, but C can also have started running without this track.
+            Assert.DoesNotContain(link.Sent, message => message is SetRoute or RouteInput);
+            live.ApplyJunctions(c, remoteGraphId: 3);
+            live.FinishGraphSubmission(c.Version);
+        }
+
+        var commands = link.Sent.Where(message => message is SetRoute or RouteInput).ToArray();
+        Assert.Equal(runningGraph, Assert.IsType<SetRoute>(commands[0]).GraphId);
+        foreach (var command in commands)
+        {
+            Assert.Empty(midi.Apply(command));
+        }
+
+        var context = new AudioRenderContext(frames, 48_000, false, 0, false) { RouteVersion = runningGraph };
+        var events = new PluginEvent[frames];
+        var count = target.LiveSource!.Render(context, events);
+        if (panic)
+        {
+            Assert.Equal(0, count);
+            Assert.DoesNotContain(commands, message => message is RouteInput);
+            return;
+        }
+
+        Assert.Single(events.Take(count), e => e.Kind == PluginEventKind.NoteOn && e.Data1 == 60);
+        Assert.Equal(releasedBeforeAcknowledgement, events.Take(count).Any(e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 60));
+        var input = project.ChainOf(track.Id)!.Id.Value;
+        Assert.Equal(!releasedBeforeAcknowledgement, midi.HasJunctionNotes(input, audioRunning: true));
+        if (!releasedBeforeAcknowledgement)
+        {
+            Assert.True(live.Post(track.Id, off, TimeSpan.Zero));
+            Assert.Empty(midi.Apply(Assert.IsType<RouteInput>(link.Sent[^1])));
+            count = target.LiveSource.Render(context, events);
+            Assert.Single(events.Take(count), e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 60);
+        }
+    }
+
+    [Fact]
+    public void AnOutputClosedAfterRoutePreflight_DoesNotReplaceTheAcceptedGraphMeters()
+    {
+        const int frames = 64;
+        const int output = 1;
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        using var audio = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: true, startThread: false)
+        {
+            PublishGraph = midi.PublishGraph,
+        };
+        var closedAfterPreflight = false;
+        audio.CheckGraphRoutes = (specs, problems) =>
+        {
+            var ready = midi.CheckGraphRoutes(specs, problems);
+            if (!specs.IsEmpty && !closedAfterPreflight)
+            {
+                Assert.True(ready);
+                Assert.Empty(midi.Apply(new CloseOutput(output)));
+                closedAfterPreflight = true;
+            }
+
+            return ready;
+        };
+        audio.Apply(new SetAudio(1, true, null, 48_000, frames, 0, frames, false));
+        audio.Apply(new WatchJunctions([a, b]));
+        audio.RunPending();
+        var open = new OpenOutput(output, "loopback", "out", "Forwarded", Forwarded: true, Scheduled: false);
+        Assert.Empty(midi.Apply(open));
+        var graphPath = Path.GetTempFileName();
+        var routesPath = Path.GetTempFileName();
+        try
+        {
+            Assert.True(Submit(1, a, withRoute: false).Applied);
+            Assert.True(Meter(a).AudioAvailable);
+            Assert.False(Meter(b).AudioAvailable);
+
+            var rejected = Submit(2, b, withRoute: true);
+            Assert.True(closedAfterPreflight);
+            Assert.False(rejected.Applied);
+            Assert.Contains(rejected.Problems, p => p.Contains("output is not open", StringComparison.Ordinal));
+            Assert.Equal(1, audio.Engine!.Graph.RouteVersion);
+            Assert.True(Meter(a).AudioAvailable);
+            Assert.False(Meter(b).AudioAvailable);
+
+            Assert.Empty(midi.Apply(open));
+            Assert.True(Submit(3, b, withRoute: true).Applied);
+            Assert.False(Meter(a).AudioAvailable);
+            Assert.True(Meter(b).AudioAvailable);
+        }
+        finally
+        {
+            File.Delete(graphPath);
+            File.Delete(routesPath);
+        }
+
+        AudioGraphLoaded Submit(int graphId, Guid junction, bool withRoute)
+        {
+            var description = AudioGraphDescription.Empty with { MeterPoints = [new DescribedMeterPoint(junction, []) { IncludesMasterBus = true }] };
+            File.WriteAllBytes(graphPath, AudioGraphImage.ToArray(description));
+            using (var stream = File.Create(routesPath))
+            {
+                GraphRouteImage.Write(stream, withRoute
+                    ? [new SetRoute(graphId, Guid.Empty, output, 960, [], Source: Guid.NewGuid()) { GraphId = graphId }]
+                    : []);
+            }
+
+            audio.Apply(new LoadAudioGraph(graphId, graphPath, 48_000, frames) { RoutesPath = routesPath });
+            audio.RunPending();
+            var messages = new List<EngineMessage>();
+            audio.Report(messages.Add);
+            return Assert.Single(messages.OfType<AudioGraphLoaded>());
+        }
+
+        MeterSpec Meter(Guid junction) => Assert.Single(audio.Meters()!.Junctions, meter => meter.Key == junction).Levels;
+    }
+
     [Fact]
     public void AudioHost_RejectsAGraphWithItsRouteStagesAndSwitchesOnSuccessfulLoad()
     {
@@ -32,7 +231,11 @@ public sealed class EngineRouteSourceBindingTests
         var instruments = new Dictionary<Guid, (PluginNode, int)> { [targetId] = (target, 0) };
         audio.InstrumentsChanged = midi.UseInstruments;
         audio.CheckGraphRoutes = midi.CheckGraphRoutes;
-        audio.PublishGraph = (id, _, specs, publish, problems) => midi.PublishGraph(id, instruments, specs, publish, problems);
+        audio.PublishGraph = (id, realize, specs, publish, problems) => midi.PublishGraph(id, () =>
+        {
+            realize();
+            return instruments;
+        }, specs, publish, problems);
         audio.Apply(new SetAudio(1, true, null, 48_000, frames, 0, frames, false));
         audio.RunPending();
         var graphPath = Path.GetTempFileName();
@@ -306,6 +509,17 @@ public sealed class EngineRouteSourceBindingTests
         }
 
         public bool QueueParameterChange(uint parameterId, double normalizedValue, int sampleOffset) => true;
+    }
+
+    private sealed class RecordingLink : IEngineLink
+    {
+        public List<EngineMessage> Sent { get; } = [];
+
+        public bool Send(EngineMessage message)
+        {
+            Sent.Add(message);
+            return true;
+        }
     }
 
     private sealed class TestProcessor : IPluginProcessor

@@ -58,6 +58,8 @@ public sealed class LiveInput : IDisposable
     /// <summary>The block a plugin MIDI effect gets when the live thread runs it (1.3 ms at 48 kHz).</summary>
     public const int EffectBlockFrames = 64;
 
+    private const int DeferredGraphInputCapacity = 512;
+
     private readonly IPlaybackTransport _engine;
     private readonly IMonotonicClock _clock;
     private readonly ILiveRemote? _remote;
@@ -104,7 +106,8 @@ public sealed class LiveInput : IDisposable
     private long _junctionSnapshotVersion;
     private LiveJunctionSnapshot? _acceptedGraph;
     private long _acceptedRemoteGraphId;
-    private readonly Dictionary<long, (ImmutableArray<IMidiOutput> Outputs, ImmutableHashSet<TrackId> InputTracks)> _pendingGraphs = [];
+    private readonly Dictionary<long, (ImmutableArray<IMidiOutput> Outputs, ImmutableHashSet<TrackId> InputTracks, ImmutableArray<TrackId> Tracks)> _pendingGraphs = [];
+    private readonly Dictionary<TrackId, List<(ChannelMessage Message, TimeSpan Timestamp)>> _deferredGraphInputs = [];
     private long _lastSoftwareInput;
     private Thread? _thread;
     private volatile bool _running;
@@ -131,14 +134,14 @@ public sealed class LiveInput : IDisposable
             var context = Context();
             var tracks = KnownTracks();
             var routes = context is null ? [] : Plans(context, _coordinateJunctionUpdates ? true : null);
-            if (retainOutputs && context is not null)
+            if (retainOutputs && (context is not null || _remote is not null))
             {
-                var outputs = routes.Where(r => r.UsesAudioGraph && r.Endpoint is not null)
+                var outputs = context is null ? [] : routes.Where(r => r.UsesAudioGraph && r.Endpoint is not null)
                     .Select(r => context.Outputs.GetValueOrDefault(r.Endpoint!.Id)).OfType<IMidiOutput>().Distinct().ToImmutableArray();
                 ImmutableHashSet<TrackId> inputTracks = [.. routes.Where(r => r.Source is null && r.Instrument is not null).Select(r => r.Track)];
-                if (!outputs.IsEmpty || !inputTracks.IsEmpty)
+                if (_remote is not null || !outputs.IsEmpty || !inputTracks.IsEmpty)
                 {
-                    _pendingGraphs.Add(version, (outputs, inputTracks));
+                    _pendingGraphs.Add(version, (outputs, inputTracks, tracks));
                 }
             }
 
@@ -209,15 +212,52 @@ public sealed class LiveInput : IDisposable
             if (!through)
             {
                 _pendingGraphs.Remove(version);
-                return;
+            }
+            else
+            {
+                foreach (var older in _pendingGraphs.Keys.Where(v => v <= version).ToList())
+                {
+                    _pendingGraphs.Remove(older);
+                }
             }
 
-            foreach (var older in _pendingGraphs.Keys.Where(v => v <= version).ToList())
+            foreach (var (track, input) in _deferredGraphInputs.ToArray())
             {
-                _pendingGraphs.Remove(older);
+                if (PendingGraphOmits(track))
+                {
+                    continue;
+                }
+
+                _deferredGraphInputs.Remove(track);
+                if (_acceptedRemoteGraphId <= 0 || _runners.GetValueOrDefault(track) is not { } runners)
+                {
+                    continue;
+                }
+
+                var managed = runners.Where(r => IsManagedRemotely(r) && r.CanPlay).ToArray();
+                if (managed.Length == 0)
+                {
+                    continue;
+                }
+
+                if (!_acceptedGraph!.Tracks.Contains(track))
+                {
+                    foreach (var runner in managed)
+                    {
+                        Attach(runner);
+                    }
+                }
+
+                foreach (var (message, timestamp) in input)
+                {
+                    _remote!.PostGraph(track, message, timestamp);
+                }
             }
         }
     }
+
+    private bool PendingGraphOmits(TrackId track) =>
+        _pendingGraphs.Any(g => g.Key > (_acceptedGraph?.Version ?? 0) && !g.Value.Tracks.Contains(track));
 
     private IEnumerable<LiveRunner> ActiveRunners => _runners.Values.Concat(_sources.Values).SelectMany(r => r);
 
@@ -392,11 +432,25 @@ public sealed class LiveInput : IDisposable
             Release(track, message);
             Press(track, message);
             var runners = RunnersFor(track) ?? [];
+            var graphInputAccepted = true;
             if (_coordinateJunctionUpdates && _remote is not null && (source is null || !_remote.IsEngineInput(source))
                 && HasRemoteGraphInput(track, runners))
             {
                 // The accepting engine may already be running its next graph before its acknowledgement arrives.
-                _remote.PostGraph(track, message, timestamp);
+                if (!_deferredGraphInputs.TryGetValue(track, out var deferred))
+                {
+                    _remote.PostGraph(track, message, timestamp);
+                }
+                else if (deferred.Count < DeferredGraphInputCapacity)
+                {
+                    deferred.Add((message, timestamp));
+                }
+                else
+                {
+                    // Nothing buffered has sounded. Drop the batch rather than losing just a release.
+                    deferred.Clear();
+                    graphInputAccepted = false;
+                }
             }
 
             foreach (var runner in runners)
@@ -406,7 +460,7 @@ public sealed class LiveInput : IDisposable
                     continue;
                 }
 
-                played = true;
+                played |= graphInputAccepted || !IsManagedRemotely(runner);
                 if (runner.IsRemote)
                 {
                     // The engine already played input from its own inputs on its thru routes; the rest is sent there.
@@ -515,6 +569,11 @@ public sealed class LiveInput : IDisposable
                 _held.Clear();
             }
 
+            foreach (var input in _deferredGraphInputs.Values)
+            {
+                input.Clear();
+            }
+
             foreach (var track in _runners.Keys.ToList())
             {
                 Replace(track, [.. _runners[track].Select(r => IsManagedRemotely(r) ? r : Create(r.Plan))]);
@@ -617,6 +676,7 @@ public sealed class LiveInput : IDisposable
             _runners.Clear();
             _sources.Clear();
             _pendingGraphs.Clear();
+            _deferredGraphInputs.Clear();
             PublishNoteMeters();
         }
 
@@ -896,9 +956,18 @@ public sealed class LiveInput : IDisposable
             runner.FirstGraphVersion = graph.Version;
         }
 
-        if (runner.IsRemote && runner.RemoteRoute < 0 && (!IsManagedRemotely(runner) || !graphInstalled && _acceptedRemoteGraphId > 0))
+        var managed = IsManagedRemotely(runner);
+        if (runner.IsRemote && runner.RemoteRoute < 0 && (!managed || !graphInstalled && _acceptedRemoteGraphId > 0))
         {
-            var graphId = IsManagedRemotely(runner) ? _acceptedRemoteGraphId : 0;
+            // A newly auditioned track may be absent from a graph already running in the engine. Wait for
+            // acknowledgement rather than sending a stale binding followed by input that would have no destination.
+            if (managed && runner.Plan.Track != _monitored && PendingGraphOmits(runner.Plan.Track))
+            {
+                _deferredGraphInputs.TryAdd(runner.Plan.Track, []);
+                return;
+            }
+
+            var graphId = managed ? _acceptedRemoteGraphId : 0;
             var context = (graphId > 0 ? _acceptedGraph?.Context : null) ?? Context()!;
             runner.RemoteRoute = _remote!.Add(runner.Plan, runner.External,
                 new LiveContext(context.Project, context.Devices, context.Outputs, _ => null, null, _engine).Ppqn,

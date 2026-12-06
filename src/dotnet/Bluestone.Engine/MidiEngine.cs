@@ -43,6 +43,8 @@ internal sealed class MidiEngine : IDisposable
     private readonly bool _restarted;
     private readonly SystemMonotonicClock _clock = SystemMonotonicClock.Instance;
     private readonly PlaybackThread? _thread;
+    // Control and graph-building threads only: keep resolved outputs open through graph realization and publication.
+    private readonly Lock _outputChanges = new();
     private readonly ConcurrentDictionary<int, OutputEntry> _outputs = new();
     private readonly Dictionary<int, InputEntry> _inputs = [];
     private IMidiEndpointProvider? _provider;
@@ -152,11 +154,7 @@ internal sealed class MidiEngine : IDisposable
                     Open(open, problems);
                     break;
                 case CloseOutput close:
-                    if (_outputs.TryRemove(close.Handle, out var closing))
-                    {
-                        closing.Output.Dispose();
-                    }
-
+                    CloseOutput(close.Handle);
                     break;
                 case SetSlots slots:
                     Playback.SetOutputs([.. slots.Handles.Select(h => h >= 0 && _outputs.TryGetValue(h, out var o) ? o.Output : null)]);
@@ -187,8 +185,9 @@ internal sealed class MidiEngine : IDisposable
                 case Panic:
                     lock (_routes)
                     {
-                        if (ReplaceGraphRoutes([.. _graphRoutes.Select(id => _routeById[id].Spec)], problems, reset: true))
+                        if (ResolveGraphOutputs([.. _graphRoutes.Select(id => _routeById[id].Spec)], problems) is { } resolved)
                         {
+                            ReplaceGraphRoutes(resolved, problems, reset: true);
                             UseInstruments(_instruments);
                         }
                     }
@@ -402,23 +401,32 @@ internal sealed class MidiEngine : IDisposable
         }
     }
 
-    internal bool PublishGraph(long graphId, IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> instruments,
+    internal bool PublishGraph(long graphId, Func<IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>> realize,
         ImmutableArray<SetRoute>? specs, Action publish, List<EngineProblem> problems)
     {
-        lock (_routes)
+        lock (_outputChanges)
         {
-            if (specs is { } next && graphId != _routeGraphId)
+            List<(SetRoute Spec, IMidiOutput? Output)>? resolved = null;
+            if (specs is { } next && graphId != _routeGraphId && (resolved = ResolveGraphOutputs(next, problems)) is null)
             {
-                if (!ReplaceGraphRoutes(next, problems))
-                {
-                    return false;
-                }
-
-                _routeGraphId = graphId;
+                return false;
             }
 
-            UseInstruments(instruments);
-            publish();
+            // Realization mutates shared nodes and meters. Do it only once route outputs are known to be usable,
+            // and don't hold the lock used by live MIDI input and pumping while building the audio graph.
+            var instruments = realize();
+            lock (_routes)
+            {
+                if (resolved is not null)
+                {
+                    ReplaceGraphRoutes(resolved, problems);
+                    _routeGraphId = graphId;
+                }
+
+                UseInstruments(instruments);
+                publish();
+            }
+
             return true;
         }
     }
@@ -426,20 +434,31 @@ internal sealed class MidiEngine : IDisposable
     internal bool CheckGraphRoutes(ImmutableArray<SetRoute> specs, List<EngineProblem> problems) =>
         specs.All(spec => TryOutput(spec, problems, out _));
 
-    // Build every replacement before retiring anything: a failed route attachment must not partially commit a graph.
-    private bool ReplaceGraphRoutes(ImmutableArray<SetRoute> specs, List<EngineProblem> problems, bool reset = false)
+    private List<(SetRoute Spec, IMidiOutput? Output)>? ResolveGraphOutputs(ImmutableArray<SetRoute> specs, List<EngineProblem> problems)
+    {
+        var resolved = new List<(SetRoute, IMidiOutput?)>(specs.Length);
+        foreach (var spec in specs)
+        {
+            if (!TryOutput(spec, problems, out var output))
+            {
+                return null;
+            }
+
+            resolved.Add((spec, output));
+        }
+
+        return resolved;
+    }
+
+    // Under _routes. Build every replacement before retiring anything.
+    private void ReplaceGraphRoutes(List<(SetRoute Spec, IMidiOutput? Output)> specs, List<EngineProblem> problems, bool reset = false)
     {
         var old = _graphRoutes.Select(id => _routeById[id]).ToArray();
         var kept = new Dictionary<EngineRoute, SetRoute>();
         var added = new List<EngineRoute>();
         var independentPlugins = _routeById.Values.Where(r => !_graphRoutes.Contains(r.Id)).SelectMany(r => r.PluginDevices).ToHashSet();
-        foreach (var spec in specs)
+        foreach (var (spec, output) in specs)
         {
-            if (!TryOutput(spec, problems, out var output))
-            {
-                return false;
-            }
-
             if (spec.Stages.Any(s => s.Plugin is { } plugin && independentPlugins.Contains(plugin.Device)))
             {
                 continue; // An immediate route may have claimed the plugin after the snapshot was prepared.
@@ -481,7 +500,6 @@ internal sealed class MidiEngine : IDisposable
         }
 
         UseRoutePlugins();
-        return true;
     }
 
     /// <summary>
@@ -680,10 +698,7 @@ internal sealed class MidiEngine : IDisposable
 
     private void Open(OpenOutput open, List<EngineProblem> problems)
     {
-        if (_outputs.TryRemove(open.Handle, out var replaced))
-        {
-            replaced.Output.Dispose();
-        }
+        CloseOutput(open.Handle);
 
         var id = new EndpointId(open.Provider, open.Key);
         IMidiOutput output;
@@ -707,7 +722,21 @@ internal sealed class MidiEngine : IDisposable
             Sweep(output);
         }
 
-        _outputs[open.Handle] = new OutputEntry(output);
+        lock (_outputChanges)
+        {
+            _outputs[open.Handle] = new OutputEntry(output);
+        }
+    }
+
+    private void CloseOutput(int handle)
+    {
+        OutputEntry? closing;
+        lock (_outputChanges)
+        {
+            _outputs.TryRemove(handle, out closing);
+        }
+
+        closing?.Output.Dispose();
     }
 
     // All Notes Off before anything else: hardware does not release notes when a port closes (ADR 0044).

@@ -95,6 +95,51 @@ public sealed class LiveSourceRouteTests
     }
 
     [Fact]
+    public void AnUnsunkBareTrack_ReportsTheSourceNoteAndItsRelease()
+    {
+        using var playback = new PlaybackFixture();
+        using var live = new LiveInput(playback.Engine, playback.Clock);
+        var generator = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.bare-track-source"),
+            Name = "Generator",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Audio | SignalKinds.Events,
+            Handles = EventClass.Transmitted,
+            EventThru = EventClass.None,
+        };
+        var sourceDevice = DeviceInstance.Create(generator.ToReference());
+        var track = Track.Create("Generator");
+        var receiver = Track.Create("Receiver");
+        var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [sourceDevice] };
+        var project = Project.CreateNew();
+        project = (project with
+        {
+            Sequence = project.Sequence.WithTrack(track).WithTrack(receiver),
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.Device(sourceDevice.Id), SignalNode.Track(receiver.Id))],
+        }).WithChain(chain);
+        var emitter = new Emitter();
+        var source = new PluginNode(emitter, "Generator", Block);
+        live.UseInstruments(new Dictionary<DeviceId, PluginNode> { [sourceDevice.Id] = source });
+        live.Update(project, DeviceCatalog.BuiltIn.With(generator), (_, _) => null, new Dictionary<EndpointId, IMidiOutput>());
+
+        var input = Rig.Silence();
+        var output = Rig.Silence();
+        emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        RenderSource(source, 0, input, output);
+        live.Pump();
+        Assert.True(source.NotesHeld);
+        Assert.True(live.HasJunctionNotes(receiver.Id.Value));
+
+        emitter.Next = [PluginEvent.NoteOff(0, 0, 60)];
+        RenderSource(source, 1, input, output);
+        live.Pump();
+        Assert.False(source.NotesHeld);
+        Assert.False(live.HasJunctionNotes(receiver.Id.Value));
+    }
+
+    [Fact]
     public void TransformedTerminalTail_ReportsGateAndReleaseWithoutAnInstrument()
     {
         using var playback = new PlaybackFixture();

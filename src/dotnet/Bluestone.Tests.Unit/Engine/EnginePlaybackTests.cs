@@ -4,6 +4,7 @@ using Bluestone.Application.Sessions;
 using Bluestone.Application.Status;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
+using Bluestone.Domain.Projects;
 using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
@@ -12,6 +13,7 @@ using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
 using Bluestone.Playback;
 using Bluestone.Profiles;
+using Bluestone.Signal;
 using Bluestone.Signal.Live;
 
 namespace Bluestone.Tests.Unit.Engine;
@@ -308,6 +310,55 @@ public sealed class EnginePlaybackTests : IAsyncDisposable
         Assert.Null(read.Instrument);
         Assert.Equal(arp.Definition.Id.Value, Assert.Single(read.Stages).Device);
         Assert.Equal(new RouteJunction(arp.Id.Value, 1), Assert.Single(read.Junctions));
+    }
+
+    [Fact]
+    public void AnOversizedObservationOnlyTail_WritesTheRepresentablePrefixWithoutTruncatingDeliveryRoutes()
+    {
+        var generator = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.generator"),
+            Name = "Generator",
+            Origin = DeviceOrigin.Plugin,
+            Produces = SignalKinds.Audio | SignalKinds.Events,
+        };
+        var synth = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.synth"),
+            Name = "Synth",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Audio,
+            Handles = EventClass.Notes,
+        };
+        var source = DeviceInstance.Create(generator.ToReference());
+        var instrument = DeviceInstance.Create(synth.ToReference());
+        var transposers = Enumerable.Range(0, EngineLimits.MaxRouteStages + 1).Select(_ => BuiltInDevices.CreateTranspose(1)).ToArray();
+        var track = Track.Create("Generator");
+        var played = Track.Create("Played");
+        var project = Project.CreateNew();
+        project = (project with { Sequence = project.Sequence.WithTrack(track).WithTrack(played) })
+            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [source, .. transposers] })
+            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(played.Id)) with { Devices = [instrument] });
+        using var live = new LiveInput(_playback, new VirtualClock(TimeSpan.Zero));
+        live.Update(project, DeviceCatalog.BuiltIn.With(generator).With(synth), (_, _) => null, new Dictionary<EndpointId, IMidiOutput>());
+        live.Monitored = played.Id;
+        var snapshot = live.CaptureJunctions();
+        Assert.Equal(EngineLimits.MaxRouteStages + 1, Assert.Single(snapshot.Routes, r => r.Source == source.Id).Stages.Length);
+
+        using var image = new MemoryStream();
+        _playback.WriteGraphRoutes(image, snapshot, graphId: 1);
+        image.Position = 0;
+
+        var routes = GraphRouteImage.Read(image);
+        var route = Assert.Single(routes, r => r.Source == source.Id.Value);
+        Assert.Equal(EngineLimits.MaxRouteStages, route.Stages.Length);
+        Assert.Equal(new RouteJunction(transposers[^2].Id.Value, EngineLimits.MaxRouteStages), route.Junctions[^1]);
+        Assert.DoesNotContain(route.Junctions, j => j.Key == transposers[^1].Id.Value);
+        Assert.Equal(played.Id.Value, Assert.Single(routes, r => r.Instrument == instrument.Id.Value).Track);
+        var stages = route.Stages.Add(route.Stages[^1]);
+        Assert.Throws<ArgumentException>(() =>
+            EngineChannel.Encode(route with { Instrument = Guid.NewGuid(), Stages = stages }, new byte[EngineLimits.MaxFrameBytes]));
     }
 
     [Fact]

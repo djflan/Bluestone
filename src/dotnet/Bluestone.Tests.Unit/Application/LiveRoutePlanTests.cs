@@ -430,6 +430,47 @@ public sealed class LiveRoutePlanTests
         Assert.Contains(new LiveJunction(bareTrack.Id.Value, plan.Junctions[^1].Stage), plan.Junctions);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATransparentSendToABareTrack_ObservesItWithoutAnOnwardDestination(bool followedByUnsunkPlugin)
+    {
+        var source = Of(Chords);
+        var (project, _) = TrackWith(source);
+        var receiver = Track.Create("Receiver");
+        project = project with
+        {
+            Sequence = project.Sequence.WithTrack(receiver),
+            Connections = [SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.Track(receiver.Id))],
+        };
+
+        var catalog = Catalog.With(Chords);
+        if (followedByUnsunkPlugin)
+        {
+            var effect = new DeviceDefinition
+            {
+                Id = new DeviceDefinitionId("plugin:test.unsunk"),
+                Name = "Unsunk effect",
+                Origin = DeviceOrigin.Plugin,
+                Consumes = SignalKinds.Events,
+                Produces = SignalKinds.Events,
+                Handles = EventClass.Notes,
+            };
+            var rack = DeviceChain.Create(ChainOwner.Rack, "Unsunk") with { Devices = [Of(effect)] };
+            project = project.WithChain(rack) with
+            {
+                Connections = project.Connections.Add(SignalConnection.Create(SignalKind.Events, SignalNode.Track(receiver.Id), SignalNode.Rack(rack.Id))),
+            };
+            catalog = catalog.With(effect);
+        }
+
+        var plan = Assert.Single(LiveRoutePlan.FindFrom(project, source.Id, catalog, (_, _) => null));
+
+        Assert.Equal(LiveTargetKind.None, plan.Target);
+        Assert.Empty(plan.Stages);
+        Assert.Equal([new LiveJunction(source.Id.Value, 0), new LiveJunction(receiver.Id.Value, 0)], plan.Junctions);
+    }
+
     [Fact]
     public void FromADeviceThatIsNotARunTimeSource_ThereAreNoRoutes()
     {
