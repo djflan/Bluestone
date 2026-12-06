@@ -66,6 +66,7 @@ internal sealed class AudioHost : IDisposable
     private SetAudio? _wanted;
     private MixerMeterSettings _mixerMeterSettings = MixerMeterSettings.Default;
     private IAudioOutput? _output;
+    private long _streamGeneration;
     private AudioEngine? _engine;
     private AudioGraphRealizer? _realizer;
     private readonly Lock _watchGate = new();
@@ -119,8 +120,8 @@ internal sealed class AudioHost : IDisposable
     /// <summary>For tests: posts a channel message on a track's live route, as input received at the given time.</summary>
     public Func<Guid, byte, byte, byte, TimeSpan, bool>? PostLive { get; set; }
 
-    /// <summary>Lock-free note snapshots of independent live routes, read by the status reporter.</summary>
-    public Func<Guid, bool>? JunctionNotes { get; set; }
+    /// <summary>Lock-free note snapshots of live routes, filtered by whether audio is running.</summary>
+    public Func<Guid, bool, bool>? JunctionNotes { get; set; }
 
     /// <summary>The engine rendering now, if a device is open.</summary>
     internal AudioEngine? Engine => Volatile.Read(ref _engine);
@@ -458,6 +459,7 @@ internal sealed class AudioHost : IDisposable
         }
 
         _output = output;
+        _streamGeneration++;
 
         // The graph Bluestone described last plays again if it was described for this stream.
         if (_lastGraph is { } last)
@@ -626,7 +628,12 @@ internal sealed class AudioHost : IDisposable
         if (acknowledge)
         {
             var problems = realized.Problems.Concat(_attachProblems).Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
-            Post(new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]));
+            var loaded = new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]);
+            lock (_queues)
+            {
+                _meters = null;
+                _outbox.Enqueue(loaded);
+            }
         }
     }
 
@@ -741,7 +748,7 @@ internal sealed class AudioHost : IDisposable
             : AudioDeviceState.Off;
         var problem = _problem is null ? null : Shorten(_problem);
         return _output is { } output && _engine is { } engine
-            ? new AudioDeviceStatus(_wanted?.Request ?? 0, state, problem, output.SampleRate, output.Channels, engine.BlockFrames, output.QueuedFrames, output.RenderThreadPolicy, output.Status.DeviceBufferFrames)
+            ? new AudioDeviceStatus(_wanted?.Request ?? 0, state, problem, output.SampleRate, output.Channels, engine.BlockFrames, output.QueuedFrames, output.RenderThreadPolicy, output.Status.DeviceBufferFrames) { StreamGeneration = _streamGeneration }
             : new AudioDeviceStatus(_wanted?.Request ?? 0, state, problem, 0, 0, 0, 0, null);
     }
 
@@ -803,8 +810,8 @@ internal sealed class AudioHost : IDisposable
                 var source = _noteSources.GetValueOrDefault(key, key);
                 reading = reading with
                 {
-                    NotesHeld = JunctionNotes?.Invoke(key) == true
-                        || JunctionNotes?.Invoke(source) == true
+                    NotesHeld = JunctionNotes?.Invoke(key, true) == true
+                        || source != key && JunctionNotes?.Invoke(source, true) == true
                         || realizer.PluginNodes.GetValueOrDefault(source)?.NotesHeld == true,
                 };
                 junctions.Add(new StripMeter(key, Meter(reading)));
@@ -825,7 +832,7 @@ internal sealed class AudioHost : IDisposable
         var junctions = ImmutableArray.CreateBuilder<StripMeter>();
         foreach (var key in watched)
         {
-            if (JunctionNotes?.Invoke(key) == true)
+            if (JunctionNotes?.Invoke(key, false) == true)
             {
                 junctions.Add(new StripMeter(key, new MeterSpec(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true }));
             }

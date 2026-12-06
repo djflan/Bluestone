@@ -521,14 +521,6 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 OnGraphLoaded(link, loaded);
                 break;
             case AudioStatus status:
-                lock (_gate)
-                {
-                    if (!ReferenceEquals(link, _link))
-                    {
-                        return;
-                    }
-                }
-
                 var strips = new Dictionary<Guid, MeterReading>(status.Strips.Length);
                 var mixerStrips = new Dictionary<Guid, MixerMeterReading>(status.Strips.Length);
                 foreach (var strip in status.Strips)
@@ -543,7 +535,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                     junctions[junction.Key] = Reading(junction.Levels);
                 }
 
-                Volatile.Write(ref _meters, new Meters(
+                var meters = new Meters(
                     Reading(status.Master),
                     strips,
                     status.Counters,
@@ -552,7 +544,14 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                     mixerStrips)
                 {
                     Junctions = junctions,
-                });
+                };
+                lock (_gate)
+                {
+                    if (ReferenceEquals(link, _link))
+                    {
+                        Volatile.Write(ref _meters, meters);
+                    }
+                }
                 break;
             case TestRendered rendered:
                 TaskCompletionSource<string?>? done;
@@ -621,9 +620,9 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             {
                 // A graph is about to be described for this stream; until the engine applies it, audio is not ready.
                 ForgetAnsweredGraphs();
-                Volatile.Write(ref _meters, Meters.None);
             }
-            else if (!open)
+
+            if (describe || prepare is not null || !open || previous?.StreamGeneration != status.StreamGeneration)
             {
                 Volatile.Write(ref _meters, Meters.None);
             }
@@ -656,9 +655,12 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 _engineProblems = loaded.Problems;
             }
 
-            if (ReferenceEquals(link, _link) && loaded.Applied && loaded.GraphId >= _firstGraphOfStream)
+            if (ReferenceEquals(link, _link) && loaded.Applied && loaded.GraphId >= _firstGraphOfStream && loaded.GraphId > _answeredGraph)
             {
-                _answeredGraph = Math.Max(_answeredGraph, loaded.GraphId);
+                var junctions = _meters.Junctions.Where(pair => pair.Value.AudioAvailable)
+                    .ToDictionary(pair => pair.Key, pair => pair.Value with { NotesHeld = false });
+                Volatile.Write(ref _meters, _meters with { Junctions = junctions });
+                _answeredGraph = loaded.GraphId;
                 PlayingGraph = loaded.GraphId;
                 _latencyFrames = loaded.LatencyFrames;
                 changed = !loaded.Problems.SequenceEqual(_engineProblems);

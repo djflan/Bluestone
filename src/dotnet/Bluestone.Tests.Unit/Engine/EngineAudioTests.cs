@@ -223,6 +223,51 @@ public sealed class EngineAudioTests : IAsyncDisposable
     }
 
     [Fact]
+    public void ReplacingTheAudioStreamAtTheSameFormat_ClearsJunctionsButUnchangedStatusKeepsThem()
+    {
+        var link = new RecordingLink();
+        var junction = Guid.NewGuid();
+        var open = new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null) { StreamGeneration = 1 };
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        Client.Received(link, open);
+        _audio.Rebuild();
+        Client.Received(link, new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { NotesHeld = true })],
+        });
+        Client.Received(link, open with { Request = 2 });
+        Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
+
+        Client.Received(link, open with { Request = 3, StreamGeneration = 2 });
+
+        Assert.Null(_audio.JunctionMeterOf(junction));
+    }
+
+    [Fact]
+    public void TheJunctionSnapshotClearsOnlyWhenAReplacementGraphApplies()
+    {
+        var link = new RecordingLink();
+        var junction = Guid.NewGuid();
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
+        _audio.Rebuild();
+        var graph = _audio.DescribedGraph;
+        Client.Received(link, new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { NotesHeld = true })],
+        });
+        Client.Received(link, new AudioGraphLoaded(graph, false, 0, ["Graph rejected."]));
+        Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
+
+        _audio.Rebuild();
+        Client.Received(link, new AudioGraphLoaded(_audio.DescribedGraph, true, 0, []));
+
+        Assert.True(_audio.JunctionMeterOf(junction) is { NotesHeld: false, AudioAvailable: true });
+    }
+
+    [Fact]
     public async Task AGraph_IsDescribedForTheOpenStream_AndItsFileIsDeletedOnceANewerOneIsLoaded()
     {
         var link = new RecordingLink();

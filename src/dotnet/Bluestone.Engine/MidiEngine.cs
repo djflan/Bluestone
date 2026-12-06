@@ -50,13 +50,13 @@ internal sealed class MidiEngine : IDisposable
     // Live routes: the input callbacks, the live thread, and the control thread, under _routes.
     private readonly Lock _routes = new();
     private readonly Dictionary<int, EngineRoute> _routeById = [];
-    private LiveNoteTelemetry[] _noteMeters = [];
+    private EngineRoute[] _noteRoutes = [];
 
-    internal bool HasJunctionNotes(Guid key)
+    internal bool HasJunctionNotes(Guid key, bool audioRunning)
     {
-        foreach (var meter in Volatile.Read(ref _noteMeters))
+        foreach (var route in Volatile.Read(ref _noteRoutes))
         {
-            if (meter.HasHeldNotes(key))
+            if ((audioRunning || route.Source is null && route.Instrument is null) && route.Notes.HasHeldNotes(key))
             {
                 return true;
             }
@@ -542,7 +542,7 @@ internal sealed class MidiEngine : IDisposable
     // moment longer, so those releases still pass through them. Under _routes.
     private void Retire(EngineRoute route)
     {
-        Volatile.Write(ref _noteMeters, [.. _noteMeters.Where(m => !ReferenceEquals(m, route.Notes))]);
+        Volatile.Write(ref _noteRoutes, [.. _noteRoutes.Where(r => !ReferenceEquals(r, route))]);
         route.ReleaseNow();
         route.BindSource(null);
         route.Unbind(_players);
@@ -680,7 +680,7 @@ internal sealed class MidiEngine : IDisposable
             }
 
             _routeById[spec.Route] = route;
-            Volatile.Write(ref _noteMeters, [.. _noteMeters, route.Notes]);
+            Volatile.Write(ref _noteRoutes, [.. _noteRoutes, route]);
             Index(spec.Track);
             route.StoppedTempo = StoppedTempo();
             Bind(route);

@@ -64,6 +64,9 @@ public enum AudioDeviceState : byte
 /// <param name="DeviceBufferFrames">The device callback size, as reported by the audio backend (0 when none is open).</param>
 public sealed record AudioDeviceStatus(long Request, AudioDeviceState State, string? Problem, int SampleRate, int Channels, int BlockFrames, int QueuedFrames, string? RenderThreadPolicy, int DeviceBufferFrames = 0) : EngineMessage
 {
+    /// <summary>Changes when a stream opens, even if its format is unchanged; zero when no stream is open.</summary>
+    public long StreamGeneration { get; init; }
+
     public override EngineMessageType Type => EngineMessageType.AudioDeviceStatus;
 }
 
