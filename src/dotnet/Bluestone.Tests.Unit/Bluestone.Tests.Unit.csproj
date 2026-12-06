@@ -14,6 +14,7 @@
     <ProjectReference Include="../Bluestone.Audio/Bluestone.Audio.csproj" />
     <ProjectReference Include="../Bluestone.Benchmarks/Bluestone.Benchmarks.csproj" />
     <ProjectReference Include="../Bluestone.Domain/Bluestone.Domain.csproj" />
+    <ProjectReference Include="../Bluestone.Engine/Bluestone.Engine.csproj" />
     <ProjectReference Include="../Bluestone.Infrastructure/Bluestone.Infrastructure.csproj" />
     <ProjectReference Include="../Bluestone.Midi/Bluestone.Midi.csproj" />
     <ProjectReference Include="../Bluestone.Playback/Bluestone.Playback.csproj" />
