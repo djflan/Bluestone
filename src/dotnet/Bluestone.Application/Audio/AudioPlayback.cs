@@ -1,7 +1,9 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Bluestone.Application.Sessions;
 using Bluestone.Audio;
 using Bluestone.Audio.Devices;
+using Bluestone.Audio.Plugins;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Mixing;
 using Bluestone.Domain.Sequencing;
@@ -48,7 +50,8 @@ public sealed class AudioPlayback : IAudioPlayback
     private AudioEngine? _engine;
     private IAudioOutput? _output;
     private ProjectAudioGraph? _graph;
-    private IReadOnlyCollection<Guid> _watched = [];
+    private FrozenSet<Guid> _watched = FrozenSet<Guid>.Empty;
+    private ImmutableDictionary<Guid, Guid> _noteSources = ImmutableDictionary<Guid, Guid>.Empty;
     private Timer? _check;
     private AudioSettings? _wanted;
     private string? _wantedName;
@@ -92,6 +95,7 @@ public sealed class AudioPlayback : IAudioPlayback
         _prepareFormat = prepareFormat;
         _checkInterval = checkInterval ?? DefaultCheckInterval;
         _clock = clock ?? SystemMonotonicClock.Instance;
+        _playback.Live.CoordinateJunctionUpdatesWithGraph();
         _playback.Refreshed += (_, _) => _ = Task.Run(Rebuild);
         _playback.Live.MonitoredInstrumentChanged += (_, _) =>
         {
@@ -318,15 +322,32 @@ public sealed class AudioPlayback : IAudioPlayback
     private static MixerMeterSettings UnpackMixerMeterSettings(long packed) =>
         new((MixerMeterMode)(byte)(packed >> 32), (int)(packed & 0xFF) - 36);
 
-    public MeterReading? JunctionMeterOf(Guid junction) =>
-        IsRunning && _graph is { } graph && graph.JunctionMeterOf(junction) is { IsWatched: true } meter ? meter.Read() : null;
+    public MeterReading? JunctionMeterOf(Guid junction)
+    {
+        if (!Volatile.Read(ref _watched).Contains(junction))
+        {
+            return null;
+        }
+
+        var graph = IsRunning ? _graph : null;
+        var source = graph is null ? junction : Volatile.Read(ref _noteSources).GetValueOrDefault(junction, junction);
+        var notesHeld = _playback.Live.HasJunctionNotes(junction)
+            || _playback.Live.HasJunctionNotes(source)
+            || graph?.PluginNodes.GetValueOrDefault(new DeviceId(source))?.NotesHeld == true;
+        if (graph?.JunctionMeterOf(junction) is not { } meter)
+        {
+            return notesHeld ? new MeterReading(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true } : null;
+        }
+
+        return meter.Read() with { NotesHeld = notesHeld };
+    }
 
     public void WatchJunctions(IReadOnlyCollection<Guid> junctions)
     {
         ArgumentNullException.ThrowIfNull(junctions);
         lock (_gate)
         {
-            _watched = [.. junctions];
+            Volatile.Write(ref _watched, junctions.ToFrozenSet());
             _graph?.WatchJunctions(_watched);
         }
     }
@@ -338,26 +359,46 @@ public sealed class AudioPlayback : IAudioPlayback
         {
             if (_engine is not { } engine || _graph is not { } graph)
             {
+                var offline = _playback.CaptureAudioGraphSnapshot();
+                _playback.Live.ApplyJunctions(offline.Junctions);
                 return;
             }
 
-            if (_playback.Routing is not { } routing)
+            var snapshot = _playback.CaptureAudioGraphSnapshot(retainOutputs: true);
+            try
             {
-                engine.Publish(AudioGraph.Silent(engine.BlockFrames));
-                return;
-            }
+                if (snapshot.Routing is not { } routing)
+                {
+                    _playback.Live.PublishGraph(snapshot.Junctions, ImmutableDictionary<DeviceId, PluginNode>.Empty, _ => 0, () =>
+                    {
+                        engine.Publish(AudioGraph.Silent(engine.BlockFrames));
+                        Volatile.Write(ref _noteSources, ImmutableDictionary<Guid, Guid>.Empty);
+                    });
+                    return;
+                }
 
-            var directory = _session.FilePath is { } path ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;
-            graph.Monitored = _wanted?.LowLatencyMonitoring == true ? _playback.Live.MonitoredInstruments : [];
-            var result = graph.Build(_session.Project, routing.Graph, _playback.Devices, directory);
-            // Live routes bind to the new graph's nodes before it renders, so its first block already plays them.
-            _playback.Live.UseInstruments(graph.PluginNodes, node => result.Graph.DelayToMasterOf(node) ?? 0);
-            engine.Publish(result.Graph);
-            var changed = !result.Problems.SequenceEqual(GraphProblems);
-            GraphProblems = result.Problems;
-            if (changed)
+                var directory = _session.FilePath is { } path ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;
+                graph.Monitored = _wanted?.LowLatencyMonitoring == true ? snapshot.Junctions.MonitoredInstruments : [];
+                var result = graph.Build(routing.Project, routing.Graph, routing.Devices, directory);
+                result.Graph.RouteVersion = snapshot.Junctions.Version;
+                var noteSources = ProjectAudioGraph.TransparentNoteSources(routing.Project, routing.Devices);
+                // Live routes bind to the new graph's nodes before it renders, so its first block already plays them.
+                _playback.Live.PublishGraph(snapshot.Junctions, graph.PluginNodes, node => result.Graph.DelayToMasterOf(node) ?? 0, () =>
+                {
+                    engine.Publish(result.Graph);
+                    Volatile.Write(ref _noteSources, noteSources);
+                });
+                var changed = !result.Problems.SequenceEqual(GraphProblems);
+                GraphProblems = result.Problems;
+                if (changed)
+                {
+                    Changed?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            finally
             {
-                Changed?.Invoke(this, EventArgs.Empty);
+                _playback.Live.FinishGraphSubmission(snapshot.Junctions.Version);
+                _playback.CloseUnusedGraphOutputs();
             }
         }
     }

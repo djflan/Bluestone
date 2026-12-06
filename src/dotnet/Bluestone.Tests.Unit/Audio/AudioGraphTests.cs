@@ -444,7 +444,7 @@ public sealed class AudioGraphTests
 
         Assert.Equal(0.75f, junction.Read().PeakLeft, 2);
         Assert.Equal(0.75f, junction.Read().PeakRight, 2);
-        Assert.Equal(default, idle.Read());
+        Assert.Equal(new MeterReading(0, 0, 0, 0), idle.Read());
         Assert.Equal(0.25, output.Max(), 2);
     }
 

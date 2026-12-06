@@ -66,11 +66,13 @@ internal sealed class AudioHost : IDisposable
     private SetAudio? _wanted;
     private MixerMeterSettings _mixerMeterSettings = MixerMeterSettings.Default;
     private IAudioOutput? _output;
+    private long _streamGeneration;
     private AudioEngine? _engine;
     private AudioGraphRealizer? _realizer;
     private readonly Lock _watchGate = new();
     private Guid[] _watched = [];
-    private (LoadAudioGraph Load, AudioGraphDescription Description)? _lastGraph;
+    private ImmutableDictionary<Guid, Guid> _noteSources = ImmutableDictionary<Guid, Guid>.Empty;
+    private (LoadAudioGraph Load, AudioGraphDescription Description, ImmutableArray<SetRoute>? Routes)? _lastGraph;
     private string? _problem;
     private string? _waitingReason;
     private string? _wantedName;
@@ -115,8 +117,18 @@ internal sealed class AudioHost : IDisposable
     /// </summary>
     public Action<IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>>? InstrumentsChanged { get; set; }
 
+    public Func<ImmutableArray<SetRoute>, List<EngineProblem>, bool>? CheckGraphRoutes { get; set; }
+
+    public Func<long, Func<IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>>, ImmutableArray<SetRoute>?, Action, List<EngineProblem>, bool>? PublishGraph { get; set; }
+
     /// <summary>For tests: posts a channel message on a track's live route, as input received at the given time.</summary>
     public Func<Guid, byte, byte, byte, TimeSpan, bool>? PostLive { get; set; }
+
+    /// <summary>Lock-free note snapshots of live routes, filtered by whether audio is running.</summary>
+    public Func<Guid, bool, bool>? JunctionNotes { get; set; }
+
+    /// <summary>Raised when the device stream closes, distinct from realizing a graph with no instruments.</summary>
+    public Action? StreamClosed { get; set; }
 
     /// <summary>The engine rendering now, if a device is open.</summary>
     internal AudioEngine? Engine => Volatile.Read(ref _engine);
@@ -136,10 +148,11 @@ internal sealed class AudioHost : IDisposable
             // Under the gate a realizer being created either sees the new set or is already published to receive it.
             lock (_watchGate)
             {
-                _watched = watch.Keys.IsDefault ? [] : [.. watch.Keys];
+                Volatile.Write(ref _watched, watch.Keys.IsDefault ? [] : [.. watch.Keys]);
                 Volatile.Read(ref _realizer)?.Watch(_watched);
             }
 
+            _wake.Set();
             return;
         }
 
@@ -205,7 +218,7 @@ internal sealed class AudioHost : IDisposable
         var meteredAt = checkedAt;
         while (_running)
         {
-            _wake.WaitOne(Volatile.Read(ref _engine) is null ? CheckInterval : MeterInterval);
+            _wake.WaitOne(Volatile.Read(ref _engine) is null && Volatile.Read(ref _watched).Length == 0 ? CheckInterval : MeterInterval);
             RunPending();
             if (Stopwatch.GetElapsedTime(meteredAt) >= MeterInterval)
             {
@@ -453,11 +466,12 @@ internal sealed class AudioHost : IDisposable
         }
 
         _output = output;
+        _streamGeneration++;
 
         // The graph Bluestone described last plays again if it was described for this stream.
         if (_lastGraph is { } last)
         {
-            Realize(last.Load, last.Description, acknowledge: false);
+            Realize(last.Load, last.Description, last.Routes, acknowledge: false);
         }
 
         return true;
@@ -486,7 +500,14 @@ internal sealed class AudioHost : IDisposable
         _slot.Engine = null;
         Interlocked.Exchange(ref _engine, null)?.Dispose();
         Interlocked.Exchange(ref _realizer, null)?.Dispose();
+        _noteSources = ImmutableDictionary<Guid, Guid>.Empty;
+        lock (_queues)
+        {
+            _meters = null;
+        }
+
         InstrumentsChanged?.Invoke(new Dictionary<Guid, (PluginNode, int)>());
+        StreamClosed?.Invoke();
         _statusChanged = true;
     }
 
@@ -550,6 +571,7 @@ internal sealed class AudioHost : IDisposable
     private void Load(LoadAudioGraph load)
     {
         AudioGraphDescription? description = null;
+        ImmutableArray<SetRoute>? routes = null;
         string? unreadable = null;
         lock (_queues)
         {
@@ -564,9 +586,19 @@ internal sealed class AudioHost : IDisposable
         try
         {
             description = AudioGraphImage.Read(File.ReadAllBytes(load.Path));
+            if (load.RoutesPath is { } path)
+            {
+                using var stream = File.OpenRead(path);
+                routes = GraphRouteImage.Read(stream);
+                if (routes.Value.Any(r => r.GraphId != load.GraphId))
+                {
+                    throw new InvalidDataException("The live routes belong to another audio graph.");
+                }
+            }
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or EngineProtocolException)
         {
+            description = null;
             unreadable = $"The engine could not read the audio graph: {ex.Message}";
         }
 
@@ -578,13 +610,15 @@ internal sealed class AudioHost : IDisposable
                 return;
             }
 
-            _lastGraph = (load, description);
-            Realize(load, description, acknowledge: true);
+            if (Realize(load, description, routes, acknowledge: true))
+            {
+                _lastGraph = (load, description, routes);
+            }
         }
     }
 
     // Under _gate.
-    private void Realize(LoadAudioGraph load, AudioGraphDescription description, bool acknowledge)
+    private bool Realize(LoadAudioGraph load, AudioGraphDescription description, ImmutableArray<SetRoute>? routes, bool acknowledge)
     {
         if (_engine is not { } engine || _realizer is not { } realizer || engine.SampleRate != load.SampleRate || engine.BlockFrames != load.BlockFrames)
         {
@@ -593,28 +627,75 @@ internal sealed class AudioHost : IDisposable
                 Post(new AudioGraphLoaded(load.GraphId, false, 0, []));
             }
 
-            return;
+            return false;
         }
 
-        _attachProblems.Clear();
-        var realized = realizer.Realize(description);
-
-        // Routes bind to the new graph's nodes before it renders, so its first block already plays them (and listens to
-        // its sources). Every plugin node takes part, whether or not its audio reaches the master: a run-time source's
-        // events may go on while its own audio goes nowhere (ADR 0056).
-        var instruments = new Dictionary<Guid, (PluginNode, int)>();
-        foreach (var (key, node) in realizer.PluginNodes)
+        var routeProblems = new List<EngineProblem>();
+        if (routes is { } routeSpecs && CheckGraphRoutes?.Invoke(routeSpecs, routeProblems) == false)
         {
-            instruments[key] = (node, realized.Graph.DelayToMasterOf(node) ?? 0);
+            RejectRoutes();
+            return false;
         }
 
-        InstrumentsChanged?.Invoke(instruments);
-        engine.Publish(realized.Graph);
+        AudioGraphRealization? realized = null;
+        if (PublishGraph is { } publish)
+        {
+            if (!publish(load.GraphId, RealizeInstruments, routes, PublishAudio, routeProblems))
+            {
+                RejectRoutes();
+                return false;
+            }
+        }
+        else
+        {
+            var instruments = RealizeInstruments();
+            InstrumentsChanged?.Invoke(instruments);
+            PublishAudio();
+        }
+
+        _noteSources = description.NoteSources;
         _plugins.Use(graph: true, realizer.PluginNodes.Keys);
         if (acknowledge)
         {
-            var problems = realized.Problems.Concat(_attachProblems).Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
-            Post(new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]));
+            var problems = realized!.Problems.Concat(_attachProblems).Concat(routeProblems.Select(p => p.Message))
+                .Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
+            var loaded = new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]);
+            lock (_queues)
+            {
+                _meters = null;
+                _outbox.Enqueue(loaded);
+            }
+        }
+
+        return true;
+
+        IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> RealizeInstruments()
+        {
+            // Route installation can collect unused plugins before the candidate graph is published.
+            _plugins.RetainGraphCandidates(description.Nodes.Where(n => n.Kind == DescribedNodeKind.Plugin).Select(n => n.Key));
+            _attachProblems.Clear();
+            realized = realizer.Realize(description);
+            realized.Graph.RouteVersion = load.GraphId;
+
+            // Bind before rendering the graph's first block. Even nodes not heard on the master can emit events (ADR 0056).
+            var instruments = new Dictionary<Guid, (PluginNode, int)>();
+            foreach (var (key, node) in realizer.PluginNodes)
+            {
+                instruments[key] = (node, realized.Graph.DelayToMasterOf(node) ?? 0);
+            }
+
+            return instruments;
+        }
+
+        void PublishAudio() => engine.Publish(realized!.Graph);
+
+        void RejectRoutes()
+        {
+            if (acknowledge)
+            {
+                Post(new AudioGraphLoaded(load.GraphId, false, 0,
+                    [.. routeProblems.Select(p => Shorten(p.Message)).Take(EngineLimits.MaxGraphProblems)]));
+            }
         }
     }
 
@@ -636,7 +717,7 @@ internal sealed class AudioHost : IDisposable
 
         if (_engine is { } engine && engine.Graph.IsLatencyStale && _lastGraph is { } last)
         {
-            Realize(last.Load, last.Description, acknowledge: false);
+            Realize(last.Load, last.Description, last.Routes, acknowledge: false);
         }
     }
 
@@ -699,7 +780,10 @@ internal sealed class AudioHost : IDisposable
                     if (note.Frame >= done && note.Frame < done + count)
                     {
                         var heard = Stopwatch.GetElapsedTime(0, driver.NextTimestamp);
-                        PostLive?.Invoke(note.Track, note.Status, note.Data1, note.Data2, heard - TimeSpan.FromTicks(note.Lead));
+                        if (PostLive?.Invoke(note.Track, note.Status, note.Data1, note.Data2, heard - TimeSpan.FromTicks(note.Lead)) != true)
+                        {
+                            return $"Test input at frame {note.Frame} did not reach a live route for track {note.Track} in graph {engine.Graph.RouteVersion}.";
+                        }
                     }
                 }
 
@@ -729,16 +813,16 @@ internal sealed class AudioHost : IDisposable
             : AudioDeviceState.Off;
         var problem = _problem is null ? null : Shorten(_problem);
         return _output is { } output && _engine is { } engine
-            ? new AudioDeviceStatus(_wanted?.Request ?? 0, state, problem, output.SampleRate, output.Channels, engine.BlockFrames, output.QueuedFrames, output.RenderThreadPolicy, output.Status.DeviceBufferFrames)
+            ? new AudioDeviceStatus(_wanted?.Request ?? 0, state, problem, output.SampleRate, output.Channels, engine.BlockFrames, output.QueuedFrames, output.RenderThreadPolicy, output.Status.DeviceBufferFrames) { StreamGeneration = _streamGeneration }
             : new AudioDeviceStatus(_wanted?.Request ?? 0, state, problem, 0, 0, 0, 0, null);
     }
 
-    // The meters and the stream's figures, while a stream is open. Under _gate; the meters themselves are read lock-free.
-    private AudioStatus? Meters()
+    // Under _gate, or called by tests that run the host by hand. The meters themselves are read lock-free.
+    internal AudioStatus? Meters()
     {
         if (_output is not { } output || _engine is not { } engine || _realizer is not { } realizer)
         {
-            return null;
+            return JunctionNotesStatus();
         }
 
         AudioStreamStatus stream;
@@ -782,21 +866,52 @@ internal sealed class AudioHost : IDisposable
             _liveQueue,
             (int)stream.CallbackThreadPolicy);
         var junctions = ImmutableArray.CreateBuilder<StripMeter>();
-        foreach (var (key, meter) in realizer.WatchedJunctions)
+        foreach (var key in Volatile.Read(ref _watched))
         {
             if (junctions.Count < EngineLimits.MaxWatchedJunctions)
             {
-                junctions.Add(new StripMeter(key, Meter(meter.Read())));
+                var meter = realizer.JunctionMeterOf(key);
+                var reading = meter?.Read() ?? default;
+                var source = _noteSources.GetValueOrDefault(key, key);
+                reading = reading with
+                {
+                    NotesHeld = JunctionNotes?.Invoke(key, true) == true
+                        || source != key && JunctionNotes?.Invoke(source, true) == true
+                        || realizer.PluginNodes.GetValueOrDefault(source)?.NotesHeld == true,
+                };
+                junctions.Add(new StripMeter(key, Meter(reading)));
             }
         }
 
         return new AudioStatus(Meter(realizer.Master.Meter.ReadLevel()), strips.ToImmutable(), counters, _meter.Read(_plugins.DeadlineMisses)) { Junctions = junctions.ToImmutable() };
     }
 
+    private AudioStatus? JunctionNotesStatus()
+    {
+        var watched = Volatile.Read(ref _watched);
+        if (watched.Length == 0)
+        {
+            return null;
+        }
+
+        var junctions = ImmutableArray.CreateBuilder<StripMeter>();
+        foreach (var key in watched)
+        {
+            if (JunctionNotes?.Invoke(key, false) == true)
+            {
+                junctions.Add(new StripMeter(key, new MeterSpec(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true }));
+            }
+        }
+
+        return new AudioStatus(default, [], default) { Junctions = junctions.ToImmutable() };
+    }
+
     private static MeterSpec Meter(MeterReading reading) =>
         new(Level(reading.PeakLeft), Level(reading.PeakRight), Level(reading.RmsLeft), Level(reading.RmsRight))
         {
             LastOverTimestamp = reading.LastOverTimestamp,
+            NotesHeld = reading.NotesHeld,
+            AudioAvailable = reading.AudioAvailable,
         };
 
     private static MeterSpec Meter(MixerMeterReading reading) =>

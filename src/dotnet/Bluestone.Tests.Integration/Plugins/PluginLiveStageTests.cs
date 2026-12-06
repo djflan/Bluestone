@@ -3,6 +3,7 @@ using Bluestone.Application.Plugins;
 using Bluestone.Audio;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Projects;
+using Bluestone.Domain.Sequencing;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Plugins.Protocol.Exchange;
 using Bluestone.Signal;
@@ -107,5 +108,101 @@ public sealed class PluginLiveStageTests
         var released = output.Events.ToArray();
         Assert.Contains(released, e => e.Kind == LiveEventKind.ControlChange && e.Data1 == 64 && e.Data2 == 0);
         Assert.Equal(2, released.Count(e => e.IsNoteOff && e.Data1 == 67));
+    }
+
+    [Fact]
+    public async Task PluginStage_PreservesRetiredReleaseProvenanceAcrossRecoveredNotes()
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await NativePluginTests.ScanAsync(host, "clap");
+        var transpose = await host.CreateRunningAsync(NativePluginTests.Request(plugins["Test Transpose"], "clap", 0, 0, Frames));
+        transpose.RequestPipelineDepth(1);
+        var junction = new LiveJunction(Guid.NewGuid(), 1);
+        var chain = new LiveChain([(new PluginLiveStage(transpose), EventClass.Notes)], junctions: [junction]);
+        var tick = 0L;
+
+        Assert.Contains(Run(Versioned(LiveEvent.NoteOn(tick, 0, 60, 100), 0)), e => e.IsNoteOn);
+        Assert.True(chain.Notes.HasHeldNotes(junction.Key));
+
+        Assert.Contains(Run(Versioned(LiveEvent.NoteOn(tick, 0, 60, 100), 1)), e => e.IsNoteOn);
+        Assert.True(chain.Notes.HasHeldNotes(junction.Key));
+
+        var releases = Run(Versioned(LiveEvent.NoteOff(tick, 0, 60), 1) with { IsRetiredRelease = true });
+
+        Assert.Contains(releases, e => e.IsNoteOff && e.IsRetiredRelease);
+        Assert.True(chain.Notes.HasHeldNotes(junction.Key));
+
+        List<LiveEvent> Run(LiveEvent first)
+        {
+            var heard = new List<LiveEvent>();
+            for (var i = 0; i < 8 && !heard.Any(e => e.IsNoteOn || e.IsNoteOff); i++)
+            {
+                var output = new LiveEventBuffer();
+                chain.Process(new LiveBlock(tick, tick + 1, Frames), i == 0 ? [first.At(tick)] : [], output);
+                tick++;
+                heard.AddRange(output.Events.ToArray());
+            }
+
+            return heard;
+        }
+
+        static LiveEvent Versioned(LiveEvent e, long version) => e with { SourceVersion = version, HasSourceVersion = true };
+    }
+
+    [Fact]
+    public async Task AFailedEffect_ClearsItsOutputObservationsWithoutClearingItsInput_AndRecovers()
+    {
+        await using var host = new PluginTestHost();
+        var plugins = await NativePluginTests.ScanAsync(host, "clap");
+        var transpose = await host.CreateRunningAsync(NativePluginTests.Request(plugins["Test Transpose"], "clap", 0, 0, Frames));
+        await transpose.SetParameterAsync(0, (7 + 24) / 48.0, Ct);
+        transpose.RequestPipelineDepth(1);
+        var stage = new PluginLiveStage(transpose);
+        var inputKey = Guid.NewGuid();
+        var outputKey = Guid.NewGuid();
+        var chain = new LiveChain(
+            [(stage, EventClass.Notes)],
+            capacity: 1024,
+            junctions: [new(inputKey, 0), new(outputKey, 1)]);
+        var output = new LiveEventBuffer(1024);
+        LiveEvent[] overlaps = [.. Enumerable.Repeat(LiveEvent.NoteOn(0, 0, 60, 100), 60)];
+        var tick = 0L;
+
+        for (var block = 0; block < 10; block++)
+        {
+            output.Clear();
+            chain.Process(new LiveBlock(tick, tick + 1, Frames), overlaps, output);
+            tick++;
+        }
+
+        Assert.True(chain.Notes.HasHeldNotes(inputKey));
+        Assert.True(chain.Notes.HasHeldNotes(outputKey));
+
+        output.Clear();
+        chain.Process(new LiveBlock(tick, tick + 1, Frames + 1), [], output);
+        tick++;
+        Assert.True(chain.Notes.HasHeldNotes(inputKey));
+        Assert.False(chain.Notes.HasHeldNotes(outputKey));
+        Assert.Equal(255, output.Events.ToArray().Count(e => e.IsNoteOff && e.Data1 == 67));
+
+        var recovered = new List<LiveEvent>();
+        for (var block = 0; block < 8 && !recovered.Any(e => e.IsNoteOn && e.Data1 == 69); block++)
+        {
+            output.Clear();
+            chain.Process(
+                new LiveBlock(tick, tick + 1, Frames),
+                block == 0 ? [LiveEvent.NoteOn(tick, 0, 62, 100)] : [],
+                output);
+            tick++;
+            recovered.AddRange(output.Events.ToArray());
+        }
+
+        Assert.Contains(recovered, e => e.IsNoteOn && e.Data1 == 69);
+        Assert.True(chain.Notes.HasHeldNotes(outputKey));
+
+        output.Clear();
+        chain.Process(new LiveBlock(tick, tick + 1, Frames), [LiveEvent.NoteOff(tick, 0, 62)], output);
+        Assert.False(chain.Notes.HasHeldNotes(outputKey));
+        Assert.True(chain.Notes.HasHeldNotes(inputKey));
     }
 }

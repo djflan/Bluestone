@@ -125,13 +125,28 @@ public sealed class EngineMidiMessageTests
     [Fact]
     public void ARouteFromAPluginDevice_CarriesItsSource_AndEachStagesClasses()
     {
-        var route = new SetRoute(12, Guid.Empty, -1, 960, [new RouteStageSpec(string.Empty, -1, [], Plugin, Handles: 3)], Instrument, Source: Track);
+        var route = new SetRoute(12, Guid.Empty, -1, 960, [new RouteStageSpec(string.Empty, -1, [], Plugin, Handles: 3)], Instrument, Source: Track)
+        {
+            Junctions = [new RouteJunction(Track, 0), new RouteJunction(Instrument, 1)],
+        };
 
         var read = (SetRoute)EngineChannel.Decode(Encoded(route));
 
         Assert.Equal(Track, read.Source);
         Assert.Equal(3, read.Stages[0].Handles);
+        Assert.Equal(route.Junctions, read.Junctions);
         Assert.Null(((SetRoute)EngineChannel.Decode(Encoded(route with { Source = null }))).Source);
+    }
+
+    [Fact]
+    public void JunctionsOutsideTheRoute_AreRefused()
+    {
+        var route = new SetRoute(1, Track, 3, 960, []) { Junctions = [new RouteJunction(Track, 1)] };
+        Assert.Throws<EngineProtocolException>(() => Encoded(route));
+        Assert.Throws<ArgumentException>(() => Encoded(route with
+        {
+            Junctions = [.. Enumerable.Repeat(new RouteJunction(Track, 0), EngineLimits.MaxWatchedJunctions + 1)],
+        }));
     }
 
     [Fact]

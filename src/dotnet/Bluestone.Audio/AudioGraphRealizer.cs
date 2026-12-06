@@ -40,6 +40,8 @@ public sealed class AudioGraphRealizer : IDisposable
     private readonly Dictionary<Guid, (ImmutableArray<AudioClipRegion> Regions, ClipPlayerNode Node, IReadOnlyList<string> Problems)> _clips = [];
     private readonly List<ClipPlayerNode> _retired = [];
     private readonly LatencyCompensation _compensation = new();
+    private readonly HashSet<PluginNode> _eventSources = [];
+    private readonly HashSet<PluginNode> _activePlugins = [];
 
     /// <param name="sampleRate">The engine's rate.</param>
     /// <param name="blockFrames">The engine's block size.</param>
@@ -240,6 +242,20 @@ public sealed class AudioGraphRealizer : IDisposable
             plugin.EventOutput.DelayBlocks = DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0;
         }
 
+        var activePlugins = nodes.OfType<PluginNode>().ToHashSet();
+        foreach (var plugin in activePlugins)
+        {
+            if (!_activePlugins.Contains(plugin))
+            {
+                plugin.EventOutput.ClearNotesOnNextPublish();
+            }
+        }
+
+        _activePlugins.Clear();
+        _activePlugins.UnionWith(activePlugins);
+        _eventSources.Clear();
+        _eventSources.UnionWith(eventSources);
+
         // A source route that would close a loop is refused (ADR 0056): its events would arrive a block late.
         var looping = new Dictionary<PluginNode, List<PluginNode>>();
         foreach (var (from, to) in builder.LoopingEventEdges())
@@ -284,6 +300,8 @@ public sealed class AudioGraphRealizer : IDisposable
 
         _retired.Clear();
         _clips.Clear();
+        _activePlugins.Clear();
+        _eventSources.Clear();
         foreach (var plugin in _plugins.Values)
         {
             plugin.Processor.Changed -= OnPluginChanged;

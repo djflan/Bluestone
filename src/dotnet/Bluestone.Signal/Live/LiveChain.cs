@@ -89,7 +89,7 @@ public sealed class LiveChain
     private readonly LiveEventBuffer _produced;
     private readonly LiveEventBuffer _around;
 
-    public LiveChain(IEnumerable<(ILiveProcessor Processor, EventClass Handles)> stages, int capacity = LiveEventBuffer.DefaultCapacity)
+    public LiveChain(IEnumerable<(ILiveProcessor Processor, EventClass Handles)> stages, int capacity = LiveEventBuffer.DefaultCapacity, IEnumerable<LiveJunction>? junctions = null)
     {
         ArgumentNullException.ThrowIfNull(stages);
         _stages = [.. stages];
@@ -98,11 +98,35 @@ public sealed class LiveChain
         _handled = new LiveEventBuffer(capacity);
         _produced = new LiveEventBuffer(capacity);
         _around = new LiveEventBuffer(capacity);
+        Notes = new LiveNoteTelemetry(_stages.Length, junctions);
     }
+
+    public LiveNoteTelemetry Notes { get; }
 
     public int Count => _stages.Length;
 
     public ILiveProcessor this[int index] => _stages[index].Processor;
+
+    /// <summary>Forgets notes observed at one junction stage. Processing thread only.</summary>
+    public void ClearObservationsAtStage(int stage) => Notes.ClearStage(stage);
+
+    /// <summary>Forgets notes observed at and after one junction stage. Processing thread only.</summary>
+    public void ClearObservationsFromStage(int stage) => Notes.ClearFrom(stage);
+
+    /// <summary>Forgets observations not made in one source-output generation. Processing thread only.</summary>
+    public void ClearObservationsUnlessSourceVersion(long version) => Notes.ClearUnlessSourceVersion(version);
+
+    /// <summary>Resets source provenance state in stages after the route binds to another source. Processing thread only.</summary>
+    public void ResetSourceVersions()
+    {
+        foreach (var (processor, _) in _stages)
+        {
+            if (processor is ILiveSourceVersionReset reset)
+            {
+                reset.ResetSourceVersion();
+            }
+        }
+    }
 
     /// <summary>Events lost because a block held more than the buffers' capacity.</summary>
     public long Dropped => _current.Dropped + _next.Dropped + _handled.Dropped + _produced.Dropped + _around.Dropped;
@@ -113,9 +137,11 @@ public sealed class LiveChain
         ArgumentNullException.ThrowIfNull(output);
         _current.Clear();
         _current.AddRange(input);
+        Notes.Observe(0, _current.Events);
         for (var i = 0; i < _stages.Length; i++)
         {
             Run(i, block, release: false);
+            Notes.Observe(i + 1, _current.Events);
         }
 
         output.AddRange(_current.Events);
@@ -135,6 +161,7 @@ public sealed class LiveChain
         }
 
         output.AddRange(_current.Events);
+        Notes.Clear();
     }
 
     private void Run(int index, in LiveBlock block, bool release)
@@ -156,6 +183,12 @@ public sealed class LiveChain
 
         _produced.Clear();
         processor.Process(block, _handled.Events, _produced);
+        // A stage that does not handle notes passes them around itself, so its failure leaves their holds intact.
+        if (processor is ILiveTelemetryReset reset && reset.TakeTelemetryReset() && (handles & EventClass.Notes) != EventClass.None)
+        {
+            Notes.ClearFrom(index + 1);
+        }
+
         if (release)
         {
             processor.Release(block, _produced);

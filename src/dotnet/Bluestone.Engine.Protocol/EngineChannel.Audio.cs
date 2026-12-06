@@ -40,12 +40,14 @@ public sealed partial class EngineChannel
                 writer.Int32(status.QueuedFrames);
                 WriteOptional(ref writer, status.RenderThreadPolicy);
                 writer.Int32(status.DeviceBufferFrames);
+                writer.Int64(status.StreamGeneration);
                 break;
             case LoadAudioGraph load:
                 writer.Int64(load.GraphId);
                 writer.String(load.Path);
                 writer.Int32(load.SampleRate);
                 writer.Int32(load.BlockFrames);
+                WriteOptional(ref writer, load.RoutesPath);
                 break;
             case AudioGraphLoaded loaded:
                 writer.Int64(loaded.GraphId);
@@ -171,11 +173,17 @@ public sealed partial class EngineChannel
                         reader.Int32In(0, EngineLimits.MaxBufferFrames),
                         reader.Int32In(0, EngineLimits.MaxQueuedFrames),
                         ReadOptionalName(ref reader),
-                        reader.Int32In(0, EngineLimits.MaxDeviceBufferFrames));
+                        reader.Int32In(0, EngineLimits.MaxDeviceBufferFrames))
+                    {
+                        StreamGeneration = reader.NonNegative(),
+                    };
                 }
 
             case EngineMessageType.LoadAudioGraph:
-                return new LoadAudioGraph(reader.NonNegative(), Name(ref reader), reader.Int32In(1, EngineLimits.MaxSampleRate), reader.Int32In(1, EngineLimits.MaxBufferFrames));
+                return new LoadAudioGraph(reader.NonNegative(), Name(ref reader), reader.Int32In(1, EngineLimits.MaxSampleRate), reader.Int32In(1, EngineLimits.MaxBufferFrames))
+                {
+                    RoutesPath = ReadOptionalName(ref reader),
+                };
             case EngineMessageType.AudioGraphLoaded:
                 {
                     var id = reader.NonNegative();
@@ -294,6 +302,8 @@ public sealed partial class EngineChannel
         writer.Double(meter.RightValue);
         writer.Bool(meter.IsReady);
         writer.Int64(meter.LastOverTimestamp);
+        writer.Bool(meter.NotesHeld);
+        writer.Bool(meter.AudioAvailable);
     }
 
     private static MeterSpec ReadMeter(ref Reader reader)
@@ -324,6 +334,8 @@ public sealed partial class EngineChannel
             RightValue = right,
             IsReady = ready,
             LastOverTimestamp = lastOver,
+            NotesHeld = reader.Bool(),
+            AudioAvailable = reader.Bool(),
         };
     }
 

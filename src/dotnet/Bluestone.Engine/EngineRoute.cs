@@ -63,6 +63,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private readonly LiveEventBuffer _releases = new(Capacity);
     private readonly LiveNoteLedger _ledger = new();
     private readonly LiveSystemExclusiveStore _systemExclusive;
+    private SetRoute _spec;
     private readonly Ppqn _ppqn;
     private readonly PlaybackEngine _engine;
     private readonly LiveMeter _meter;
@@ -93,10 +94,16 @@ internal sealed class EngineRoute : ILiveEventSource
     private long _pumpedFrame;
     private int _delayToMaster;
     private double _stoppedTempo = 120;
+    private int _resetNotesAfterStreamClose;
+    private int _observationsToClearGeneration = -1;
+    private long _sourceFailureVersion;
+    private readonly long _firstGraphId;
 
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
     {
         _systemExclusive = systemExclusive;
+        _spec = spec;
+        _firstGraphId = spec.GraphId;
         Id = spec.Route;
         Track = spec.Track;
         Instrument = spec.Instrument;
@@ -126,8 +133,32 @@ internal sealed class EngineRoute : ILiveEventSource
 
     public int Id { get; }
 
+    public SetRoute Spec => _spec;
+
     public Guid Track { get; }
 
+    public LiveNoteTelemetry Notes => _chain.Notes;
+
+    public bool CanRefreshJunctions(SetRoute spec, IMidiOutput? output)
+    {
+        var current = _spec;
+        return current.Route == spec.Route
+            && current.Track == spec.Track
+            && current.Output == spec.Output
+            && current.Ppqn == spec.Ppqn
+            && current.Instrument == spec.Instrument
+            && current.Source == spec.Source
+            && ReferenceEquals(Output, output)
+            && current.Stages.Length == spec.Stages.Length
+            && current.Stages.Zip(spec.Stages).All(pair => SameStage(pair.First, pair.Second));
+    }
+
+    public void RefreshJunctions(SetRoute spec)
+    {
+        var junctions = spec.Junctions.IsDefault ? [] : spec.Junctions;
+        _chain.Notes.SetJunctions([.. junctions.Select(junction => new LiveJunction(junction.Key, junction.Stage))]);
+        _spec = spec;
+    }
 
     /// <summary>The plugin device whose output the route starts from (ADR 0056), or null for a route from the track's input.</summary>
     public Guid? Source { get; }
@@ -205,6 +236,7 @@ internal sealed class EngineRoute : ILiveEventSource
             if (DeviceCatalog.BuiltIn.Find(id) is not { } definition || DeviceCatalog.BuiltIn.CreateLiveProcessor(id, ppqn) is not { } processor)
             {
                 unknown = stage.Device;
+                stages.Add((LiveSilentProcessor.Instance, EventClass.None));
                 continue;
             }
 
@@ -218,8 +250,16 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         var fixedFrames = spec.Instrument is null && plugins.Count > 0 ? plugins.Min(p => Math.Min(EffectBlockFrames, p.Instance.MaxBlockFrames)) : 0;
-        return new EngineRoute(spec, output, new LiveChain(stages, Capacity), ppqn, engine, meter, [.. plugins], fixedFrames, rate, systemExclusive);
+        return new EngineRoute(spec, output, new LiveChain(stages, Capacity, spec.Junctions.Select(j => new LiveJunction(j.Key, j.Stage))), ppqn, engine, meter, [.. plugins], fixedFrames, rate, systemExclusive);
     }
+
+    private static bool SameStage(RouteStageSpec first, RouteStageSpec second) =>
+        first.Device == second.Device
+        && first.Channel == second.Channel
+        && first.Parameters.AsSpan().SequenceEqual(second.Parameters.AsSpan())
+        && first.Plugin == second.Plugin
+        && first.Handles == second.Handles
+        && first.Map.AsSpan().SequenceEqual(second.Map.AsSpan());
 
     /// <summary>
     /// Makes the route the live source of <paramref name="node"/> (or of nothing), with the frames from the node's output
@@ -264,7 +304,9 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         var generation = Interlocked.Increment(ref _generation);
+        Volatile.Write(ref _observationsToClearGeneration, generation);
         Volatile.Write(ref _sourceNode, node);
+        Volatile.Write(ref _sourceFailureVersion, node?.EventOutput.FailureVersion ?? 0);
         _tap = node is null ? null : new SourceTap(this, generation);
         if (_tap is { } tap)
         {
@@ -280,26 +322,27 @@ internal sealed class EngineRoute : ILiveEventSource
 
     // The source's events of a block (ADR 0056), heard through the tap of binding `generation`. The device callback, before
     // any instrument after it renders the block.
-    private void Receive(int generation, ReadOnlySpan<PluginEvent> events)
+    private void Receive(long graphId, int generation, ReadOnlySpan<PluginEvent> events, long sourceVersion, int retiredReleaseCount)
     {
-        if (Released || generation != Volatile.Read(ref _generation))
+        if (graphId < _firstGraphId || Released || generation != Volatile.Read(ref _generation))
         {
             return;
         }
 
         if (_received is { } inbox)
         {
-            inbox.Write(generation, events);
+            inbox.Write(generation, sourceVersion, events, retiredReleaseCount);
         }
         else if (_ring is { } ring)
         {
             Volatile.Write(ref _lastHeard, Stopwatch.GetTimestamp());
-            foreach (var e in events)
+            for (var index = 0; index < events.Length; index++)
             {
+                var e = events[index];
                 // A system exclusive message does not go through the ring: an output is not sent one.
                 if (EnginePluginStage.FromPlugin(e, default) is { } live)
                 {
-                    ring.TryWrite(live, generation);
+                    ring.TryWrite(live with { IsRetiredRelease = index < retiredReleaseCount }, generation, sourceVersion);
                 }
             }
         }
@@ -451,6 +494,11 @@ internal sealed class EngineRoute : ILiveEventSource
     /// <summary>The live events for this audio block, into the instrument. The device callback.</summary>
     public int Render(in AudioRenderContext context, Span<PluginEvent> events)
     {
+        if (context.RouteVersion < _firstGraphId)
+        {
+            return 0;
+        }
+
         _systemExclusive.BeginBlock();
         var tempo = context.Playing ? context.Tempo : StoppedTempo;
         foreach (var stage in _plugins)
@@ -461,6 +509,11 @@ internal sealed class EngineRoute : ILiveEventSource
         if (_received is { } received)
         {
             return RenderFromSource(context, received, tempo, events);
+        }
+
+        if (Interlocked.Exchange(ref _resetNotesAfterStreamClose, 0) != 0)
+        {
+            _chain.ClearObservationsFromStage(0);
         }
 
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
@@ -498,9 +551,19 @@ internal sealed class EngineRoute : ILiveEventSource
         return Emit(block, events, 0);
     }
 
+    /// <summary>Invalidates notes from a closed audio stream on the next processing block.</summary>
+    public void AudioStreamClosed()
+    {
+        if (Instrument is not null && Source is null)
+        {
+            Interlocked.Exchange(ref _resetNotesAfterStreamClose, 1);
+        }
+    }
+
     // A route from a source: a release it owes first, then what the source put out this block, at its frames.
     private int RenderFromSource(in AudioRenderContext context, SourceEventInbox inbox, double tempo, Span<PluginEvent> events)
     {
+        var sourceFailureChanged = ObserveSourceFailure();
         var generation = Volatile.Read(ref _generation);
         var received = inbox.Take(generation, out var heard, out var lostRelease);
         if (Volatile.Read(ref _sourceNode) is { } source && Node is { } target && target.Loops(source))
@@ -515,21 +578,39 @@ internal sealed class EngineRoute : ILiveEventSource
             // Rebound or unbound (what the old binding queued was not taken), not handed a block, or a release was lost.
             _activeGeneration = generation;
             _releaseOwed |= _ledger.Any || lostRelease;
+            if (!_releaseOwed && _chain.Notes.Any)
+            {
+                _chain.ClearObservationsFromStage(0);
+            }
         }
 
         var count = _releaseOwed ? Release(events) : 0;
+        ClearObservationsForBinding(generation);
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         _input.Clear();
-        foreach (var e in received)
+        for (var index = 0; index < received.Length; index++)
         {
+            var e = received[index];
             if (EnginePluginStage.FromPlugin(e, block, _systemExclusive) is { } live)
             {
-                _input.Add(live);
+                _input.Add(live with
+                {
+                    IsRetiredRelease = inbox.IsRetiredRelease(index),
+                    SourceVersion = inbox.SourceVersionAt(index),
+                    HasSourceVersion = true,
+                });
             }
+        }
+
+        sourceFailureChanged |= ObserveSourceFailure();
+        if (sourceFailureChanged)
+        {
+            _chain.ClearObservationsUnlessSourceVersion(_sourceFailureVersion);
         }
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+
         return Emit(block, events, count);
     }
 
@@ -636,6 +717,7 @@ internal sealed class EngineRoute : ILiveEventSource
         // A pumped block frees the system exclusive messages of the block before, as Render does.
         _systemExclusive.BeginBlock();
         _input.Clear();
+        var sourceFailureChanged = ObserveSourceFailure();
         if (_ring is { } ring)
         {
             // A source's output, placed at the block's start; what a retired binding queued is discarded, and the route
@@ -647,17 +729,25 @@ internal sealed class EngineRoute : ILiveEventSource
                 ReleaseExternal(block);
             }
 
-            while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var written))
+            ClearObservationsForBinding(generation);
+            while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var written, out var writtenSourceVersion))
             {
                 if (written == generation)
                 {
-                    _input.Add(e.At(block.StartTick));
+                    _input.Add(e.At(block.StartTick) with { SourceVersion = writtenSourceVersion, HasSourceVersion = true });
                 }
             }
 
-            if (_ledger.Any && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
+            if ((_ledger.Any || _chain.Notes.Any) && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
             {
-                ReleaseExternal(block);
+                if (_ledger.Any)
+                {
+                    ReleaseExternal(block);
+                }
+                else
+                {
+                    _chain.ClearObservationsFromStage(0);
+                }
             }
         }
 
@@ -667,19 +757,56 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         _pending.Clear();
+        sourceFailureChanged |= ObserveSourceFailure();
+        if (sourceFailureChanged)
+        {
+            _chain.ClearObservationsUnlessSourceVersion(_sourceFailureVersion);
+        }
+
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+    }
+
+    // A version survives a failure and recovery between route pumps.
+    private bool ObserveSourceFailure()
+    {
+        if (_sourceNode is not { } source)
+        {
+            return false;
+        }
+
+        var version = source.EventOutput.FailureVersion;
+        if (version != Volatile.Read(ref _sourceFailureVersion))
+        {
+            Volatile.Write(ref _sourceFailureVersion, version);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ClearObservationsForBinding(int generation)
+    {
+        // A block that raced a rebind must not consume the reset for the next binding.
+        if (Interlocked.CompareExchange(ref _observationsToClearGeneration, -1, generation) == generation)
+        {
+            _chain.ClearObservationsFromStage(0);
+            _chain.ResetSourceVersions();
+        }
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.
     private void Send()
     {
-        foreach (var e in _output.Events)
+        if (Output is not null)
         {
-            if (!Stray(e))
+            foreach (var e in _output.Events)
             {
-                _ledger.Track(e);
-                SendExternal(e);
+                if (!Stray(e))
+                {
+                    _ledger.Track(e);
+                    SendExternal(e);
+                }
             }
         }
 
@@ -702,6 +829,10 @@ internal sealed class EngineRoute : ILiveEventSource
     // The route's ear on its source's node for one binding generation.
     private sealed class SourceTap(EngineRoute route, int generation) : IPluginEventListener
     {
-        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) => route.Receive(generation, events);
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) =>
+            route.Receive(context.RouteVersion, generation, events, route.SourceNode?.EventOutput.FailureVersion ?? 0, 0);
+
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, long failureVersion, int retiredReleaseCount) =>
+            route.Receive(context.RouteVersion, generation, events, failureVersion, retiredReleaseCount);
     }
 }

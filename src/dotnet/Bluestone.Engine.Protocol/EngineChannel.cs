@@ -8,7 +8,7 @@ namespace Bluestone.Engine.Protocol;
 public static class EngineLimits
 {
     /// <summary>Bumped on any incompatible change; both sides must speak the same version.</summary>
-    public const int Version = 15;
+    public const int Version = 19;
 
     public static bool IsCompatible(int version) => version == Version;
 

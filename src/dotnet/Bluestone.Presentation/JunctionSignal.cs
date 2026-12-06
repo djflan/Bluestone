@@ -64,6 +64,6 @@ public sealed partial class JunctionSignal : ObservableObject
     internal void Update(bool notesHeld, MeterReading? level, long timestamp)
     {
         NotesHeld = notesHeld && CanCarryNotes;
-        Levels.Update(CanCarryAudio ? level : null, timestamp);
+        Levels.Update(CanCarryAudio && level is not { AudioAvailable: false } ? level : null, timestamp);
     }
 }

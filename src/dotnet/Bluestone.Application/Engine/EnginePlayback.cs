@@ -341,7 +341,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
 
             link.Send(_loop);
             link.Send(_metronome);
-            foreach (var route in _routes.Values)
+            foreach (var route in _routes.Values.Where(r => r.GraphId == 0))
             {
                 link.Send(route);
             }
@@ -484,14 +484,15 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         {
             LiveTargetKind.External => plan.Endpoint is not null && output is IEngineEndpoint,
             LiveTargetKind.Software => plan.Instrument is not null,
+            LiveTargetKind.None => plan.Source is not null,
             _ => false,
         }
         && plan.Stages.All(s => s.Channel is not null || s.Mapping is not null || (s.Device is { } device
             && (DeviceCatalog.BuiltIn.HasLiveProcessor(device.Definition.Id) || device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal))));
 
-    int ILiveRemote.Add(LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins, Func<DeviceInstance, EventClass>? handles)
+    int ILiveRemote.Add(LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins, Func<DeviceInstance, EventClass>? handles, long graphId)
     {
-        var remote = new RemoteRoute(this, plan, output, ppqn, plugins, handles);
+        var remote = new RemoteRoute(this, plan, output, ppqn, plugins, handles) { GraphId = graphId };
         lock (_gate)
         {
             remote.Id = ++_nextHandle;
@@ -503,6 +504,50 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
 
         remote.Watch();
         return remote.Id;
+    }
+
+    internal void WriteGraphRoutes(Stream destination, LiveJunctionSnapshot snapshot, long graphId)
+    {
+        var routes = new List<SetRoute>();
+        if (snapshot.Context is { } context)
+        {
+            lock (_gate)
+            {
+                foreach (var plan in snapshot.Routes.Where(p => p.UsesAudioGraph))
+                {
+                    var output = plan.Endpoint is { } endpoint ? context.Outputs.GetValueOrDefault(endpoint.Id) : null;
+                    if (((ILiveRemote)this).CanRun(plan, output))
+                    {
+                        var live = new LiveContext(context.Project, context.Devices, context.Outputs, _ => null, null, this);
+                        var route = new RemoteRoute(this, plan, output, live.Ppqn, context.Instances.GetValueOrDefault,
+                            device => context.Devices.Find(device.Definition.Id)?.Handles ?? EventClass.Transmitted)
+                        {
+                            Id = ++_nextHandle,
+                            GraphId = graphId,
+                        };
+                        routes.Add(route.Spec());
+                    }
+                }
+            }
+        }
+
+        GraphRouteImage.Write(destination, routes);
+    }
+
+    void ILiveRemote.UpdateJunctions(int route, IReadOnlyList<LiveJunction> junctions)
+    {
+        lock (_gate)
+        {
+            if (!_remoteRoutes.TryGetValue(route, out var remote))
+            {
+                return;
+            }
+
+            remote.UpdateJunctions(junctions);
+            var spec = remote.Spec();
+            _routes[route] = spec;
+            _link?.Send(spec);
+        }
     }
 
     void ILiveRemote.Remove(int route)
@@ -522,6 +567,9 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
 
     void ILiveRemote.Post(int route, ChannelMessage message, TimeSpan timestamp) =>
         Send(new RouteInput(route, Math.Max(0, timestamp.Ticks), message.Status, message.Data1, message.Data2));
+
+    void ILiveRemote.PostGraph(TrackId track, ChannelMessage message, TimeSpan timestamp) =>
+        Send(new RouteInput(0, Math.Max(0, timestamp.Ticks), message.Status, message.Data1, message.Data2) { GraphTrack = track.Value });
 
     bool ILiveRemote.IsEngineInput(EndpointDescriptor input) => _options.IsEngineEndpoint(input);
 
@@ -587,7 +635,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
     {
         lock (_gate)
         {
-            if (_remoteRoutes.TryGetValue(remote.Id, out var current) && ReferenceEquals(current, remote))
+            if (remote.GraphId == 0 && _remoteRoutes.TryGetValue(remote.Id, out var current) && ReferenceEquals(current, remote))
             {
                 var route = remote.Spec();
                 _routes[route.Route] = route;
@@ -601,14 +649,18 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
     {
         private static readonly ImmutableArray<int> Silent = [.. Enumerable.Repeat(-1, RouteStageSpec.MapLength)];
         private readonly List<PluginInstance> _watched = [];
+        private LiveRoutePlan _plan = plan;
 
         public int Id { get; set; }
+
+        public long GraphId { get; init; }
 
         // The route as the engine runs it. A plugin effect with no instance runs nowhere: its output replaces its input
         // (ADR 0056), so nothing it handles passes it, system exclusive included (a silent stage with its classes stands in
         // for it).
         public SetRoute Spec()
         {
+            var plan = Volatile.Read(ref _plan);
             var stages = new List<RouteStageSpec>();
             foreach (var stage in plan.Stages)
             {
@@ -636,13 +688,24 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                 }
             }
 
-            return plan.Target == LiveTargetKind.Software
-                ? new SetRoute(Id, plan.Track.Value, -1, ppqn.TicksPerQuarterNote, [.. stages], plan.Instrument!.Value.Value, plan.Source?.Value)
-                : new SetRoute(Id, plan.Track.Value, ((IEngineEndpoint)output!).Handle, ppqn.TicksPerQuarterNote, [.. stages], Source: plan.Source?.Value);
+            var spec = new SetRoute(Id, plan.Track.Value, output is IEngineEndpoint endpoint ? endpoint.Handle : -1,
+                ppqn.TicksPerQuarterNote, [.. stages], plan.Instrument?.Value, plan.Source?.Value);
+            return spec with
+            {
+                GraphId = GraphId,
+                Junctions = [.. plan.Junctions.Take(EngineLimits.MaxWatchedJunctions).Select(j => new RouteJunction(j.Key, j.Stage))],
+            };
+        }
+
+        public void UpdateJunctions(IReadOnlyList<LiveJunction> junctions)
+        {
+            var current = Volatile.Read(ref _plan);
+            Volatile.Write(ref _plan, current with { Junctions = [.. junctions] });
         }
 
         public void Watch()
         {
+            var plan = Volatile.Read(ref _plan);
             foreach (var stage in plan.Stages)
             {
                 if (stage.Device is { } device && plugins(device.Id) is { } instance && !_watched.Contains(instance))

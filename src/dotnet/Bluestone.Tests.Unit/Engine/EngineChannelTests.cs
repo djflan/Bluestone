@@ -8,10 +8,14 @@ namespace Bluestone.Tests.Unit.Engine;
 public sealed class EngineChannelTests
 {
     [Fact]
-    public void Protocol15_RejectsProtocolsWithoutRoutesFromPluginDevices()
+    public void Protocol19_RejectsProtocolsWithoutGraphOwnedRouteTransactions()
     {
-        Assert.Equal(15, EngineLimits.Version);
-        Assert.True(EngineLimits.IsCompatible(15));
+        Assert.Equal(19, EngineLimits.Version);
+        Assert.True(EngineLimits.IsCompatible(19));
+        Assert.False(EngineLimits.IsCompatible(18));
+        Assert.False(EngineLimits.IsCompatible(17));
+        Assert.False(EngineLimits.IsCompatible(16));
+        Assert.False(EngineLimits.IsCompatible(15));
         Assert.False(EngineLimits.IsCompatible(14));
         Assert.False(EngineLimits.IsCompatible(13));
         Assert.False(EngineLimits.IsCompatible(12));

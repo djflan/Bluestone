@@ -157,6 +157,9 @@ public sealed record AudioGraphDescription(
 
     /// <summary>The chain junctions that can be metered, at most one per key.</summary>
     public ImmutableArray<DescribedMeterPoint> MeterPoints { get; init; } = [];
+
+    /// <summary>The note publishers shared by transparent chain junctions in this graph.</summary>
+    public ImmutableDictionary<Guid, Guid> NoteSources { get; init; } = ImmutableDictionary<Guid, Guid>.Empty;
 }
 
 /// <summary>

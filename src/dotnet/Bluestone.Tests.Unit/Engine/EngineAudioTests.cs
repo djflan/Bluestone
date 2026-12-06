@@ -184,6 +184,101 @@ public sealed class EngineAudioTests : IAsyncDisposable
     }
 
     [Fact]
+    public void JunctionNoteTelemetry_IsAvailableWhileAudioIsOff_AndDoesNotActivateAnAudioMeter()
+    {
+        var link = new RecordingLink();
+        var junction = Guid.NewGuid();
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        Client.Received(link, new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true })],
+        });
+
+        var reading = _audio.JunctionMeterOf(junction);
+
+        Assert.True(reading?.NotesHeld);
+        Assert.False(reading?.AudioAvailable);
+    }
+
+    [Fact]
+    public void ClosingOrReopeningTheAudioStream_DoesNotReuseItsOldJunctionNoteState()
+    {
+        var link = new RecordingLink();
+        var junction = Guid.NewGuid();
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
+        Client.Received(link, new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { NotesHeld = true })],
+        });
+        Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
+
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Off, null, 0, 0, 0, 0, null));
+
+        Assert.Null(_audio.JunctionMeterOf(junction));
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
+        Assert.Null(_audio.JunctionMeterOf(junction));
+    }
+
+    [Fact]
+    public void ReplacingTheAudioStreamAtTheSameFormat_ClearsJunctionsButUnchangedStatusKeepsThem()
+    {
+        var link = new RecordingLink();
+        var junction = Guid.NewGuid();
+        var open = new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null) { StreamGeneration = 1 };
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        Client.Received(link, open);
+        _audio.Rebuild();
+        Client.Received(link, new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { NotesHeld = true })],
+        });
+        Client.Received(link, open with { Request = 2 });
+        Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
+
+        Client.Received(link, open with { Request = 3, StreamGeneration = 2 });
+
+        Assert.Null(_audio.JunctionMeterOf(junction));
+    }
+
+    [Fact]
+    public void TheJunctionSnapshotClearsOnlyWhenAReplacementGraphApplies()
+    {
+        var link = new RecordingLink();
+        var junction = Guid.NewGuid();
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
+        _audio.Rebuild();
+        var graphA = _audio.DescribedGraph;
+        Client.Received(link, new AudioGraphLoaded(graphA, true, 17, []));
+        Assert.Equal(graphA, _audio.PlayingGraph);
+        Client.Received(link, new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { NotesHeld = true })],
+        });
+
+        _audio.Rebuild();
+        var graphB = _audio.DescribedGraph;
+        Assert.True(graphB > graphA);
+        Assert.Equal(graphA, _audio.PlayingGraph);
+        Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
+        Client.Received(link, new AudioGraphLoaded(graphB, false, 0, ["Graph rejected."]));
+        Assert.Equal(graphA, _audio.PlayingGraph);
+        Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
+
+        _audio.Rebuild();
+        var replacement = _audio.DescribedGraph;
+        Client.Received(link, new AudioGraphLoaded(replacement, true, 0, []));
+
+        Assert.Equal(replacement, _audio.PlayingGraph);
+        Assert.True(_audio.JunctionMeterOf(junction) is { NotesHeld: false, AudioAvailable: true });
+    }
+
+    [Fact]
     public async Task AGraph_IsDescribedForTheOpenStream_AndItsFileIsDeletedOnceANewerOneIsLoaded()
     {
         var link = new RecordingLink();
@@ -243,8 +338,9 @@ public sealed class EngineAudioTests : IAsyncDisposable
 
         _audio.Start(new AudioSettings(true));
         Client.Received(first, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
-        Client.Received(first, new AudioStatus(default, [], default) { Junctions = [new StripMeter(junction, new MeterSpec(0.5f, 0.25f, 0, 0))] });
+        Client.Received(first, new AudioStatus(default, [], default) { Junctions = [new StripMeter(junction, new MeterSpec(0.5f, 0.25f, 0, 0) { NotesHeld = true })] });
         Assert.Equal(0.5f, _audio.JunctionMeterOf(junction)!.Value.PeakLeft);
+        Assert.True(_audio.JunctionMeterOf(junction)!.Value.NotesHeld);
         Assert.Null(_audio.JunctionMeterOf(Guid.NewGuid()));
 
         // Unwatched, its last reading is not shown, even before (or if) a newer status arrives; watched again, it is.

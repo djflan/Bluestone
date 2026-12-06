@@ -53,6 +53,15 @@ public readonly record struct LiveEvent(long Tick, LiveEventKind Kind, byte Chan
     /// <summary>A system exclusive message's bytes (F0 to F7); empty for channel messages.</summary>
     public ReadOnlyMemory<byte> Payload { get; init; }
 
+    /// <summary>A note release owed by an earlier plugin-output generation.</summary>
+    public bool IsRetiredRelease { get; init; }
+
+    /// <summary>The plugin source failure version this event was published under, when it came from a live source.</summary>
+    public long SourceVersion { get; init; }
+
+    /// <summary>Whether <see cref="SourceVersion"/> is present.</summary>
+    public bool HasSourceVersion { get; init; }
+
     public bool IsNoteOn => Kind == LiveEventKind.NoteOn;
 
     public bool IsNoteOff => Kind == LiveEventKind.NoteOff;
@@ -157,6 +166,16 @@ public sealed class LiveEventBuffer
         {
             Dropped++;
         }
+    }
+
+    internal void Replace(int index, in LiveEvent e)
+    {
+        if ((uint)index >= (uint)Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        _items[index] = e;
     }
 
     public void AddRange(ReadOnlySpan<LiveEvent> events)

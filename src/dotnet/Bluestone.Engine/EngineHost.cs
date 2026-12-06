@@ -51,7 +51,11 @@ internal static class EngineHost
             using var audio = new AudioHost(midi.Playback, testAudio && allowTestCommands ? new TestAudioBackend() : SystemAudioBackend.Instance, restarted, test: testAudio && allowTestCommands, plugins: plugins, meter: meter)
             {
                 InstrumentsChanged = midi.UseInstruments,
+                CheckGraphRoutes = midi.CheckGraphRoutes,
+                PublishGraph = midi.PublishGraph,
                 PostLive = midi.PostLive,
+                JunctionNotes = midi.HasJunctionNotes,
+                StreamClosed = midi.AudioStreamClosed,
             };
 
             // Once per engine process, before Ready and before anything can play: compact the start-up leftovers so the

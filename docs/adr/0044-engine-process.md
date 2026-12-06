@@ -3,7 +3,7 @@
 - Status: Accepted (after the ahead-of-time compilation spike, step 2 of the migration below); applies ADR 0043;
   amended 2026-11-24 (one compacting collection before Ready, with the move to .NET 11);
   audio-metronome protocol amendment implemented 2026-11-27; amended by [0056](0056-plugin-event-output.md)
-  (engine protocol 15, graph image version 7)
+  (engine protocol 19 with graph-owned live routes and junction note telemetry, graph image version 8)
 - Date: 2026-11-03
 
 ## Context
@@ -291,10 +291,8 @@ seek, and stop work; input from an endpoint only the UI reaches is recorded and 
 engine runs; and a killed engine is replaced, sends All Notes Off on its outputs, stays stopped, and plays again after
 the resync.
 
-**Still to do:**
+**Remaining measurement:**
 
-- Make the engine the default, and enable the transport only when the engine is ready (after step 7).
-- Live routes with plugin MIDI effects, and routes to plugin instruments (step 7).
 - `--engine` in the probes, with the app load in the UI process, to measure MIDI lateness and thru against ADR
   0043's targets, and the engine's collections from its sender thread (step 8). Not measured yet.
 

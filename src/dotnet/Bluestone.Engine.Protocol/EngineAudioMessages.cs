@@ -64,6 +64,9 @@ public enum AudioDeviceState : byte
 /// <param name="DeviceBufferFrames">The device callback size, as reported by the audio backend (0 when none is open).</param>
 public sealed record AudioDeviceStatus(long Request, AudioDeviceState State, string? Problem, int SampleRate, int Channels, int BlockFrames, int QueuedFrames, string? RenderThreadPolicy, int DeviceBufferFrames = 0) : EngineMessage
 {
+    /// <summary>Changes when a stream opens, even if its format is unchanged; zero when no stream is open.</summary>
+    public long StreamGeneration { get; init; }
+
     public override EngineMessageType Type => EngineMessageType.AudioDeviceStatus;
 }
 
@@ -74,6 +77,8 @@ public sealed record AudioDeviceStatus(long Request, AudioDeviceState State, str
 /// </summary>
 public sealed record LoadAudioGraph(long GraphId, string Path, int SampleRate, int BlockFrames) : EngineMessage
 {
+    public string? RoutesPath { get; init; }
+
     public override EngineMessageType Type => EngineMessageType.LoadAudioGraph;
 }
 
@@ -90,6 +95,10 @@ public sealed record AudioGraphLoaded(long GraphId, bool Applied, int LatencyFra
 /// <summary>A mixer or junction meter's reading: legacy linear peak/RMS plus the selected mixer display value.</summary>
 public readonly record struct MeterSpec(float PeakLeft, float PeakRight, float RmsLeft, float RmsRight)
 {
+    public bool NotesHeld { get; init; }
+
+    public bool AudioAvailable { get; init; } = true;
+
     /// <summary>The stable wire value of the mixer display mode (0–5); junction meters leave this at PeakRms.</summary>
     public byte DisplayMode { get; init; }
 
@@ -132,12 +141,12 @@ public readonly record struct AudioCounters(long Callbacks, long Xruns, long Dis
 /// </summary>
 public readonly record struct LiveLatencySpec(long Notes, long Average, long Min, long Max, long DeadlineMisses);
 
-/// <summary>Engine → Bluestone, about 30 times a second while a device is open: the meters and the stream's figures.</summary>
+/// <summary>Engine → Bluestone: meters and stream figures while a device is open, or watched MIDI junction state while it is off.</summary>
 public sealed record AudioStatus(MeterSpec Master, ImmutableArray<StripMeter> Strips, AudioCounters Counters, LiveLatencySpec Live = default) : EngineMessage
 {
     public override EngineMessageType Type => EngineMessageType.AudioStatus;
 
-    /// <summary>The watched chain junctions' meters (ADR 0037), by junction key, for those the playing graph has.</summary>
+    /// <summary>The watched chain junctions' audio and note state (ADR 0037), by junction key.</summary>
     public ImmutableArray<StripMeter> Junctions { get; init; } = [];
 }
 

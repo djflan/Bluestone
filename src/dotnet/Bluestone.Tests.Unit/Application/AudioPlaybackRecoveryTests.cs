@@ -1,11 +1,18 @@
 using System.Reflection;
 using Bluestone.Application.Audio;
+using Bluestone.Application.Editing;
+using Bluestone.Application.Plugins;
 using Bluestone.Application.Sessions;
 using Bluestone.Audio;
 using Bluestone.Audio.Devices;
+using Bluestone.Domain.Devices;
+using Bluestone.Domain.Sequencing;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
+using Bluestone.Plugins.Protocol;
 using Bluestone.Profiles;
+using Bluestone.Signal;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Tests.Unit.Application;
 
@@ -17,6 +24,7 @@ namespace Bluestone.Tests.Unit.Application;
 public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
 {
     private readonly EndpointDirectory _endpoints = new([]);
+    private readonly ProjectSession _session;
     private readonly PlaybackController _playback;
     private readonly FakeBackend _backend = new();
     private readonly List<AudioFormat> _prepared = [];
@@ -25,9 +33,9 @@ public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
 
     public AudioPlaybackRecoveryTests()
     {
-        var session = new ProjectSession();
-        _playback = new PlaybackController(session, _endpoints, ProfileCatalog.Empty, _clock, startThread: false);
-        _audio = new AudioPlayback(_playback, session, _ => null, backend: _backend, prepareFormat: Prepare, checkInterval: Timeout.InfiniteTimeSpan, clock: _clock);
+        _session = new ProjectSession();
+        _playback = new PlaybackController(_session, _endpoints, ProfileCatalog.Empty, _clock, startThread: false);
+        _audio = new AudioPlayback(_playback, _session, _ => null, backend: _backend, prepareFormat: Prepare, checkInterval: Timeout.InfiniteTimeSpan, clock: _clock);
     }
 
     [Fact]
@@ -90,6 +98,81 @@ public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
         _audio.Stop();
         Assert.True(_audio.Start(new AudioSettings(true)));
         Assert.Equal(latest, _audio.Graph!.Master.Meter.Settings);
+    }
+
+    [Fact]
+    public async Task Rebuild_UsesOneProjectSnapshotForTheGraphAndTransparentNoteSources()
+    {
+        var track = Track.Create("Keys");
+        var identity = new PluginIdentity("clap", "test", "snapshot-instrument", "Instrument", "Test", PluginKind.Instrument, "1");
+        var definition = PluginDeviceHost.DefinitionOf(identity);
+        var stageDefinition = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.snapshot-effect"),
+            Name = "Snapshot effect",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Events,
+            Handles = EventClass.Notes,
+        };
+        var devices = DeviceCatalog.BuiltIn.With(definition).With(stageDefinition);
+        _playback.UseDevices(devices);
+        _session.Execute(ProjectCommands.AddTrack(track));
+        var instrument = DeviceInstance.Create(definition.ToReference());
+        var stage = DeviceInstance.Create(stageDefinition.ToReference());
+        var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        _session.Execute(DeviceCommands.InsertDevice(track.Id, stage, devices.Lookup));
+        _session.Execute(DeviceCommands.InsertDevice(track.Id, bypass, devices.Lookup));
+        _session.Execute(DeviceCommands.InsertDevice(track.Id, instrument, devices.Lookup));
+        await _playback.RefreshAsync(TestContext.Current.CancellationToken);
+        _playback.SetThruTrack(track.Id);
+        var prepared = _playback.CaptureAudioGraphSnapshot();
+        var preparedProject = prepared.Routing!.Project;
+        Assert.Same(_session.Project, preparedProject);
+        Assert.Same(devices, prepared.Routing.Devices);
+        var expectedJunctions = Assert.Single(prepared.Junctions.Routes).Junctions;
+        Assert.Contains(new LiveJunction(preparedProject.ChainOf(track.Id)!.Id.Value, 0), expectedJunctions);
+        Assert.Contains(new LiveJunction(stage.Id.Value, 1), expectedJunctions);
+        Assert.Contains(new LiveJunction(bypass.Id.Value, 1), expectedJunctions);
+        var expectedNoteSources = ProjectAudioGraph.TransparentNoteSources(_session.Project, devices);
+        Assert.Contains(bypass.Id.Value, expectedNoteSources.Keys);
+        Assert.DoesNotContain(stage.Id.Value, expectedNoteSources.Keys);
+
+        // A graph rebuild must pair the prepared signal graph with the project and catalog it was prepared from.
+        _playback.UseDevices(DeviceCatalog.BuiltIn);
+        _session.New();
+        _backend.Devices.Add(Device("built-in", "Speakers", 48_000, isDefault: true));
+        var changedProjectDuringBuild = false;
+        using var audio = new AudioPlayback(
+            _playback,
+            _session,
+            _ =>
+            {
+                if (!changedProjectDuringBuild)
+                {
+                    changedProjectDuringBuild = true;
+                    _session.New();
+                }
+
+                return null;
+            },
+            backend: _backend,
+            checkInterval: Timeout.InfiniteTimeSpan,
+            clock: _clock);
+
+        Assert.True(audio.Start(new AudioSettings(true)));
+        Assert.True(changedProjectDuringBuild);
+        var retained = _playback.CaptureAudioGraphSnapshot();
+        Assert.Same(prepared.Routing, retained.Routing);
+        Assert.True(retained.Junctions.Version > prepared.Junctions.Version);
+        Assert.Equal(expectedJunctions, Assert.Single(retained.Junctions.Routes).Junctions);
+        var noteSources = (System.Collections.Immutable.ImmutableDictionary<Guid, Guid>)typeof(AudioPlayback)
+            .GetField("_noteSources", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(audio)!;
+
+        Assert.Empty(ProjectAudioGraph.TransparentNoteSources(_session.Project, devices));
+        Assert.Equal(expectedNoteSources, noteSources);
+        Assert.DoesNotContain(stage.Id.Value, noteSources.Keys);
     }
 
     public async ValueTask DisposeAsync()

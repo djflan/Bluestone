@@ -1,3 +1,4 @@
+using Bluestone.Application.Audio;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Live;
 using Bluestone.Application.Sessions;
@@ -75,6 +76,79 @@ public sealed class LiveInputTests : IAsyncDisposable
         // Sixteenths at 120 BPM: 0, 125, 250, 375 ms; the release at 500 ms ends the phrase.
         Assert.Equal([0.0, 125, 250, 375], ons);
         Assert.Equal(4, Count(0x80, 60));
+    }
+
+    [Fact]
+    public async Task JunctionTelemetry_FollowsTheArpeggiatorGate_AndDiscardsRetiredRoutes()
+    {
+        var arp = BuiltInDevices.CreateArpeggiator(rate: 2);
+        var track = await TrackWith(arp);
+        var input = _session.Project.ChainOf(track)!.Id.Value;
+        _controller.SetThruTrack(track);
+        Play(60);
+        Assert.True(_controller.Live.HasJunctionNotes(input));
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+        Advance(70);
+        Assert.True(_controller.Live.HasJunctionNotes(input));
+        Assert.False(_controller.Live.HasJunctionNotes(arp.Id.Value));
+        Advance(60);
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+
+        _controller.Live.ReleaseAll();
+        Assert.False(_controller.Live.HasJunctionNotes(input));
+        Assert.False(_controller.Live.HasJunctionNotes(arp.Id.Value));
+    }
+
+    [Fact]
+    public async Task ExternalOnlyRoutesChangeImmediatelyEvenWhileAnAudioGraphIsPending()
+    {
+        var arp = BuiltInDevices.CreateArpeggiator(rate: 2);
+        var track = await TrackWith(arp);
+        var transpose = BuiltInDevices.CreateTranspose(12);
+        _controller.Live.CoordinateJunctionUpdatesWithGraph();
+        _controller.SetThruTrack(track);
+        Play(60);
+
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+
+        _session.Execute(DeviceCommands.InsertDevice(track, transpose, Definitions));
+        await _controller.RefreshAsync(Ct);
+        var acceptedGraph = _controller.Live.CaptureJunctions();
+
+        Play(61);
+        Advance(0);
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+        Assert.True(_controller.Live.HasJunctionNotes(transpose.Id.Value));
+        Assert.Equal(1, Count(0x90, 73));
+
+        _session.Execute(DeviceCommands.RemoveDevice(transpose.Id, Definitions));
+        await _controller.RefreshAsync(Ct);
+        _controller.Live.ApplyJunctions(acceptedGraph); // An older audio snapshot cannot undo an independent route edit.
+        Play(62);
+        Advance(0);
+        Assert.Equal(1, Count(0x90, 62));
+        Assert.False(_controller.Live.HasJunctionNotes(transpose.Id.Value));
+    }
+
+    [Fact]
+    public async Task LocalRouteNotesRemainAvailableWhenAudioIsOff_WithoutAnActiveAudioMeter()
+    {
+        var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        var track = await TrackWith(bypass);
+        _controller.SetThruTrack(track);
+        using var audio = new AudioPlayback(_controller, _session, _ => null, checkInterval: Timeout.InfiniteTimeSpan, clock: _clock);
+        audio.WatchJunctions([bypass.Id.Value]);
+        Assert.Null(audio.JunctionMeterOf(bypass.Id.Value));
+
+        Play(60);
+        var reading = audio.JunctionMeterOf(bypass.Id.Value);
+
+        Assert.True(reading?.NotesHeld);
+        Assert.False(reading?.AudioAvailable);
+        var signal = new Bluestone.Presentation.JunctionSignal { CanCarryAudio = true, CanCarryNotes = true };
+        signal.Update(reading!.Value.NotesHeld, reading, System.Diagnostics.Stopwatch.GetTimestamp());
+        Assert.True(signal.NotesHeld);
+        Assert.False(signal.Levels.IsActive);
     }
 
     [Fact]
@@ -357,6 +431,73 @@ public sealed class LiveInputTests : IAsyncDisposable
         Assert.Equal(2, _controller.Live.PlansOf(track).Length);
         Assert.Equal(1, Count(0x90, 72));
         Assert.Single(bass.Sent, m => m.Bytes[0] == 0x90 && m.Bytes[1] == 72);
+    }
+
+    [Fact]
+    public async Task EquivalentExternalRoutes_DeliverOnce_AndKeepBothJunctionsObservable()
+    {
+        var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        var track = await TrackWith(bypass);
+        var bass = _provider.CreatePort("Bass", "bass");
+        var instrument = ExternalInstrument.Create("Bass", new EndpointReference(LoopbackMidiProvider.ProviderId, bass.OutputId.Value, "Bass"));
+        _session.Execute(RoutingCommands.AddInstrument(instrument));
+        var chain = _session.Project.ChainOf(track)!;
+        foreach (var source in new[] { SignalNode.ChainInput(chain.Id), SignalNode.Device(bypass.Id) })
+        {
+            _session.Execute(RoutingCommands.Connect(
+                SignalConnection.Create(SignalKind.Events, source, SignalNode.ExternalPart(instrument.Id)),
+                Definitions));
+        }
+
+        await _controller.RefreshAsync(Ct);
+        _controller.SetThruTrack(track);
+        Play(60);
+        Advance(1);
+
+        Assert.Single(bass.Sent, message => message.Bytes[0] == 0x90 && message.Bytes[1] == 60);
+        Assert.True(_controller.Live.HasJunctionNotes(chain.Id.Value));
+        Assert.True(_controller.Live.HasJunctionNotes(bypass.Id.Value));
+
+        Release(60);
+        Advance(1);
+
+        Assert.Single(bass.Sent, message => message.Bytes[0] == 0x80 && message.Bytes[1] == 60);
+        Assert.False(_controller.Live.HasJunctionNotes(chain.Id.Value));
+        Assert.False(_controller.Live.HasJunctionNotes(bypass.Id.Value));
+    }
+
+    [Fact]
+    public async Task AddingATransparentJunction_KeepsTheRunnerAndHeldNotes_AndWatchesTheNewPoint()
+    {
+        var firstBypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        var track = await TrackWith(firstBypass);
+        var bass = _provider.CreatePort("Bass", "bass");
+        var instrument = ExternalInstrument.Create("Bass", new EndpointReference(LoopbackMidiProvider.ProviderId, bass.OutputId.Value, "Bass"));
+        _session.Execute(RoutingCommands.AddInstrument(instrument));
+        _session.Execute(RoutingCommands.Connect(
+            SignalConnection.Create(SignalKind.Events, SignalNode.Track(track), SignalNode.ExternalPart(instrument.Id)),
+            Definitions));
+        await _controller.RefreshAsync(Ct);
+        _controller.SetThruTrack(track);
+        Play(60);
+        Advance(1);
+        Assert.True(_controller.Live.HasJunctionNotes(firstBypass.Id.Value));
+
+        var secondBypass = BuiltInDevices.CreateTranspose(7) with { IsBypassed = true };
+        _session.Execute(DeviceCommands.InsertDevice(track, secondBypass, Definitions, 1));
+        await _controller.RefreshAsync(Ct);
+        Advance(1);
+
+        Assert.DoesNotContain(bass.Sent, message => message.Bytes[0] == 0x80 && message.Bytes[1] == 60);
+        Assert.True(_controller.Live.HasJunctionNotes(firstBypass.Id.Value));
+        Assert.True(_controller.Live.HasJunctionNotes(secondBypass.Id.Value));
+
+        Release(60);
+        Advance(1);
+
+        Assert.Single(bass.Sent, message => message.Bytes[0] == 0x80 && message.Bytes[1] == 60);
+        Assert.False(_controller.Live.HasJunctionNotes(firstBypass.Id.Value));
+        Assert.False(_controller.Live.HasJunctionNotes(secondBypass.Id.Value));
     }
 
     private async Task<TrackId> TrackWith(params DeviceInstance[] devices)

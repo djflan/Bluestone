@@ -769,8 +769,9 @@ Deliberate for now, each with a known cost:
   input goes through the device's running instance (ADR 0035). Each render is independent, so the plan
   cannot reflect what the live instance does.
 - **Events after a plugin instrument or audio effect with an event output exist only while it plays** (ADR 0056).
-  They are not in the plan, so playback note lights after it stay dark (live lights work), and an offline render would
-  have to drive its routes from the audio graph.
+  They are not in the plan. Per-junction runtime telemetry follows the source's emitted notes and each downstream
+  stage's actual output, in playback and live alike; incoming live keys light only the input junction. An offline
+  render would still have to drive its routes from the audio graph.
 - **Live input ignores device automation** of built-in devices: they run live at their stored values.
 - **Live input does not bring in a receiver's source**: a Note Source passes or stops the track's own live notes
   only (ADR 0037).

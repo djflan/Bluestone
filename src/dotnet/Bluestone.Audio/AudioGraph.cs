@@ -8,6 +8,9 @@ namespace Bluestone.Audio;
 /// </summary>
 public sealed class AudioGraph
 {
+    /// <summary>Assigned on the control thread before publication.</summary>
+    public long RouteVersion { get; set; }
+
     private readonly NodeEntry[] _nodes;
     private readonly StripEntry[] _strips;
     private readonly StageEntry[] _renderOrder;

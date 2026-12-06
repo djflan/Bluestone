@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
 using Bluestone.Plugins;
@@ -12,6 +13,45 @@ public sealed class PluginNodeEventOutputTests
     private const int Block = 64;
 
     [Fact]
+    public void OutputTelemetry_CountsOverlaps_AndAllNotesOff_WithoutAnyListener()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        processor.Next = [PluginEvent.NoteOn(0, 1, 60, 100), PluginEvent.NoteOn(1, 1, 60, 100)];
+        Render(node, 0);
+        Assert.True(node.NotesHeld);
+        Assert.False(node.EventOutput.HasHeldNotes(Stopwatch.GetTimestamp() + Stopwatch.Frequency));
+        processor.Next = [PluginEvent.NoteOff(0, 1, 60)];
+        Render(node, Block);
+        Assert.True(node.NotesHeld);
+        processor.Next = [PluginEvent.ControlChange(0, 1, 123, 0)];
+        Render(node, 2 * Block);
+        Assert.False(node.NotesHeld);
+    }
+
+    [Fact]
+    public void AChannelReset_DoesNotForgetSourceNotesNeededToReleaseADownstreamArpeggiator()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        var listener = new Recorder();
+        node.EventOutput.Add(listener);
+        processor.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        Render(node, 0);
+
+        processor.Next = [PluginEvent.ControlChange(0, 0, 123, 0)];
+        Render(node, Block);
+        Assert.False(node.NotesHeld);
+        listener.Events.Clear();
+
+        processor.Fail = true;
+        Render(node, 2 * Block);
+
+        var released = Assert.Single(listener.Events);
+        Assert.Equal((PluginEventKind.NoteOff, 60), (released.Event.Kind, (int)released.Event.Data1));
+    }
+
+    [Fact]
     public void OutputEvents_ReachListeners_InTheSameBlock_WithTheirOffsets()
     {
         var processor = new EmittingProcessor();
@@ -21,6 +61,7 @@ public sealed class PluginNodeEventOutputTests
 
         processor.Next = [PluginEvent.NoteOn(17, 0, 72, 100)];
         Render(node, songFrame: 0);
+        Assert.True(node.NotesHeld);
 
         var (frame, e) = Assert.Single(listener.Events);
         Assert.Equal(0, frame);
@@ -44,6 +85,7 @@ public sealed class PluginNodeEventOutputTests
         processor.Fail = true;
         processor.Next = [PluginEvent.NoteOn(0, 0, 90, 100)];
         Render(node, songFrame: Block);
+        Assert.False(node.NotesHeld);
         var (_, released) = Assert.Single(listener.Events);
         Assert.Equal(PluginEventKind.NoteOff, released.Kind);
         Assert.Equal(72, released.Data1);
@@ -64,8 +106,10 @@ public sealed class PluginNodeEventOutputTests
         processor.Next = [PluginEvent.NoteOn(9, 0, 72, 100)];
         Render(node, songFrame: 0);
         Assert.Empty(listener.Events);
+        Assert.False(node.NotesHeld);
 
         Render(node, songFrame: Block);
+        Assert.True(node.NotesHeld);
         var (frame, e) = Assert.Single(listener.Events);
         Assert.Equal(0, frame);
         Assert.Equal(9, e.SampleOffset);
@@ -144,6 +188,118 @@ public sealed class PluginNodeEventOutputTests
         Render(node, songFrame: 4 * Block);
         var (_, last) = Assert.Single(listener.Events);
         Assert.Equal((PluginEventKind.NoteOff, 2, 50), (last.Kind, (int)last.Channel, (int)last.Data1));
+    }
+
+    [Fact]
+    public void ReleasesFromAFailedGeneration_DoNotClearARecoveredSameKeyNote()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+
+        for (var block = 0; block < 10; block++)
+        {
+            processor.Next = Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60).ToArray();
+            Render(node, block * Block);
+        }
+
+        Assert.True(node.NotesHeld);
+
+        processor.Fail = true;
+        Render(node, 10 * Block);
+        Assert.False(node.NotesHeld);
+
+        processor.Fail = false;
+        processor.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        Render(node, 11 * Block);
+        Assert.True(node.NotesHeld);
+
+        // The new note's genuine release goes out while the failed generation still has releases owed.
+        processor.Next = [PluginEvent.NoteOff(0, 0, 60)];
+        Render(node, 12 * Block);
+        Assert.False(node.NotesHeld);
+    }
+
+    [Fact]
+    public void AReleaseAfterTheFailedGenerationsLedgerDrains_EndsARecoveredSameKeyNote()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        for (var block = 0; block < 5; block++)
+        {
+            processor.Next = Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60).ToArray();
+            Render(node, block * Block);
+        }
+
+        processor.Fail = true;
+        Render(node, 5 * Block);
+        processor.Fail = false;
+
+        // 300 notes were held, but the node owes at most 255 releases for one key; let them all go out.
+        for (var block = 6; block < 12; block++)
+        {
+            Render(node, block * Block);
+        }
+
+        processor.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        Render(node, 12 * Block);
+        Assert.True(node.NotesHeld);
+        processor.Next = [PluginEvent.NoteOff(0, 0, 60)];
+        Render(node, 13 * Block);
+        Assert.False(node.NotesHeld);
+    }
+
+    [Theory]
+    [InlineData(120)]
+    [InlineData(123)]
+    public void AChannelReset_DoesNotForgetNotesTheSourceMustRelease(byte reset)
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        var listener = new Recorder();
+        node.EventOutput.Add(listener);
+        for (var block = 0; block < 3; block++)
+        {
+            processor.Next = Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60).ToArray();
+            Render(node, block * Block);
+        }
+
+        processor.Next = [PluginEvent.ControlChange(0, 0, reset, 0)];
+        Render(node, 3 * Block);
+        Assert.False(node.NotesHeld);
+        listener.Events.Clear();
+
+        processor.Fail = true;
+        for (var block = 4; block < 8; block++)
+        {
+            Render(node, block * Block);
+        }
+
+        Assert.Equal(180, listener.Events.Count(e => e.Event.Kind == PluginEventKind.NoteOff && e.Event.Data1 == 60));
+    }
+
+    [Theory]
+    [InlineData(120)]
+    [InlineData(123)]
+    public void AChannelNoteReset_DoesNotForgetSustainBeforeSourceFailure(byte reset)
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        var listener = new Recorder();
+        node.EventOutput.Add(listener);
+        processor.Next =
+        [
+            PluginEvent.ControlChange(0, 0, 64, 127),
+            PluginEvent.ControlChange(0, 0, reset, 0),
+        ];
+        Render(node, 0);
+        listener.Events.Clear();
+
+        processor.Fail = true;
+        Render(node, Block);
+
+        var (_, releasedPedal) = Assert.Single(listener.Events);
+        Assert.Equal((PluginEventKind.ControlChange, 64, 0),
+            (releasedPedal.Kind, (int)releasedPedal.Data1, (int)releasedPedal.Data2));
     }
 
     [Fact]

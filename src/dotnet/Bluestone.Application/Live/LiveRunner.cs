@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
@@ -40,6 +41,9 @@ namespace Bluestone.Application.Live;
 /// </remarks>
 internal sealed class LiveRunner : ILiveEventSource
 {
+    private LiveRoutePlan _plan;
+    private long _appliedJunctionVersion;
+
     private const int Capacity = 512;
 
     // Input waiting for a block; more is dropped (and counted), so a route whose node is not rendered cannot grow without bound.
@@ -49,6 +53,8 @@ internal sealed class LiveRunner : ILiveEventSource
     private static readonly TimeSpan SilentSource = TimeSpan.FromMilliseconds(250);
     private readonly ConcurrentQueue<(LiveEvent Event, TimeSpan Timestamp)> _queue = new();
     private readonly LiveChain _chain;
+    private ImmutableArray<LiveJunction> _appliedJunctions;
+    private long _sourceFailureVersion;
     private readonly LiveEventBuffer _input = new(Capacity);
     private readonly LiveEventBuffer _output = new(Capacity);
     private readonly LiveEventBuffer _releases = new(Capacity);
@@ -78,8 +84,9 @@ internal sealed class LiveRunner : ILiveEventSource
 
     private LiveRunner(LiveRoutePlan plan, LiveChain chain, Ppqn ppqn, IMidiOutput? external, IPlaybackTransport? engine, PluginNode? node, LiveLatencyMeter? latency, int fixedFrames, int sampleRate, PluginNode? source = null, LiveSystemExclusiveStore? systemExclusive = null)
     {
-        Plan = plan;
+        _plan = plan;
         SourceNode = source;
+        _sourceFailureVersion = source?.EventOutput.FailureVersion ?? 0;
         if (source is not null)
         {
             if (node is not null)
@@ -96,6 +103,7 @@ internal sealed class LiveRunner : ILiveEventSource
 
         _systemExclusive = systemExclusive ?? new LiveSystemExclusiveStore();
         _chain = chain;
+        _appliedJunctions = plan.Junctions;
         _ppqn = ppqn;
         _external = external;
         _engine = engine;
@@ -105,7 +113,48 @@ internal sealed class LiveRunner : ILiveEventSource
         _sampleRate = sampleRate;
     }
 
-    public LiveRoutePlan Plan { get; }
+    public LiveRoutePlan Plan => Volatile.Read(ref _plan);
+
+    public LiveNoteTelemetry Notes => _chain.Notes;
+
+    public long FirstGraphVersion { get; set; }
+
+    internal void RefreshJunctions(LiveRoutePlan plan, bool applyObservations, long version)
+    {
+        if (!Plan.IsSameAs(plan))
+        {
+            throw new ArgumentException("Only a route with the same execution may refresh its observation points.", nameof(plan));
+        }
+
+        Volatile.Write(ref _plan, plan);
+        if (applyObservations)
+        {
+            ApplyJunctions(plan.Junctions, version);
+        }
+    }
+
+    internal bool ApplyJunctions(ImmutableArray<LiveJunction> junctions, long version)
+    {
+        if (version < _appliedJunctionVersion)
+        {
+            return false;
+        }
+
+        if (_appliedJunctions.SequenceEqual(junctions))
+        {
+            _appliedJunctionVersion = version;
+            return false;
+        }
+
+        if (!IsRemote)
+        {
+            _chain.Notes.SetJunctions(junctions);
+        }
+
+        _appliedJunctions = junctions;
+        _appliedJunctionVersion = version;
+        return true;
+    }
 
     /// <summary>The instrument's node when the route ends at a plugin instrument that the audio engine plays.</summary>
     public PluginNode? Node { get; }
@@ -130,7 +179,7 @@ internal sealed class LiveRunner : ILiveEventSource
 
     /// <summary>Whether input posted now can be heard.</summary>
     public bool CanPlay => (IsRemote || Plan.Source is null || SourceNode is not null)
-        && (Plan.Target == LiveTargetKind.External ? _external is not null : IsRemote || Node is not null);
+        && (Plan.Target == LiveTargetKind.External ? _external is not null : Plan.Target == LiveTargetKind.Software && (IsRemote || Node is not null));
 
     public EndpointDescriptor? ExternalEndpoint => _external?.Endpoint;
 
@@ -155,8 +204,8 @@ internal sealed class LiveRunner : ILiveEventSource
             return new LiveRunner(plan, new LiveChain([], 1), context.Ppqn, remoteOutput, context.Engine, null, null, 0, 48_000) { IsRemote = true };
         }
 
-        // Into a plugin instrument, the engine renders it in its device callback (step 7).
-        if (context.Remote is { } engine && plan.Target == LiveTargetKind.Software && engine.CanRun(plan, null))
+        // The engine renders a plugin instrument's route in its callback and pumps a source-only observer.
+        if (context.Remote is { } engine && plan.Target != LiveTargetKind.External && engine.CanRun(plan, null))
         {
             return new LiveRunner(plan, new LiveChain([], 1), context.Ppqn, null, context.Engine, null, null, 0, 48_000) { IsRemote = true };
         }
@@ -176,6 +225,7 @@ internal sealed class LiveRunner : ILiveEventSource
             }
             else if (stage.Device is { } device)
             {
+                var before = stages.Count;
                 if (context.Devices.CreateLiveStage(device, context.Ppqn) is { } builtIn)
                 {
                     stages.Add(builtIn);
@@ -198,6 +248,10 @@ internal sealed class LiveRunner : ILiveEventSource
                 }
 
                 // A device that runs nowhere and passes events on passes them through unchanged, as at plan time.
+                if (stages.Count == before)
+                {
+                    stages.Add((LiveSilentProcessor.Instance, EventClass.None));
+                }
             }
         }
 
@@ -217,7 +271,7 @@ internal sealed class LiveRunner : ILiveEventSource
         // A route with plugin effects that the live thread runs needs fixed blocks at their rate (one block size throughout).
         var rate = plugins.Count > 0 ? (int)plugins[0].Instance.Request.SampleRate : 48_000;
         var fixedFrames = node is null && plugins.Count > 0 ? plugins.Min(p => Math.Min(LiveInput.EffectBlockFrames, p.Instance.Request.MaxBlockFrames)) : 0;
-        return new LiveRunner(plan, new LiveChain(stages, Capacity), context.Ppqn, external, context.Engine, node, node is null || plan.Source is not null ? null : latency, fixedFrames, rate, source, systemExclusive)
+        return new LiveRunner(plan, new LiveChain(stages, Capacity, plan.Junctions), context.Ppqn, external, context.Engine, node, node is null || plan.Source is not null ? null : latency, fixedFrames, rate, source, systemExclusive)
         {
             PluginStages = plugins,
         };
@@ -245,7 +299,7 @@ internal sealed class LiveRunner : ILiveEventSource
     /// <summary>Advances a route the audio engine does not run to <paramref name="now"/>, sending what it puts out. One thread at a time.</summary>
     public void Pump(TimeSpan now, double tempo)
     {
-        if (IsAudioDriven || IsRemote || _released)
+        if (IsAudioDriven || IsRemote || _released || Plan.Source is not null && SourceNode is null)
         {
             return;
         }
@@ -317,26 +371,27 @@ internal sealed class LiveRunner : ILiveEventSource
 
     // A run-time source's events of a block (ADR 0056), heard through the tap of binding `generation`. The audio thread,
     // before the target renders the block.
-    private void Receive(int generation, ReadOnlySpan<PluginEvent> events)
+    private void Receive(long graphVersion, int generation, ReadOnlySpan<PluginEvent> events, long sourceVersion, int retiredReleaseCount)
     {
-        if (generation != Volatile.Read(ref _generation))
+        if (graphVersion < FirstGraphVersion || generation != Volatile.Read(ref _generation))
         {
             return;
         }
 
         if (_inbox is { } inbox)
         {
-            inbox.Write(generation, events);
+            inbox.Write(generation, sourceVersion, events, retiredReleaseCount);
         }
         else if (_ring is { } ring)
         {
             Volatile.Write(ref _lastHeard, Stopwatch.GetTimestamp());
-            foreach (var e in events)
+            for (var index = 0; index < events.Length; index++)
             {
+                var e = events[index];
                 // A system exclusive message does not go through the ring: an external output cannot send it.
                 if (PluginLiveStage.FromPlugin(e, default) is { } live)
                 {
-                    ring.TryWrite(live, generation);
+                    ring.TryWrite(live with { IsRetiredRelease = index < retiredReleaseCount }, generation, sourceVersion);
                 }
             }
         }
@@ -344,6 +399,11 @@ internal sealed class LiveRunner : ILiveEventSource
 
     public int Render(in AudioRenderContext context, Span<PluginEvent> events)
     {
+        if (context.RouteVersion < FirstGraphVersion)
+        {
+            return 0;
+        }
+
         _systemExclusive.BeginBlock();
         var tempo = context.Playing ? context.Tempo : StoppedTempo;
         foreach (var stage in PluginStages)
@@ -381,6 +441,7 @@ internal sealed class LiveRunner : ILiveEventSource
     // A route from a run-time source: a release it owes first, then what the source put out this block, at its frames.
     private int RenderFromSource(in AudioRenderContext context, SourceEventInbox inbox, double tempo, Span<PluginEvent> events)
     {
+        var sourceFailureChanged = ObserveSourceFailure();
         var generation = Volatile.Read(ref _generation);
         var received = inbox.Take(generation, out var heard, out var lostRelease);
         if (SourceNode is { } source && Node is { } target && target.Loops(source))
@@ -395,21 +456,38 @@ internal sealed class LiveRunner : ILiveEventSource
             // Rebound or detached (what the old binding queued was not taken), not handed a block, or a release was lost.
             _activeGeneration = generation;
             _releaseOwed |= _ledger.Any || lostRelease;
+            if (!_releaseOwed && _chain.Notes.Any)
+            {
+                _chain.ClearObservationsFromStage(0);
+            }
         }
 
         var count = _releaseOwed ? Release(events) : 0;
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         _input.Clear();
-        foreach (var e in received)
+        for (var index = 0; index < received.Length; index++)
         {
+            var e = received[index];
             if (PluginLiveStage.FromPlugin(e, block, _systemExclusive) is { } live)
             {
-                _input.Add(live);
+                _input.Add(live with
+                {
+                    IsRetiredRelease = inbox.IsRetiredRelease(index),
+                    SourceVersion = inbox.SourceVersionAt(index),
+                    HasSourceVersion = true,
+                });
             }
+        }
+
+        sourceFailureChanged |= ObserveSourceFailure();
+        if (sourceFailureChanged)
+        {
+            _chain.ClearObservationsUnlessSourceVersion(_sourceFailureVersion);
         }
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+
         return Emit(block, events, count);
     }
 
@@ -487,6 +565,7 @@ internal sealed class LiveRunner : ILiveEventSource
     private void Run(in LiveBlock block, PluginTransport? transport, TimeSpan heard = default, LiveLatencyMeter? meter = null)
     {
         _input.Clear();
+        var sourceFailureChanged = ObserveSourceFailure();
         if (transport is { } now)
         {
             foreach (var stage in PluginStages)
@@ -506,17 +585,24 @@ internal sealed class LiveRunner : ILiveEventSource
                 ReleaseExternal(block);
             }
 
-            while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var written))
+            while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var written, out var writtenSourceVersion))
             {
                 if (written == generation)
                 {
-                    _input.Add(e.At(block.StartTick));
+                    _input.Add(e.At(block.StartTick) with { SourceVersion = writtenSourceVersion, HasSourceVersion = true });
                 }
             }
 
-            if (_ledger.Any && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
+            if ((_ledger.Any || _chain.Notes.Any) && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
             {
-                ReleaseExternal(block);
+                if (_ledger.Any)
+                {
+                    ReleaseExternal(block);
+                }
+                else
+                {
+                    _chain.ClearObservationsFromStage(0);
+                }
             }
         }
 
@@ -530,19 +616,46 @@ internal sealed class LiveRunner : ILiveEventSource
             }
         }
 
+        sourceFailureChanged |= ObserveSourceFailure();
+        if (sourceFailureChanged)
+        {
+            _chain.ClearObservationsUnlessSourceVersion(_sourceFailureVersion);
+        }
+
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+    }
+
+    // A version survives a failure and recovery between route pumps.
+    private bool ObserveSourceFailure()
+    {
+        if (SourceNode is not { } source)
+        {
+            return false;
+        }
+
+        var version = source.EventOutput.FailureVersion;
+        if (version != Volatile.Read(ref _sourceFailureVersion))
+        {
+            Volatile.Write(ref _sourceFailureVersion, version);
+            return true;
+        }
+
+        return false;
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.
     private void Send()
     {
-        foreach (var e in _output.Events)
+        if (_external is not null)
         {
-            if (!Stray(e))
+            foreach (var e in _output.Events)
             {
-                _ledger.Track(e);
-                SendExternal(e);
+                if (!Stray(e))
+                {
+                    _ledger.Track(e);
+                    SendExternal(e);
+                }
             }
         }
 
@@ -558,6 +671,11 @@ internal sealed class LiveRunner : ILiveEventSource
     {
         _output.Clear();
         _chain.Release(block, _output);
+        if (_external is null)
+        {
+            return;
+        }
+
         foreach (var e in _output.Events)
         {
             _ledger.Track(e);
@@ -594,7 +712,11 @@ internal sealed class LiveRunner : ILiveEventSource
     // The route's ear on its source's node for one binding generation.
     private sealed class SourceTap(LiveRunner route, int generation) : IPluginEventListener
     {
-        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) => route.Receive(generation, events);
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) =>
+            route.Receive(context.RouteVersion, generation, events, route.SourceNode?.EventOutput.FailureVersion ?? 0, 0);
+
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, long failureVersion, int retiredReleaseCount) =>
+            route.Receive(context.RouteVersion, generation, events, failureVersion, retiredReleaseCount);
     }
 }
 

@@ -29,12 +29,12 @@ public sealed class EngineAudioMessageTests
         new TestRender(1, "/var/run/bluestone-engine-1/render.f32", 48_000, 128),
         new TestRender(3, "/var/run/bluestone-engine-1/render.f32", 4096, 256, [new TestNote(Strip, 1024, TimeSpan.FromMilliseconds(5).Ticks, 0x90, 69, 127), new TestNote(Strip, 3000, 0, 0x80, 69, 64)]),
         new SetAudio(4, true, null, 48_000, 128, 1024, 256, false, LiveQueuedFrames: 256, Host: "ASIO"),
-        new AudioDeviceStatus(5, AudioDeviceState.Running, null, 48_000, 2, 128, 0, null, DeviceBufferFrames: EngineLimits.MaxDeviceBufferFrames),
+        new AudioDeviceStatus(5, AudioDeviceState.Running, null, 48_000, 2, 128, 0, null, DeviceBufferFrames: EngineLimits.MaxDeviceBufferFrames) { StreamGeneration = 2 },
         new AudioStatus(default, [], new AudioCounters(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 512, LiveQueue: true), new LiveLatencySpec(3, 50_000, 40_000, 60_000, 2)),
         new TestRendered(1, null),
         new TestRendered(2, "No audio device is open."),
         new EngineProblem(-1, "Studio is not available. Playing through the system default output until it returns.", EngineProblemArea.Audio),
-        new AudioStatus(default, [], default) { Junctions = [new StripMeter(Strip, new MeterSpec(0.5f, 0.5f, 0.25f, 0.25f)), new StripMeter(Guid.Empty, default)] },
+        new AudioStatus(default, [], default) { Junctions = [new StripMeter(Strip, new MeterSpec(0.5f, 0.5f, 0.25f, 0.25f) { NotesHeld = true }), new StripMeter(Guid.Empty, default)] },
         new WatchJunctions([Strip, Guid.Empty]),
         new WatchJunctions([]),
     ];
@@ -145,7 +145,7 @@ public sealed class EngineAudioMessageTests
     {
         var frame = new byte[EngineLimits.MaxFrameBytes];
 
-        var meter = new MeterSpec(1, 1, 1, 1) { DisplayMode = 1, LeftValue = -3, RightValue = -4, IsReady = true, LastOverTimestamp = long.MaxValue };
+        var meter = new MeterSpec(1, 1, 1, 1) { DisplayMode = 1, LeftValue = -3, RightValue = -4, IsReady = true, LastOverTimestamp = long.MaxValue, NotesHeld = true };
         var full = new AudioStatus(meter, [.. Enumerable.Repeat(new StripMeter(Strip, meter), EngineLimits.MaxMeters)], default)
         {
             Junctions = [.. Enumerable.Repeat(new StripMeter(Strip, meter), EngineLimits.MaxWatchedJunctions)],
@@ -153,14 +153,28 @@ public sealed class EngineAudioMessageTests
         var length = EngineChannel.Encode(full, frame);
         var empty = EngineChannel.Encode(new AudioStatus(meter, [], default), new byte[EngineLimits.MaxFrameBytes]);
 
-        // Each strip or junction is its key and a 42-byte meter (four levels, mode, two values, ready, last over).
-        Assert.Equal(empty + ((EngineLimits.MaxMeters + EngineLimits.MaxWatchedJunctions) * (16 + 42)), length);
+        // Each strip or junction is its key and a 44-byte meter (four levels, mode, two values, ready, last over, notes and audio presence).
+        Assert.Equal(empty + ((EngineLimits.MaxMeters + EngineLimits.MaxWatchedJunctions) * (16 + 44)), length);
         Assert.InRange(length, 1, EngineLimits.MaxFrameBytes);
         var decoded = (AudioStatus)EngineChannel.Decode(frame.AsSpan(0, length));
         Assert.Equal(meter, decoded.Master);
         Assert.All(decoded.Strips, s => Assert.Equal(meter, s.Levels));
         Assert.All(decoded.Junctions, j => Assert.Equal(meter, j.Levels));
         Assert.Equal(EngineLimits.MaxWatchedJunctions, decoded.Junctions.Length);
+    }
+
+    [Fact]
+    public void JunctionMeterWithoutAudio_RoundTripsItsAbsenceSeparatelyFromHeldNotes()
+    {
+        var status = new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(Strip, new MeterSpec(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true })],
+        };
+        var decoded = (AudioStatus)EngineChannel.Decode(Encoded(status));
+
+        var meter = Assert.Single(decoded.Junctions).Levels;
+        Assert.False(meter.AudioAvailable);
+        Assert.True(meter.NotesHeld);
     }
 
     [Fact]

@@ -14,7 +14,7 @@ namespace Bluestone.Engine;
 /// so nothing it started can hang: sustain pedals and overlapping notes included, and releases that do not fit go out at
 /// the next block. The only thread that processes the instance is the one running this stage.
 /// </summary>
-internal sealed class EnginePluginStage : ILiveProcessor
+internal sealed class EnginePluginStage : ILiveProcessor, ILiveTelemetryReset, ILiveSourceVersionReset
 {
     private readonly IPluginProcessor _instance;
     private readonly PluginEvent[] _input;
@@ -23,8 +23,10 @@ internal sealed class EnginePluginStage : ILiveProcessor
     private readonly float[] _audioOut;
     private readonly bool[] _fed = new bool[LiveEvent.NoteSlots];
     private readonly LiveReleaseLedger _emitted = new();
+    private readonly LiveNoteProvenance _provenance = new();
     private readonly LiveSystemExclusiveStore? _systemExclusive;
     private bool _failing;
+    private bool _telemetryReset;
     private long _songFrame;
 
     /// <param name="instance">The device's instance.</param>
@@ -54,13 +56,25 @@ internal sealed class EnginePluginStage : ILiveProcessor
     {
     }
 
+    public bool TakeTelemetryReset()
+    {
+        var reset = _telemetryReset;
+        _telemetryReset = false;
+        return reset;
+    }
+
+    public void ResetSourceVersion() => _provenance.Reset();
+
     public void Process(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
     {
         ArgumentNullException.ThrowIfNull(output);
         var frames = block.Frames;
 
         // Releases a failure could not fit in its block go out before anything else.
+        _provenance.ObserveInput(input);
+        var owedStart = output.Count;
         _emitted.ReleaseOwed(block.StartTick, output);
+        _provenance.AnnotateRange(output, owedStart);
         if (frames < 1 || frames > _instance.MaxBlockFrames)
         {
             // Not a block the plugin can run: it puts out nothing (its output replaces its input, ADR 0056).
@@ -94,6 +108,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
         {
             ReleaseEmitted(block.StartTick, output);
             _failing = !delivered;
+            _telemetryReset |= _failing;
         }
 
         if (!delivered)
@@ -106,8 +121,9 @@ internal sealed class EnginePluginStage : ILiveProcessor
         {
             if (FromPlugin(_output[i], block, _systemExclusive) is { } e)
             {
-                _emitted.Track(e);
-                output.Add(e);
+                var annotated = _provenance.Annotate(e);
+                _emitted.Track(annotated);
+                output.Add(annotated);
             }
         }
     }
@@ -139,7 +155,12 @@ internal sealed class EnginePluginStage : ILiveProcessor
     }
 
     // Sustain pedals up and a release for every note-on not yet ended (counted per key); what does not fit stays owed.
-    private void ReleaseEmitted(long tick, LiveEventBuffer output) => _emitted.ReleaseAll(tick, output);
+    private void ReleaseEmitted(long tick, LiveEventBuffer output)
+    {
+        var start = output.Count;
+        _emitted.ReleaseAll(tick, output);
+        _provenance.AnnotateRange(output, start);
+    }
 
     // A block the plugin cannot run: it is told nothing and puts out only the releases of what it had put out.
     private void Fail(in LiveBlock block, LiveEventBuffer output)
@@ -149,6 +170,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
         {
             ReleaseEmitted(block.StartTick, output);
             _failing = true;
+            _telemetryReset = true;
         }
     }
 

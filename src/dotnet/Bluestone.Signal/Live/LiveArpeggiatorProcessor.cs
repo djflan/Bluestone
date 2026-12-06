@@ -144,7 +144,7 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
                 return false;
             }
 
-            _held[_heldCount++] = new Held(e.Tick, e.Channel, e.Data1, e.Data2);
+            _held[_heldCount++] = new Held(e.Tick, e.Channel, e.Data1, e.Data2, e.SourceVersion, e.HasSourceVersion);
             return true;
         }
 
@@ -224,8 +224,12 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
         }
 
         var duration = Math.Max(1, (long)Math.Round(StepLength * _gate));
-        output.Add(LiveEvent.NoteOn(tick, source.Channel, pitch, source.Velocity));
-        _pending[_pendingCount++] = new Pending(tick + duration, source.Channel, (byte)pitch);
+        output.Add(LiveEvent.NoteOn(tick, source.Channel, pitch, source.Velocity) with
+        {
+            SourceVersion = source.SourceVersion,
+            HasSourceVersion = source.HasSourceVersion,
+        });
+        _pending[_pendingCount++] = new Pending(tick + duration, source.Channel, (byte)pitch, source.SourceVersion, source.HasSourceVersion);
     }
 
     // Generated notes ending at or before the tick, earliest first.
@@ -248,7 +252,11 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
             }
 
             var ending = _pending[earliest];
-            output.Add(LiveEvent.NoteOff(ending.Tick, ending.Channel, ending.Note));
+            output.Add(LiveEvent.NoteOff(ending.Tick, ending.Channel, ending.Note) with
+            {
+                SourceVersion = ending.SourceVersion,
+                HasSourceVersion = ending.HasSourceVersion,
+            });
             Array.Copy(_pending, earliest + 1, _pending, earliest, _pendingCount - earliest - 1);
             _pendingCount--;
         }
@@ -268,6 +276,13 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
                 var lower = _active[at - 1].Note;
                 if (lower == held.Note)
                 {
+                    var first = _active[at - 1];
+                    if (held.HasSourceVersion && (!first.HasSourceVersion || held.SourceVersion > first.SourceVersion))
+                    {
+                        // Keep the first held note's musical data, but carry the newest telemetry provenance.
+                        _active[at - 1] = first with { SourceVersion = held.SourceVersion, HasSourceVersion = true };
+                    }
+
                     duplicate = true;
                     break;
                 }
@@ -293,7 +308,7 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
         return count;
     }
 
-    private readonly record struct Held(long Start, byte Channel, byte Note, byte Velocity);
+    private readonly record struct Held(long Start, byte Channel, byte Note, byte Velocity, long SourceVersion, bool HasSourceVersion);
 
-    private readonly record struct Pending(long Tick, byte Channel, byte Note);
+    private readonly record struct Pending(long Tick, byte Channel, byte Note, long SourceVersion, bool HasSourceVersion);
 }

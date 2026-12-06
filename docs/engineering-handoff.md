@@ -537,3 +537,33 @@ follow-ups.
     - Not verified: real third-party plugins with an event output; Windows and Linux (not run or measured there for
       this change);
       real device callbacks and heavy-DSP plugins (timing measured with reference plugins in worker processes, macOS).
+22. **Junction note telemetry ([#197](https://github.com/djflan/Bluestone/issues/197)), known limitations and unverified behavior:**
+    - Lamps show sampled held-note state, not a separate activity pulse. Notes that begin and end between
+      observations can go unlit.
+    - A junction fed by independent routes combines their held-note states; a channel-wide reset on one route
+      does not clear the other routes' observations.
+    - Plugin failure/recovery can temporarily desynchronize downstream observations across generations. If the source
+      fails without releases, autonomous notes from a healthy downstream generator may remain dark until a later
+      versioned input refreshes provenance. In a mixed-generation output block, an old note-on may be attributed to the
+      recovered generation and a later note-off may fail to clear its lamp. These are indicator-only stale/missed states;
+      MIDI delivery is unchanged. Opaque plugins that transform, reorder, or delay same-key events can also make
+      source-generation attribution ambiguous; telemetry reports observed output notes but cannot identify which
+      upstream note produced each downstream note.
+    - An unsunk built-in transformed tail can be observed without a MIDI destination; an unsunk plugin MIDI effect is
+      not instantiated or run solely for telemetry. It is observed when an active playable route executes it.
+    - An engine route used only for observation reports at most its first 64 stages. This does not truncate playable
+      routes. Eligible instrument routes without plugin MIDI effects are ready for input as soon as the graph is
+      published. Routes that need a shared plugin MIDI effect remain lazy: app audition can wait for the engine's
+      reply, and engine-owned MIDI can miss input before a newly monitored route is installed. A tap entirely within
+      the app's wait is not replayed; if more than 512 events queue on one track, its unsounded batch is discarded.
+    - Right after a graph change or an audio restart, a lamp can show a stale state for up to one status interval
+      (about 250 ms at most) before the new observations replace it.
+    - Graph-dependent live route membership changes with its accepted graph; external-MIDI-only routes remain
+      independent and update immediately.
+    - While audio is off, the engine sends a junction status about 30 times a second even when no note is held. The
+      no-device `EngineAudio.Rebuild` path applies route junctions while holding its control gate; neither affects
+      real-time paths.
+    - The engine protocol caps watched junctions and per-route observation points at 512 each. Junctions beyond
+      those limits do not receive engine note telemetry; MIDI routing itself is unaffected.
+    - The real desktop workflow with Melody Sauce 3, Arpeggiator, SuperClassic, and RIVERSIDE was not exercised.
+      Headless captures show fixture states, not telemetry from those plugins.
