@@ -119,7 +119,7 @@ internal sealed class AudioHost : IDisposable
 
     public Func<ImmutableArray<SetRoute>, List<EngineProblem>, bool>? CheckGraphRoutes { get; set; }
 
-    public Func<long, IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>, ImmutableArray<SetRoute>?, Action, List<EngineProblem>, bool>? PublishGraph { get; set; }
+    public Func<long, Func<IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>>, ImmutableArray<SetRoute>?, Action, List<EngineProblem>, bool>? PublishGraph { get; set; }
 
     /// <summary>For tests: posts a channel message on a track's live route, as input received at the given time.</summary>
     public Func<Guid, byte, byte, byte, TimeSpan, bool>? PostLive { get; set; }
@@ -637,22 +637,10 @@ internal sealed class AudioHost : IDisposable
             return false;
         }
 
-        _attachProblems.Clear();
-        var realized = realizer.Realize(description);
-        realized.Graph.RouteVersion = load.GraphId;
-
-        // Routes bind to the new graph's nodes before it renders, so its first block already plays them (and listens to
-        // its sources). Every plugin node takes part, whether or not its audio reaches the master: a run-time source's
-        // events may go on while its own audio goes nowhere (ADR 0056).
-        var instruments = new Dictionary<Guid, (PluginNode, int)>();
-        foreach (var (key, node) in realizer.PluginNodes)
-        {
-            instruments[key] = (node, realized.Graph.DelayToMasterOf(node) ?? 0);
-        }
-
+        AudioGraphRealization? realized = null;
         if (PublishGraph is { } publish)
         {
-            if (!publish(load.GraphId, instruments, routes, () => engine.Publish(realized.Graph), routeProblems))
+            if (!publish(load.GraphId, RealizeInstruments, routes, PublishAudio, routeProblems))
             {
                 RejectRoutes();
                 return false;
@@ -660,15 +648,16 @@ internal sealed class AudioHost : IDisposable
         }
         else
         {
+            var instruments = RealizeInstruments();
             InstrumentsChanged?.Invoke(instruments);
-            engine.Publish(realized.Graph);
+            PublishAudio();
         }
 
         _noteSources = description.NoteSources;
         _plugins.Use(graph: true, realizer.PluginNodes.Keys);
         if (acknowledge)
         {
-            var problems = realized.Problems.Concat(_attachProblems).Concat(routeProblems.Select(p => p.Message))
+            var problems = realized!.Problems.Concat(_attachProblems).Concat(routeProblems.Select(p => p.Message))
                 .Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
             var loaded = new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]);
             lock (_queues)
@@ -679,6 +668,24 @@ internal sealed class AudioHost : IDisposable
         }
 
         return true;
+
+        IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> RealizeInstruments()
+        {
+            _attachProblems.Clear();
+            realized = realizer.Realize(description);
+            realized.Graph.RouteVersion = load.GraphId;
+
+            // Bind before rendering the graph's first block. Even nodes not heard on the master can emit events (ADR 0056).
+            var instruments = new Dictionary<Guid, (PluginNode, int)>();
+            foreach (var (key, node) in realizer.PluginNodes)
+            {
+                instruments[key] = (node, realized.Graph.DelayToMasterOf(node) ?? 0);
+            }
+
+            return instruments;
+        }
+
+        void PublishAudio() => engine.Publish(realized!.Graph);
 
         void RejectRoutes()
         {
@@ -805,8 +812,8 @@ internal sealed class AudioHost : IDisposable
             : new AudioDeviceStatus(_wanted?.Request ?? 0, state, problem, 0, 0, 0, 0, null);
     }
 
-    // The meters and the stream's figures, while a stream is open. Under _gate; the meters themselves are read lock-free.
-    private AudioStatus? Meters()
+    // Under _gate, or called by tests that run the host by hand. The meters themselves are read lock-free.
+    internal AudioStatus? Meters()
     {
         if (_output is not { } output || _engine is not { } engine || _realizer is not { } realizer)
         {

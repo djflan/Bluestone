@@ -102,7 +102,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
     /// Every way the events a run-time source (ADR 0056: a plugin that makes audio and events) puts out are heard, nearest
     /// first: from the junction after it, through the rest of its chain and along every event connection from there on,
     /// as <see cref="FindAll"/> finds them from a track's input. Empty when the device is not a run-time source (missing,
-    /// bypassed, or without an event output). A transformed tail with no playable target can still report its notes.
+    /// bypassed, or without an event output). Transformed tails and receiving junctions can report notes without a playable target.
     /// </summary>
     /// <param name="project">The project.</param>
     /// <param name="source">The run-time source.</param>
@@ -232,7 +232,8 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                 at[i + 1] = current;
             }
 
-            if (source is not null && at.LastOrDefault(p => p is not null) is { Stages.IsEmpty: false } terminal)
+            if (source is not null && at.LastOrDefault(p => p is not null) is { } terminal
+                && (node != start || !terminal.Stages.IsEmpty))
             {
                 tails.Add(terminal);
             }
