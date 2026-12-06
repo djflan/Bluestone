@@ -63,7 +63,7 @@ public sealed class LiveRouteSafetyTests
         inbox.Write(1, 4, [PluginEvent.NoteOn(0, 0, 60, 100)], retiredReleaseCount: 0);
         inbox.Write(1, 5, [PluginEvent.NoteOff(0, 0, 60), PluginEvent.NoteOn(1, 0, 62, 100)], retiredReleaseCount: 1);
 
-        var kept = inbox.Take(1, 5, out var received, out var lost).ToArray();
+        var kept = inbox.Take(1, out var received, out var lost).ToArray();
 
         Assert.True(received);
         Assert.False(lost);
@@ -91,6 +91,37 @@ public sealed class LiveRouteSafetyTests
         inbox.Write(1, [PluginEvent.NoteOff(0, 0, 60), PluginEvent.NoteOff(0, 0, 61), PluginEvent.NoteOff(0, 0, 62)]);
         inbox.Take(1, out _, out lost);
         Assert.True(lost);
+    }
+
+    [Fact]
+    public void AFullInbox_ReplacementReleaseKeepsItsOwnSourceMetadata()
+    {
+        var inbox = new SourceEventInbox(2);
+        inbox.Write(1, 4, [PluginEvent.NoteOn(0, 0, 60, 100), PluginEvent.NoteOn(1, 0, 61, 100)], retiredReleaseCount: 0);
+        inbox.Write(1, 5, [PluginEvent.NoteOff(2, 0, 60)], retiredReleaseCount: 1);
+
+        var kept = inbox.Take(1, out var received, out var lost).ToArray();
+
+        Assert.True(received);
+        Assert.False(lost);
+        Assert.Equal([(PluginEventKind.NoteOn, 60), (PluginEventKind.NoteOff, 60)],
+            kept.Select(e => (e.Kind, (int)e.Data1)));
+        Assert.Equal([4, 5], Enumerable.Range(0, kept.Length).Select(inbox.SourceVersionAt));
+        Assert.False(inbox.IsRetiredRelease(0));
+        Assert.True(inbox.IsRetiredRelease(1));
+    }
+
+    [Fact]
+    public void InboxReceivedStatus_DoesNotDependOnTheSourceFailureVersion()
+    {
+        var inbox = new SourceEventInbox(2);
+        inbox.Write(1, 4, [PluginEvent.NoteOn(0, 0, 60, 100)], retiredReleaseCount: 0);
+
+        var kept = inbox.Take(1, out var received, out _).ToArray();
+
+        Assert.True(received);
+        Assert.Equal(60, kept[0].Data1);
+        Assert.Equal(4, inbox.SourceVersionAt(0));
     }
 
     [Fact]

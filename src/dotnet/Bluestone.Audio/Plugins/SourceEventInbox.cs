@@ -19,7 +19,6 @@ public sealed class SourceEventInbox
     private int _count;
     private int _generation;
     private bool _received;
-    private long _receivedVersion;
     private bool _lostRelease;
     private long _dropped;
 
@@ -49,7 +48,6 @@ public sealed class SourceEventInbox
         }
 
         _received = true;
-        _receivedVersion = sourceVersion;
         for (var index = 0; index < events.Length; index++)
         {
             var e = events[index];
@@ -65,7 +63,10 @@ public sealed class SourceEventInbox
             Interlocked.Increment(ref _dropped);
             if (e.Kind != PluginEventKind.NoteOn && RemoveLastNoteOn())
             {
-                _events[_count++] = e;
+                _events[_count] = e;
+                _sourceVersions[_count] = sourceVersion;
+                _retiredReleases[_count] = index < retiredReleaseCount;
+                _count++;
             }
             else if (EndsSomething(e))
             {
@@ -79,16 +80,9 @@ public sealed class SourceEventInbox
     /// the source handed on a block at all, and whether a note-off or sustain release was lost. Empties the inbox. The audio thread.
     /// </summary>
     public ReadOnlySpan<PluginEvent> Take(int generation, out bool received, out bool lostRelease)
-        => Take(generation, sourceVersion: 0, out received, out lostRelease);
-
-    /// <summary>
-    /// Takes events in publication order and reports whether a block arrived in the current source-output version and
-    /// whether a release was lost. Retired bindings are discarded. The audio thread.
-    /// </summary>
-    public ReadOnlySpan<PluginEvent> Take(int generation, long sourceVersion, out bool received, out bool lostRelease)
     {
         var count = generation == _generation ? _count : 0;
-        received = _received && generation == _generation && _receivedVersion == sourceVersion;
+        received = _received && generation == _generation;
         lostRelease = _lostRelease && generation == _generation;
         _count = 0;
         _received = false;

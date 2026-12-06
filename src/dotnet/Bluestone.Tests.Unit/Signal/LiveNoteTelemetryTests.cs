@@ -56,6 +56,23 @@ public sealed class LiveNoteTelemetryTests
     }
 
     [Fact]
+    public void RetiredReleaseForAnUnseenNote_StillEndsARecoveredSameKeyArpeggiatorInput()
+    {
+        var arpeggiator = new LiveArpeggiatorProcessor(new Ppqn(480));
+        var output = new LiveEventBuffer();
+
+        arpeggiator.Process(new LiveBlock(0, 1), [
+            LiveEvent.NoteOn(0, 0, 60, 100) with { SourceVersion = 1, HasSourceVersion = true },
+            LiveEvent.NoteOff(0, 0, 60) with { SourceVersion = 1, HasSourceVersion = true, IsRetiredRelease = true },
+        ], output);
+
+        Assert.Empty(output.Events.ToArray());
+        Assert.Equal(0, arpeggiator.Sounding);
+        arpeggiator.Process(new LiveBlock(1, 121), [], output);
+        Assert.Empty(output.Events.ToArray());
+    }
+
+    [Fact]
     public void OlderQueuedEvents_AreDeliveredButCannotRepopulateRecoveredTelemetry()
     {
         var chain = new LiveChain([], junctions: [new(Output, 0)]);
@@ -85,6 +102,46 @@ public sealed class LiveNoteTelemetryTests
     }
 
     [Fact]
+    public void ControllerFromANewerSourceVersion_DoesNotClearAnUnversionedPluginOutputNote()
+    {
+        var chain = new LiveChain([], junctions: [new(Output, 0)]);
+        var output = new LiveEventBuffer();
+        chain.Process(new LiveBlock(0, 1), [LiveEvent.NoteOn(0, 0, 60, 100)], output);
+
+        chain.Process(new LiveBlock(1, 2), [
+            new LiveEvent(1, LiveEventKind.ControlChange, 0, 1, 64) with { SourceVersion = 1, HasSourceVersion = true },
+        ], output);
+
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+    }
+
+    [Fact]
+    public void ResetBeforeProcessing_AllowsOpaquePluginOutputToRepopulateItsJunction()
+    {
+        var chain = new LiveChain(
+            [(new MetadataDroppingStage(), EventClass.Notes)],
+            junctions: [new(Input, 0), new(Output, 1)]);
+        var output = new LiveEventBuffer();
+        chain.Process(new LiveBlock(0, 1), [
+            LiveEvent.NoteOn(0, 0, 60, 100) with { SourceVersion = 0, HasSourceVersion = true },
+        ], output);
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+
+        chain.ClearObservationsUnlessSourceVersion(1);
+        chain.Process(new LiveBlock(1, 2), [
+            LiveEvent.NoteOn(1, 0, 60, 100) with { SourceVersion = 0, HasSourceVersion = true },
+            LiveEvent.NoteOff(1, 0, 60) with { SourceVersion = 1, HasSourceVersion = true, IsRetiredRelease = true },
+            LiveEvent.NoteOn(1, 0, 60, 100) with { SourceVersion = 1, HasSourceVersion = true },
+        ], output);
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+
+        chain.Process(new LiveBlock(2, 3), [
+            LiveEvent.NoteOff(2, 0, 60) with { SourceVersion = 1, HasSourceVersion = true },
+        ], output);
+        Assert.False(chain.Notes.HasHeldNotes(Output));
+    }
+
+    [Fact]
     public void ArpeggiatorGeneratedNotesKeepTheirSourceVersionAcrossRecovery()
     {
         var chain = new LiveChain(
@@ -98,11 +155,11 @@ public sealed class LiveNoteTelemetryTests
         Assert.True(chain.Notes.HasHeldNotes(Output));
 
         output.Clear();
+        chain.ClearObservationsUnlessSourceVersion(1);
         chain.Process(new LiveBlock(1, 2), [
             LiveEvent.NoteOff(1, 0, 60) with { SourceVersion = 1, HasSourceVersion = true, IsRetiredRelease = true },
             LiveEvent.NoteOn(1, 0, 60, 100) with { SourceVersion = 1, HasSourceVersion = true },
         ], output);
-        chain.ClearObservationsUnlessSourceVersion(1);
         Assert.False(chain.Notes.HasHeldNotes(Output));
 
         output.Clear();
@@ -305,6 +362,25 @@ public sealed class LiveNoteTelemetryTests
                     output.Add(LiveEvent.NoteOff(e.Tick, 0, 72));
                     _generated = false;
                 }
+            }
+        }
+
+        public void Release(in LiveBlock block, LiveEventBuffer output)
+        {
+        }
+    }
+
+    private sealed class MetadataDroppingStage : ILiveProcessor
+    {
+        public void SetParameter(ParameterId parameter, ControlValue value)
+        {
+        }
+
+        public void Process(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
+        {
+            foreach (var e in input)
+            {
+                output.Add(e with { SourceVersion = 0, HasSourceVersion = false, IsRetiredRelease = false });
             }
         }
 

@@ -143,22 +143,24 @@ public sealed class LiveNoteTelemetry
         {
             foreach (var e in events)
             {
-                if (e.HasSourceVersion && _hasSourceVersion && e.SourceVersion < _sourceVersion)
+                if (e.Channel >= 16 || e.Data1 >= 128)
                 {
                     continue;
                 }
 
-                if (e.HasSourceVersion && (!_hasSourceVersion || e.SourceVersion > _sourceVersion))
+                var isNote = e.IsNoteOn || e.IsNoteOff;
+                // Controllers can bypass a note stage and do not establish the provenance of its emitted notes.
+                if (isNote && e.HasSourceVersion && _hasSourceVersion && e.SourceVersion < _sourceVersion)
+                {
+                    continue;
+                }
+
+                if (isNote && e.HasSourceVersion && (!_hasSourceVersion || e.SourceVersion > _sourceVersion))
                 {
                     Array.Clear(_notes);
                     _count = 0;
                     _sourceVersion = e.SourceVersion;
                     _hasSourceVersion = true;
-                }
-
-                if (e.Channel >= 16 || e.Data1 >= 128)
-                {
-                    continue;
                 }
 
                 if (e.IsRetiredRelease && (e.IsNoteOff || e.Kind == LiveEventKind.NoteOn && e.Data2 == 0))

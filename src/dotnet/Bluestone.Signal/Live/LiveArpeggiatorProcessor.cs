@@ -152,7 +152,7 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
         {
             for (var k = 0; k < _heldCount; k++)
             {
-                if (_held[k].Channel == e.Channel && _held[k].Note == e.Data1 && ReleaseMatches(_held[k], e))
+                if (_held[k].Channel == e.Channel && _held[k].Note == e.Data1)
                 {
                     Array.Copy(_held, k + 1, _held, k, _heldCount - k - 1);
                     _heldCount--;
@@ -165,12 +165,6 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
         output.Add(e);
         return false;
     }
-
-    private static bool ReleaseMatches(in Held held, in LiveEvent release) =>
-        !release.HasSourceVersion
-        || (release.IsRetiredRelease
-            ? !held.HasSourceVersion || held.SourceVersion < release.SourceVersion
-            : held.HasSourceVersion && held.SourceVersion == release.SourceVersion);
 
     // Whether a key held now was already down at tick - 1.
     private bool HeldBefore(long tick)
