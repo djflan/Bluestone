@@ -375,6 +375,7 @@ public sealed class PluginNode : AudioNode
         if (!delivered)
         {
             OweEmitted();
+            EventOutput.RetireGeneration();
         }
 
         var released = _owedCount > 0 ? ReleaseOwed(_published.AsSpan(0, _outputEvents.Length)) : 0;

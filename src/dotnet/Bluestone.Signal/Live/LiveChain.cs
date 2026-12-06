@@ -168,7 +168,8 @@ public sealed class LiveChain
 
         _produced.Clear();
         processor.Process(block, _handled.Events, _produced);
-        if (processor is ILiveTelemetryReset reset && reset.TakeTelemetryReset())
+        // A stage that does not handle notes passes them around itself, so its failure leaves their holds intact.
+        if (processor is ILiveTelemetryReset reset && reset.TakeTelemetryReset() && (handles & EventClass.Notes) != EventClass.None)
         {
             Notes.ClearFrom(index + 1);
         }

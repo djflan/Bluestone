@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Bluestone.Application.Sessions;
 using Bluestone.Audio;
@@ -48,7 +49,7 @@ public sealed class AudioPlayback : IAudioPlayback
     private AudioEngine? _engine;
     private IAudioOutput? _output;
     private ProjectAudioGraph? _graph;
-    private IReadOnlyCollection<Guid> _watched = [];
+    private FrozenSet<Guid> _watched = FrozenSet<Guid>.Empty;
     private ImmutableDictionary<Guid, Guid> _noteSources = ImmutableDictionary<Guid, Guid>.Empty;
     private Timer? _check;
     private AudioSettings? _wanted;
@@ -345,7 +346,7 @@ public sealed class AudioPlayback : IAudioPlayback
         ArgumentNullException.ThrowIfNull(junctions);
         lock (_gate)
         {
-            Volatile.Write(ref _watched, [.. junctions]);
+            Volatile.Write(ref _watched, junctions.ToFrozenSet());
             _graph?.WatchJunctions(_watched);
         }
     }

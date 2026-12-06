@@ -53,6 +53,7 @@ internal sealed class LiveRunner : ILiveEventSource
     private readonly ConcurrentQueue<(LiveEvent Event, TimeSpan Timestamp)> _queue = new();
     private readonly LiveChain _chain;
     private ImmutableArray<LiveJunction> _appliedJunctions;
+    private bool _sourceFailed;
     private readonly LiveEventBuffer _input = new(Capacity);
     private readonly LiveEventBuffer _output = new(Capacity);
     private readonly LiveEventBuffer _releases = new(Capacity);
@@ -126,7 +127,6 @@ internal sealed class LiveRunner : ILiveEventSource
         {
             ApplyJunctions(plan.Junctions);
         }
-
     }
 
     internal bool ApplyJunctions(ImmutableArray<LiveJunction> junctions)
@@ -451,10 +451,7 @@ internal sealed class LiveRunner : ILiveEventSource
             }
         }
 
-        if (SourceNode?.EventOutput.IsAvailable == false)
-        {
-            _chain.ClearObservationsAtStage(0);
-        }
+        ForgetFailedSource(SourceNode?.EventOutput.IsAvailable == false);
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
@@ -579,13 +576,29 @@ internal sealed class LiveRunner : ILiveEventSource
             }
         }
 
-        if (SourceNode?.EventOutput.IsAvailable == false)
-        {
-            _chain.ClearObservationsAtStage(0);
-        }
+        ForgetFailedSource(SourceNode?.EventOutput.IsAvailable == false);
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+    }
+
+    // When the source fails, its notes and what the stages made of them are forgotten once; while it stays failed,
+    // only its own junction is cleared, so notes downstream stages go on generating stay visible.
+    private void ForgetFailedSource(bool failed)
+    {
+        if (!failed)
+        {
+            _sourceFailed = false;
+        }
+        else if (!_sourceFailed)
+        {
+            _sourceFailed = true;
+            _chain.ClearObservationsFromStage(0);
+        }
+        else
+        {
+            _chain.ClearObservationsAtStage(0);
+        }
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.

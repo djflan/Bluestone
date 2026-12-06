@@ -95,6 +95,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private int _delayToMaster;
     private double _stoppedTempo = 120;
     private int _resetNotesAfterStreamClose;
+    private bool _sourceFailed;
 
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
     {
@@ -576,10 +577,7 @@ internal sealed class EngineRoute : ILiveEventSource
             }
         }
 
-        if (_sourceNode?.EventOutput.IsAvailable == false)
-        {
-            _chain.ClearObservationsAtStage(0);
-        }
+        ForgetFailedSource(_sourceNode?.EventOutput.IsAvailable == false);
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
@@ -721,13 +719,29 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         _pending.Clear();
-        if (_sourceNode?.EventOutput.IsAvailable == false)
-        {
-            _chain.ClearObservationsAtStage(0);
-        }
+        ForgetFailedSource(_sourceNode?.EventOutput.IsAvailable == false);
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+    }
+
+    // When the source fails, its notes and what the stages made of them are forgotten once; while it stays failed,
+    // only its own junction is cleared, so notes downstream stages go on generating stay visible.
+    private void ForgetFailedSource(bool failed)
+    {
+        if (!failed)
+        {
+            _sourceFailed = false;
+        }
+        else if (!_sourceFailed)
+        {
+            _sourceFailed = true;
+            _chain.ClearObservationsFromStage(0);
+        }
+        else
+        {
+            _chain.ClearObservationsAtStage(0);
+        }
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.

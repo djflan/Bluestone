@@ -123,18 +123,25 @@ public sealed class PluginEventOutput
         events[.._heldCount].CopyTo(_held);
     }
 
-    // The render thread declares failure independently of the bounded release ledger. Keep the failed generation's
-    // release debt separate so those delayed note-offs cannot decrement notes from a recovered generation.
-    internal void MarkUnavailable()
+    // Moves the notes sounding now into the failed generation's release debt, before the failure's releases go out, so
+    // those releases (and any owed into later blocks) cannot end notes from a recovered generation.
+    internal void RetireGeneration()
     {
         for (var slot = 0; slot < _notes.Length; slot++)
         {
-            _staleNotes[slot] = (int)Math.Min(int.MaxValue, (long)_staleNotes[slot] + _notes[slot]);
+            // PluginNode's release ledger owes at most byte.MaxValue releases per key; more debt would swallow new releases.
+            _staleNotes[slot] = Math.Min(byte.MaxValue, _staleNotes[slot] + _notes[slot]);
             _notes[slot] = 0;
         }
 
         _noteCount = 0;
         Volatile.Write(ref _notesHeld, 0);
+    }
+
+    // The render thread declares failure independently of the bounded release ledger.
+    internal void MarkUnavailable()
+    {
+        RetireGeneration();
         Volatile.Write(ref _available, 0);
     }
 

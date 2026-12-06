@@ -85,6 +85,35 @@ public sealed class LiveSourceRouteTests
     }
 
     [Fact]
+    public void SourceFailure_ClearsAStagesSaturatedOutput_AndShowsNotesAfterRecovery()
+    {
+        var rig = new Rig(stage: BuiltInDevices.CreateTranspose(7));
+        for (var block = 0; block < 10; block++)
+        {
+            rig.Emitter.Next = [.. Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60)];
+            rig.Play();
+        }
+
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+        rig.Emitter.Fail = true;
+        for (var block = 0; block < 5; block++)
+        {
+            rig.Play();
+        }
+
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.SourceId.Value));
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+
+        rig.Emitter.Fail = false;
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 62, 100)];
+        rig.Play();
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+        rig.Emitter.Next = [PluginEvent.NoteOff(0, 0, 62)];
+        rig.Play();
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+    }
+
+    [Fact]
     public void SampleOffsets_ArriveUnchanged_AtSlowTempo_AndAHighRate()
     {
         var rig = new Rig();
