@@ -97,6 +97,9 @@ If improving an Indicator would require changing audio/MIDI delivery, real-time 
 solely to make the display more precise, do not silently expand into that work. Prefer a best-effort observation path;
 ask before taking on the delivery-path change. A fidelity label never waives the engineering floor.
 
+Once the agreed acceptance criteria and engineering floor are satisfied, additional precision is an enhancement, not
+unfinished work.
+
 Before investigating anything, Lucas asks two questions:
 
 1. Could the answer change what we ship in this option?

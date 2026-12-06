@@ -48,6 +48,8 @@ request, and stop.
 - **Decide what's worth investigating.** Before any investigation or review round ask: could the answer change what
   we ship, and would a miss be expensive or hard to undo? If not, backlog it or drop it. Pre-existing problems,
   hypothetical edge cases, and polish beyond the request never block.
+  Once the agreed acceptance criteria and engineering floor are satisfied, additional precision is an enhancement,
+  not unfinished work.
 - **Platform decisions:** assign the support tier, distinguish a regression from a capability gap, and set a
   proportionate investigation budget and stop condition. Defer Tier 2 work within the policy; escalate substantial
   platform infrastructure for explicit owner approval.
