@@ -116,6 +116,14 @@ public sealed class LiveNoteTelemetry
         }
     }
 
+    internal void ClearUnlessSourceVersion(long version)
+    {
+        foreach (var counter in _counters)
+        {
+            counter.ClearUnlessSourceVersion(version);
+        }
+    }
+
     // The same heartbeat as source routes: no processing for 250 ms means no current runtime publisher.
     internal bool IsCurrent(long timestamp) =>
         Volatile.Read(ref _observedAt) is var observed && observed != 0
@@ -125,7 +133,9 @@ public sealed class LiveNoteTelemetry
     {
         private readonly int[] _notes = new int[LiveEvent.NoteSlots];
         private long _count;
+        private long _sourceVersion;
         private int _held;
+        private bool _hasSourceVersion;
 
         public bool Held => Volatile.Read(ref _held) != 0;
 
@@ -133,7 +143,25 @@ public sealed class LiveNoteTelemetry
         {
             foreach (var e in events)
             {
+                if (e.HasSourceVersion && _hasSourceVersion && e.SourceVersion < _sourceVersion)
+                {
+                    continue;
+                }
+
+                if (e.HasSourceVersion && (!_hasSourceVersion || e.SourceVersion > _sourceVersion))
+                {
+                    Array.Clear(_notes);
+                    _count = 0;
+                    _sourceVersion = e.SourceVersion;
+                    _hasSourceVersion = true;
+                }
+
                 if (e.Channel >= 16 || e.Data1 >= 128)
+                {
+                    continue;
+                }
+
+                if (e.IsRetiredRelease && (e.IsNoteOff || e.Kind == LiveEventKind.NoteOn && e.Data2 == 0))
                 {
                     continue;
                 }
@@ -162,10 +190,24 @@ public sealed class LiveNoteTelemetry
             Volatile.Write(ref _held, _count > 0 ? 1 : 0);
         }
 
+        public void ClearUnlessSourceVersion(long version)
+        {
+            if (!_hasSourceVersion || _sourceVersion != version)
+            {
+                Array.Clear(_notes);
+                _count = 0;
+                _sourceVersion = version;
+                _hasSourceVersion = true;
+                Volatile.Write(ref _held, 0);
+            }
+        }
+
         public void Clear()
         {
             Array.Clear(_notes);
             _count = 0;
+            _sourceVersion = 0;
+            _hasSourceVersion = false;
             Volatile.Write(ref _held, 0);
         }
     }

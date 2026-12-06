@@ -144,7 +144,7 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
                 return false;
             }
 
-            _held[_heldCount++] = new Held(e.Tick, e.Channel, e.Data1, e.Data2);
+            _held[_heldCount++] = new Held(e.Tick, e.Channel, e.Data1, e.Data2, e.SourceVersion, e.HasSourceVersion);
             return true;
         }
 
@@ -152,7 +152,7 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
         {
             for (var k = 0; k < _heldCount; k++)
             {
-                if (_held[k].Channel == e.Channel && _held[k].Note == e.Data1)
+                if (_held[k].Channel == e.Channel && _held[k].Note == e.Data1 && ReleaseMatches(_held[k], e))
                 {
                     Array.Copy(_held, k + 1, _held, k, _heldCount - k - 1);
                     _heldCount--;
@@ -165,6 +165,12 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
         output.Add(e);
         return false;
     }
+
+    private static bool ReleaseMatches(in Held held, in LiveEvent release) =>
+        !release.HasSourceVersion
+        || (release.IsRetiredRelease
+            ? !held.HasSourceVersion || held.SourceVersion < release.SourceVersion
+            : held.HasSourceVersion && held.SourceVersion == release.SourceVersion);
 
     // Whether a key held now was already down at tick - 1.
     private bool HeldBefore(long tick)
@@ -224,8 +230,12 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
         }
 
         var duration = Math.Max(1, (long)Math.Round(StepLength * _gate));
-        output.Add(LiveEvent.NoteOn(tick, source.Channel, pitch, source.Velocity));
-        _pending[_pendingCount++] = new Pending(tick + duration, source.Channel, (byte)pitch);
+        output.Add(LiveEvent.NoteOn(tick, source.Channel, pitch, source.Velocity) with
+        {
+            SourceVersion = source.SourceVersion,
+            HasSourceVersion = source.HasSourceVersion,
+        });
+        _pending[_pendingCount++] = new Pending(tick + duration, source.Channel, (byte)pitch, source.SourceVersion, source.HasSourceVersion);
     }
 
     // Generated notes ending at or before the tick, earliest first.
@@ -248,7 +258,11 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
             }
 
             var ending = _pending[earliest];
-            output.Add(LiveEvent.NoteOff(ending.Tick, ending.Channel, ending.Note));
+            output.Add(LiveEvent.NoteOff(ending.Tick, ending.Channel, ending.Note) with
+            {
+                SourceVersion = ending.SourceVersion,
+                HasSourceVersion = ending.HasSourceVersion,
+            });
             Array.Copy(_pending, earliest + 1, _pending, earliest, _pendingCount - earliest - 1);
             _pendingCount--;
         }
@@ -293,7 +307,7 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
         return count;
     }
 
-    private readonly record struct Held(long Start, byte Channel, byte Note, byte Velocity);
+    private readonly record struct Held(long Start, byte Channel, byte Note, byte Velocity, long SourceVersion, bool HasSourceVersion);
 
-    private readonly record struct Pending(long Tick, byte Channel, byte Note);
+    private readonly record struct Pending(long Tick, byte Channel, byte Note, long SourceVersion, bool HasSourceVersion);
 }

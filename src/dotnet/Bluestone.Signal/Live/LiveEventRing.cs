@@ -6,7 +6,8 @@ namespace Bluestone.Signal.Live;
 /// <summary>
 /// A fixed, lock-free single-producer single-consumer ring of live events: what a run-time source's output (ADR 0056)
 /// hands from the audio thread to a route the live thread pumps. Neither side allocates, locks, or waits. Each entry
-/// carries the binding generation it was written under, so the consumer can discard what a retired binding queued.
+/// carries its binding and source-failure generations, so the consumer can discard a retired binding while preserving
+/// event order across a source failure and recovery.
 /// </summary>
 /// <remarks>
 /// A release is never lost: when the ring is full, note-ons are dropped first (an eighth of the ring is kept for other
@@ -17,7 +18,7 @@ public sealed class LiveEventRing
 {
     private const int CacheLine = 128;
 
-    private readonly (LiveEvent Event, int Generation)[] _entries;
+    private readonly (LiveEvent Event, int Generation, long SourceVersion)[] _entries;
     private readonly int _mask;
     private readonly int _noteOnRoom;
     private Cursors _cursors;
@@ -29,7 +30,7 @@ public sealed class LiveEventRing
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         var size = (int)BitOperations.RoundUpToPowerOf2((uint)capacity);
-        _entries = new (LiveEvent, int)[size];
+        _entries = new (LiveEvent, int, long)[size];
         _mask = size - 1;
         _noteOnRoom = size - Math.Max(1, size / 8);
     }
@@ -45,6 +46,10 @@ public sealed class LiveEventRing
     /// note-on once the ring is nearly full, anything else once it is full (a dropped note-off or sustain release asks for a release).
     /// </summary>
     public bool TryWrite(in LiveEvent e, int generation = 0)
+        => TryWrite(e, generation, sourceVersion: 0);
+
+    /// <summary>Adds an event written under a binding and source-output generation. The producer only.</summary>
+    public bool TryWrite(in LiveEvent e, int generation, long sourceVersion)
     {
         var head = _cursors.Head;
         var used = head - Volatile.Read(ref _cursors.Tail);
@@ -59,7 +64,7 @@ public sealed class LiveEventRing
             return false;
         }
 
-        _entries[head & _mask] = (e, generation);
+        _entries[head & _mask] = (e, generation, sourceVersion);
         Volatile.Write(ref _cursors.Head, head + 1);
         return true;
     }
@@ -72,16 +77,21 @@ public sealed class LiveEventRing
 
     /// <summary>The next event and the generation it was written under, if any. The consumer only.</summary>
     public bool TryRead(out LiveEvent e, out int generation)
+        => TryRead(out e, out generation, out _);
+
+    /// <summary>The next event, binding generation, and source-output version, if any. The consumer only.</summary>
+    public bool TryRead(out LiveEvent e, out int generation, out long sourceVersion)
     {
         var tail = _cursors.Tail;
         if (Volatile.Read(ref _cursors.Head) == tail)
         {
             e = default;
             generation = 0;
+            sourceVersion = 0;
             return false;
         }
 
-        (e, generation) = _entries[tail & _mask];
+        (e, generation, sourceVersion) = _entries[tail & _mask];
         Volatile.Write(ref _cursors.Tail, tail + 1);
         return true;
     }

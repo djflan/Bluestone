@@ -113,6 +113,9 @@ public sealed class LiveChain
     /// <summary>Forgets notes observed at and after one junction stage. Processing thread only.</summary>
     public void ClearObservationsFromStage(int stage) => Notes.ClearFrom(stage);
 
+    /// <summary>Forgets observations not made in one source-output generation. Processing thread only.</summary>
+    public void ClearObservationsUnlessSourceVersion(long version) => Notes.ClearUnlessSourceVersion(version);
+
     /// <summary>Events lost because a block held more than the buffers' capacity.</summary>
     public long Dropped => _current.Dropped + _next.Dropped + _handled.Dropped + _produced.Dropped + _around.Dropped;
 
