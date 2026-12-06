@@ -48,12 +48,32 @@ public sealed class LiveRouteSafetyTests
     public void TheRing_KeepsTheGenerationEachEventWasWrittenUnder()
     {
         var ring = new LiveEventRing(8);
-        ring.TryWrite(LiveEvent.NoteOn(0, 0, 60, 100), generation: 1);
-        ring.TryWrite(LiveEvent.NoteOn(0, 0, 62, 100), generation: 2);
+        ring.TryWrite(LiveEvent.NoteOn(0, 0, 60, 100), generation: 1, sourceVersion: 4);
+        ring.TryWrite(LiveEvent.NoteOn(0, 0, 62, 100), generation: 2, sourceVersion: 5);
 
-        Assert.True(ring.TryRead(out var first, out var g1));
-        Assert.True(ring.TryRead(out var second, out var g2));
-        Assert.Equal((60, 1, 62, 2), (first.Data1, g1, second.Data1, g2));
+        Assert.True(ring.TryRead(out var first, out var g1, out var v1));
+        Assert.True(ring.TryRead(out var second, out var g2, out var v2));
+        Assert.Equal((60, 1, 4L, 62, 2, 5L), (first.Data1, g1, v1, second.Data1, g2, v2));
+    }
+
+    [Fact]
+    public void TheInbox_PreservesSourceVersionOrder_AndCarriesRetiredReleaseMarkers()
+    {
+        var inbox = new SourceEventInbox(8);
+        inbox.Write(1, 4, [PluginEvent.NoteOn(0, 0, 60, 100)], retiredReleaseCount: 0);
+        inbox.Write(1, 5, [PluginEvent.NoteOff(0, 0, 60), PluginEvent.NoteOn(1, 0, 62, 100)], retiredReleaseCount: 1);
+
+        var kept = inbox.Take(1, 5, out var received, out var lost).ToArray();
+
+        Assert.True(received);
+        Assert.False(lost);
+        Assert.Equal(
+            [(PluginEventKind.NoteOn, 60), (PluginEventKind.NoteOff, 60), (PluginEventKind.NoteOn, 62)],
+            kept.Select(e => (e.Kind, (int)e.Data1)));
+        Assert.False(inbox.IsRetiredRelease(0));
+        Assert.True(inbox.IsRetiredRelease(1));
+        Assert.False(inbox.IsRetiredRelease(2));
+        Assert.Equal([4, 5, 5], Enumerable.Range(0, kept.Length).Select(inbox.SourceVersionAt));
     }
 
     [Fact]

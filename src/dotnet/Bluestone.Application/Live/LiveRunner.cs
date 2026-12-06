@@ -361,7 +361,7 @@ internal sealed class LiveRunner : ILiveEventSource
 
     // A run-time source's events of a block (ADR 0056), heard through the tap of binding `generation`. The audio thread,
     // before the target renders the block.
-    private void Receive(int generation, ReadOnlySpan<PluginEvent> events)
+    private void Receive(int generation, ReadOnlySpan<PluginEvent> events, long sourceVersion, int retiredReleaseCount)
     {
         if (generation != Volatile.Read(ref _generation))
         {
@@ -370,17 +370,18 @@ internal sealed class LiveRunner : ILiveEventSource
 
         if (_inbox is { } inbox)
         {
-            inbox.Write(generation, events);
+            inbox.Write(generation, sourceVersion, events, retiredReleaseCount);
         }
         else if (_ring is { } ring)
         {
             Volatile.Write(ref _lastHeard, Stopwatch.GetTimestamp());
-            foreach (var e in events)
+            for (var index = 0; index < events.Length; index++)
             {
+                var e = events[index];
                 // A system exclusive message does not go through the ring: an external output cannot send it.
                 if (PluginLiveStage.FromPlugin(e, default) is { } live)
                 {
-                    ring.TryWrite(live, generation);
+                    ring.TryWrite(live with { IsRetiredRelease = index < retiredReleaseCount }, generation, sourceVersion);
                 }
             }
         }
@@ -425,8 +426,9 @@ internal sealed class LiveRunner : ILiveEventSource
     // A route from a run-time source: a release it owes first, then what the source put out this block, at its frames.
     private int RenderFromSource(in AudioRenderContext context, SourceEventInbox inbox, double tempo, Span<PluginEvent> events)
     {
+        var sourceFailureChanged = ObserveSourceFailure();
         var generation = Volatile.Read(ref _generation);
-        var received = inbox.Take(generation, out var heard, out var lostRelease);
+        var received = inbox.Take(generation, Volatile.Read(ref _sourceFailureVersion), out var heard, out var lostRelease);
         if (SourceNode is { } source && Node is { } target && target.Loops(source))
         {
             // A route that would close a loop is refused (ADR 0056): nothing it queued is played.
@@ -444,18 +446,27 @@ internal sealed class LiveRunner : ILiveEventSource
         var count = _releaseOwed ? Release(events) : 0;
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         _input.Clear();
-        foreach (var e in received)
+        for (var index = 0; index < received.Length; index++)
         {
+            var e = received[index];
             if (PluginLiveStage.FromPlugin(e, block, _systemExclusive) is { } live)
             {
-                _input.Add(live);
+                _input.Add(live with
+                {
+                    IsRetiredRelease = inbox.IsRetiredRelease(index),
+                    SourceVersion = inbox.SourceVersionAt(index),
+                    HasSourceVersion = true,
+                });
             }
         }
 
-        ObserveSourceFailure();
-
+        sourceFailureChanged |= ObserveSourceFailure();
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+        if (sourceFailureChanged)
+        {
+            _chain.ClearObservationsUnlessSourceVersion(_sourceFailureVersion);
+        }
 
         return Emit(block, events, count);
     }
@@ -534,6 +545,7 @@ internal sealed class LiveRunner : ILiveEventSource
     private void Run(in LiveBlock block, PluginTransport? transport, TimeSpan heard = default, LiveLatencyMeter? meter = null)
     {
         _input.Clear();
+        var sourceFailureChanged = ObserveSourceFailure();
         if (transport is { } now)
         {
             foreach (var stage in PluginStages)
@@ -553,11 +565,11 @@ internal sealed class LiveRunner : ILiveEventSource
                 ReleaseExternal(block);
             }
 
-            while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var written))
+            while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var written, out var writtenSourceVersion))
             {
                 if (written == generation)
                 {
-                    _input.Add(e.At(block.StartTick));
+                    _input.Add(e.At(block.StartTick) with { SourceVersion = writtenSourceVersion, HasSourceVersion = true });
                 }
             }
 
@@ -577,26 +589,31 @@ internal sealed class LiveRunner : ILiveEventSource
             }
         }
 
-        ObserveSourceFailure();
-
+        sourceFailureChanged |= ObserveSourceFailure();
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
+        if (sourceFailureChanged)
+        {
+            _chain.ClearObservationsUnlessSourceVersion(_sourceFailureVersion);
+        }
     }
 
     // A version survives a failure and recovery between route pumps.
-    private void ObserveSourceFailure()
+    private bool ObserveSourceFailure()
     {
         if (SourceNode is not { } source)
         {
-            return;
+            return false;
         }
 
         var version = source.EventOutput.FailureVersion;
         if (version != Volatile.Read(ref _sourceFailureVersion))
         {
             Volatile.Write(ref _sourceFailureVersion, version);
-            _chain.ClearObservationsFromStage(0);
+            return true;
         }
+
+        return false;
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.
@@ -659,7 +676,11 @@ internal sealed class LiveRunner : ILiveEventSource
     // The route's ear on its source's node for one binding generation.
     private sealed class SourceTap(LiveRunner route, int generation) : IPluginEventListener
     {
-        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) => route.Receive(generation, events);
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) =>
+            route.Receive(generation, events, route.SourceNode?.EventOutput.FailureVersion ?? 0, 0);
+
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, long failureVersion, int retiredReleaseCount) =>
+            route.Receive(generation, events, failureVersion, retiredReleaseCount);
     }
 }
 

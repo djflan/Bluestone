@@ -42,6 +42,84 @@ public sealed class LiveNoteTelemetryTests
     }
 
     [Fact]
+    public void RetiredRelease_DoesNotClearANoteFromTheRecoveredSource()
+    {
+        var chain = new LiveChain([], junctions: [new(Output, 0)]);
+        var output = new LiveEventBuffer();
+        chain.Process(new LiveBlock(0, 1), [LiveEvent.NoteOn(0, 0, 60, 100)], output);
+
+        chain.Process(new LiveBlock(1, 2), [LiveEvent.NoteOff(1, 0, 60) with { IsRetiredRelease = true }], output);
+
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+        chain.Process(new LiveBlock(2, 3), [LiveEvent.NoteOff(2, 0, 60)], output);
+        Assert.False(chain.Notes.HasHeldNotes(Output));
+    }
+
+    [Fact]
+    public void OlderQueuedEvents_AreDeliveredButCannotRepopulateRecoveredTelemetry()
+    {
+        var chain = new LiveChain([], junctions: [new(Output, 0)]);
+        var output = new LiveEventBuffer();
+        chain.Process(new LiveBlock(0, 1), [
+            LiveEvent.NoteOn(0, 0, 60, 100) with { SourceVersion = 0, HasSourceVersion = true },
+        ], output);
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+
+        chain.ClearObservationsUnlessSourceVersion(1);
+        output.Clear();
+        LiveEvent[] recovered = [
+            LiveEvent.NoteOn(1, 0, 60, 100) with { SourceVersion = 0, HasSourceVersion = true },
+            LiveEvent.NoteOff(1, 0, 60) with { SourceVersion = 1, HasSourceVersion = true, IsRetiredRelease = true },
+            LiveEvent.NoteOn(1, 0, 60, 100) with { SourceVersion = 1, HasSourceVersion = true },
+        ];
+        chain.Process(new LiveBlock(1, 2), recovered, output);
+
+        Assert.Equal(recovered, output.Events.ToArray());
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+
+        output.Clear();
+        chain.Process(new LiveBlock(2, 3), [
+            LiveEvent.NoteOff(2, 0, 60) with { SourceVersion = 1, HasSourceVersion = true },
+        ], output);
+        Assert.False(chain.Notes.HasHeldNotes(Output));
+    }
+
+    [Fact]
+    public void ArpeggiatorGeneratedNotesKeepTheirSourceVersionAcrossRecovery()
+    {
+        var chain = new LiveChain(
+            [(new LiveArpeggiatorProcessor(new Ppqn(480)), EventClass.Notes)],
+            junctions: [new(Input, 0), new(Output, 1)]);
+        var output = new LiveEventBuffer();
+
+        chain.Process(new LiveBlock(0, 1), [
+            LiveEvent.NoteOn(0, 0, 60, 100) with { SourceVersion = 0, HasSourceVersion = true },
+        ], output);
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+
+        output.Clear();
+        chain.Process(new LiveBlock(1, 2), [
+            LiveEvent.NoteOff(1, 0, 60) with { SourceVersion = 1, HasSourceVersion = true, IsRetiredRelease = true },
+            LiveEvent.NoteOn(1, 0, 60, 100) with { SourceVersion = 1, HasSourceVersion = true },
+        ], output);
+        chain.ClearObservationsUnlessSourceVersion(1);
+        Assert.False(chain.Notes.HasHeldNotes(Output));
+
+        output.Clear();
+        chain.Process(new LiveBlock(2, 121), [], output);
+        Assert.Contains(output.Events.ToArray(), e => e.IsNoteOn && e.HasSourceVersion && e.SourceVersion == 1);
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+
+        output.Clear();
+        chain.Process(new LiveBlock(121, 122), [
+            LiveEvent.NoteOff(121, 0, 60) with { SourceVersion = 1, HasSourceVersion = true },
+        ], output);
+        chain.Process(new LiveBlock(122, 181), [], output);
+        Assert.Contains(output.Events.ToArray(), e => e.IsNoteOff && e.HasSourceVersion && e.SourceVersion == 1);
+        Assert.False(chain.Notes.HasHeldNotes(Output));
+    }
+
+    [Fact]
     public void RefreshingObservationPoints_PreservesHeldNotesForExistingAndNewJunctions()
     {
         var chain = new LiveChain([(LiveSilentProcessor.Instance, EventClass.None)], junctions: [new(Input, 0)]);

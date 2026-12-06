@@ -391,8 +391,8 @@ public sealed class PluginNode : AudioNode
         var released = _owedCount > 0 ? ReleaseOwed(_published.AsSpan(0, _outputEvents.Length)) : 0;
         if (!delivered)
         {
-            EventOutput.Publish(context, _published.AsSpan(0, released), released, retireGeneration: true, available: false);
             EventOutput.MarkUnavailable();
+            EventOutput.Publish(context, _published.AsSpan(0, released), released, retireGeneration: true, available: false);
             return;
         }
 

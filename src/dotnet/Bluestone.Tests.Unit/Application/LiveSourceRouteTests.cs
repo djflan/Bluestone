@@ -115,6 +115,36 @@ public sealed class LiveSourceRouteTests
     }
 
     [Fact]
+    public void RetiredReleases_DoNotClearARecoveredSameKeyNoteAtTheTargetJunction()
+    {
+        var rig = new Rig();
+        for (var block = 0; block < 5; block++)
+        {
+            rig.Emitter.Next = [.. Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60)];
+            rig.Play();
+        }
+
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+
+        rig.Emitter.Fail = true;
+        rig.Play();
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+
+        rig.Emitter.Fail = false;
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play();
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+
+        rig.Emitter.Next = [];
+        rig.Play();
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+
+        rig.Emitter.Next = [PluginEvent.NoteOff(0, 0, 60)];
+        rig.Play();
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+    }
+
+    [Fact]
     public void ARecoveredSourceFailure_IsRememberedUntilTheExternalRoutePumps()
     {
         using var playback = new PlaybackFixture();
@@ -159,6 +189,81 @@ public sealed class LiveSourceRouteTests
 
         Assert.True(source.EventOutput.IsAvailable);
         runner.Pump(TimeSpan.FromSeconds(2), 120);
+
+        Assert.False(runner.Notes.HasHeldNotes(sourceId.Value));
+    }
+
+    [Fact]
+    public void ARecoveredSourceFailure_PreservesQueuedMidi_AndTracksTheFreshNoteOnly()
+    {
+        using var playback = new PlaybackFixture();
+        var output = playback.Outputs[0];
+        var sourceId = DeviceId.New();
+        var emitter = new Emitter();
+        var source = new PluginNode(emitter, "Source", Block);
+        var context = new LiveContext(
+            Project.CreateNew(),
+            DeviceCatalog.BuiltIn,
+            new Dictionary<EndpointId, IMidiOutput> { [output.Endpoint.Id] = output },
+            _ => null,
+            new Dictionary<DeviceId, PluginNode> { [sourceId] = source },
+            playback.Engine);
+        var plan = new LiveRoutePlan(default, [], LiveTargetKind.External, output.Endpoint, null, sourceId)
+        {
+            Junctions = [new LiveJunction(sourceId.Value, 0)],
+        };
+        var runner = LiveRunner.Create(plan, context, new LiveLatencyMeter());
+        source.EventOutput.Add(runner.SourceListener!);
+        var input = Rig.Silence();
+        var rendered = Rig.Silence();
+
+        for (var block = 0; block < 4; block++)
+        {
+            emitter.Next = [.. Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 64)];
+            RenderSource(source, block, input, rendered);
+        }
+
+        runner.Pump(TimeSpan.FromSeconds(1), 120);
+        runner.Pump(TimeSpan.FromSeconds(1.01), 120);
+        playback.PumpAt(0);
+        Assert.True(runner.Notes.HasHeldNotes(sourceId.Value));
+        var sentBeforeRecovery = playback.Sent().Count;
+
+        for (var block = 4; block < 8; block++)
+        {
+            emitter.Next = [.. Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 64)];
+            RenderSource(source, block, input, rendered);
+        }
+
+        emitter.Fail = true;
+        RenderSource(source, 8, input, rendered);
+        emitter.Fail = false;
+        for (var block = 9; block < 12; block++)
+        {
+            emitter.Next = [];
+            RenderSource(source, block, input, rendered);
+        }
+
+        emitter.Next = [PluginEvent.NoteOn(0, 0, 62, 100)];
+        RenderSource(source, 12, input, rendered);
+        runner.Pump(TimeSpan.FromSeconds(2), 120);
+        playback.PumpAt(1);
+
+        var delivered = playback.Sent()
+            .Skip(sentBeforeRecovery)
+            .Select(message => message[..message.IndexOf('@')])
+            .ToArray();
+        Assert.Equal(
+            Enumerable.Repeat("903C64", 256)
+                .Concat(Enumerable.Repeat("803C00", 255))
+                .Append("903E64"),
+            delivered);
+        Assert.True(runner.Notes.HasHeldNotes(sourceId.Value));
+
+        emitter.Next = [PluginEvent.NoteOff(0, 0, 62)];
+        RenderSource(source, 13, input, rendered);
+        runner.Pump(TimeSpan.FromSeconds(2.01), 120);
+        playback.PumpAt(1.01);
 
         Assert.False(runner.Notes.HasHeldNotes(sourceId.Value));
     }

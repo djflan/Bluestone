@@ -116,7 +116,9 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
   route owns fixed per-channel/key counters at its input and after its stages; plugin outputs own independent counters.
   Note-offs decrement overlapping note-ons, and channel resets and route releases clear state. Readers combine
   lock-free held flags, never writers' counters. Failed publishers reset telemetry independently of their bounded
-  release ledgers. A publisher that stops rendering or processing expires after the
+  release ledgers. Failure-version metadata travels beside queued events, preserving their MIDI payload and order;
+  telemetry ignores older generations and retired releases so delayed cleanup cannot clear a recovered same-key note.
+  A publisher that stops rendering or processing expires after the
   routes' 250 ms heartbeat; a transport stop alone does not clear a source that still renders.
   `SetRoute.Junctions` carries junction positions and can be refreshed without replacing a route with unchanged
   processing stages. Watched `AudioStatus` junction meters carry held-note flags and separately identify whether an

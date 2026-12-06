@@ -8,6 +8,13 @@ public interface IPluginEventListener
 {
     /// <summary>The events the source put out in the block of <paramref name="context"/>, at their sample offsets in it.</summary>
     void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events);
+
+    /// <summary>
+    /// The events and source failure generation, with the leading retired releases identified. Existing listeners need
+    /// only implement <see cref="Receive(in AudioRenderContext, ReadOnlySpan{PluginEvent})"/>.
+    /// </summary>
+    void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, long failureVersion, int retiredReleaseCount) =>
+        Receive(context, events);
 }
 
 /// <summary>
@@ -23,6 +30,7 @@ public sealed class PluginEventOutput
     private IPluginEventListener[] _listeners = [];
     private int _heldCount;
     private int _heldRetiredReleaseCount;
+    private long _heldFailureVersion;
     private AudioRenderContext _heldContext;
     private int _delayBlocks;
     private readonly int[] _notes = new int[16 * 128];
@@ -110,6 +118,7 @@ public sealed class PluginEventOutput
             Volatile.Write(ref _available, 1);
         }
 
+        var failureVersion = FailureVersion;
         Volatile.Write(ref _publishedAt, Stopwatch.GetTimestamp());
         var listeners = Volatile.Read(ref _listeners);
         var delayed = Volatile.Read(ref _delayBlocks) != 0;
@@ -120,7 +129,7 @@ public sealed class PluginEventOutput
             TrackNotes(held, _heldRetiredReleaseCount);
             foreach (var listener in listeners)
             {
-                listener.Receive(heldContext, held);
+                listener.Receive(heldContext, held, _heldFailureVersion, _heldRetiredReleaseCount);
             }
 
             _heldCount = 0;
@@ -137,7 +146,7 @@ public sealed class PluginEventOutput
             TrackNotes(events, retiredReleaseCount);
             foreach (var listener in listeners)
             {
-                listener.Receive(context, events);
+                listener.Receive(context, events, failureVersion, retiredReleaseCount);
             }
 
             return;
@@ -145,6 +154,7 @@ public sealed class PluginEventOutput
 
         _heldCount = Math.Min(events.Length, _held.Length);
         _heldRetiredReleaseCount = Math.Min(retiredReleaseCount, _heldCount);
+        _heldFailureVersion = failureVersion;
         _heldContext = context;
         events[.._heldCount].CopyTo(_held);
     }
