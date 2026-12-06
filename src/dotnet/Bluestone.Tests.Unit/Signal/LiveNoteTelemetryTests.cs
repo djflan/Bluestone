@@ -177,6 +177,30 @@ public sealed class LiveNoteTelemetryTests
     }
 
     [Fact]
+    public void ArpeggiatorDuplicatePitch_UsesNewestVersionForTelemetryAndKeepsFirstChannel()
+    {
+        var chain = new LiveChain(
+            [(new LiveArpeggiatorProcessor(new Ppqn(480)), EventClass.Notes)],
+            junctions: [new(Input, 0), new(Output, 1)]);
+        var output = new LiveEventBuffer();
+
+        chain.Process(new LiveBlock(0, 1), [
+            LiveEvent.NoteOn(0, 0, 60, 100) with { SourceVersion = 0, HasSourceVersion = true },
+        ], output);
+        chain.ClearObservationsUnlessSourceVersion(1);
+
+        output.Clear();
+        chain.Process(new LiveBlock(1, 2), [
+            LiveEvent.NoteOn(1, 1, 60, 110) with { SourceVersion = 1, HasSourceVersion = true },
+        ], output);
+        chain.Process(new LiveBlock(2, 121), [], output);
+
+        Assert.Contains(output.Events.ToArray(), e =>
+            e.IsNoteOn && e.Channel == 0 && e.Data1 == 60 && e.HasSourceVersion && e.SourceVersion == 1);
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+    }
+
+    [Fact]
     public void RefreshingObservationPoints_PreservesHeldNotesForExistingAndNewJunctions()
     {
         var chain = new LiveChain([(LiveSilentProcessor.Instance, EventClass.None)], junctions: [new(Input, 0)]);

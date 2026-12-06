@@ -49,6 +49,8 @@ public sealed class EngineRouteSourceBindingTests
         ProcessSourceEvents(route, newSource, context, [PluginEvent.NoteOn(0, 0, 69, 100)], frames);
 
         Assert.True(route.Notes.HasHeldNotes(junction));
+        ProcessSourceEvents(route, newSource, context, [], frames);
+        Assert.True(route.Notes.HasHeldNotes(junction));
     }
 
     private static void ProcessSourceEvents(EngineRoute route, PluginNode source, in AudioRenderContext context, PluginEvent[] events, int frames)

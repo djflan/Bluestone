@@ -276,6 +276,13 @@ public sealed class LiveArpeggiatorProcessor : ILiveProcessor
                 var lower = _active[at - 1].Note;
                 if (lower == held.Note)
                 {
+                    var first = _active[at - 1];
+                    if (held.HasSourceVersion && (!first.HasSourceVersion || held.SourceVersion > first.SourceVersion))
+                    {
+                        // Keep the first held note's musical data, but carry the newest telemetry provenance.
+                        _active[at - 1] = first with { SourceVersion = held.SourceVersion, HasSourceVersion = true };
+                    }
+
                     duplicate = true;
                     break;
                 }
