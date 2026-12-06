@@ -428,7 +428,7 @@ internal sealed class LiveRunner : ILiveEventSource
     {
         var sourceFailureChanged = ObserveSourceFailure();
         var generation = Volatile.Read(ref _generation);
-        var received = inbox.Take(generation, Volatile.Read(ref _sourceFailureVersion), out var heard, out var lostRelease);
+        var received = inbox.Take(generation, out var heard, out var lostRelease);
         if (SourceNode is { } source && Node is { } target && target.Loops(source))
         {
             // A route that would close a loop is refused (ADR 0056): nothing it queued is played.
@@ -461,12 +461,13 @@ internal sealed class LiveRunner : ILiveEventSource
         }
 
         sourceFailureChanged |= ObserveSourceFailure();
-        _output.Clear();
-        _chain.Process(block, _input.Events, _output);
         if (sourceFailureChanged)
         {
             _chain.ClearObservationsUnlessSourceVersion(_sourceFailureVersion);
         }
+
+        _output.Clear();
+        _chain.Process(block, _input.Events, _output);
 
         return Emit(block, events, count);
     }
@@ -590,12 +591,13 @@ internal sealed class LiveRunner : ILiveEventSource
         }
 
         sourceFailureChanged |= ObserveSourceFailure();
-        _output.Clear();
-        _chain.Process(block, _input.Events, _output);
         if (sourceFailureChanged)
         {
             _chain.ClearObservationsUnlessSourceVersion(_sourceFailureVersion);
         }
+
+        _output.Clear();
+        _chain.Process(block, _input.Events, _output);
     }
 
     // A version survives a failure and recovery between route pumps.

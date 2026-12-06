@@ -30,6 +30,28 @@ public sealed class PluginNodeEventOutputTests
     }
 
     [Fact]
+    public void AChannelReset_DoesNotForgetSourceNotesNeededToReleaseADownstreamArpeggiator()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        var listener = new Recorder();
+        node.EventOutput.Add(listener);
+        processor.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        Render(node, 0);
+
+        processor.Next = [PluginEvent.ControlChange(0, 0, 123, 0)];
+        Render(node, Block);
+        Assert.False(node.NotesHeld);
+        listener.Events.Clear();
+
+        processor.Fail = true;
+        Render(node, 2 * Block);
+
+        var released = Assert.Single(listener.Events);
+        Assert.Equal((PluginEventKind.NoteOff, 60), (released.Event.Kind, (int)released.Event.Data1));
+    }
+
+    [Fact]
     public void OutputEvents_ReachListeners_InTheSameBlock_WithTheirOffsets()
     {
         var processor = new EmittingProcessor();
@@ -229,7 +251,7 @@ public sealed class PluginNodeEventOutputTests
     [Theory]
     [InlineData(120)]
     [InlineData(123)]
-    public void AChannelReset_ClearsTheNodeReleaseLedgerBeforeFailureAndRecovery(byte reset)
+    public void AChannelReset_DoesNotForgetNotesTheSourceMustRelease(byte reset)
     {
         var processor = new EmittingProcessor();
         var node = new PluginNode(processor, "Source", Block);
@@ -247,16 +269,12 @@ public sealed class PluginNodeEventOutputTests
         listener.Events.Clear();
 
         processor.Fail = true;
-        Render(node, 4 * Block);
-        Assert.Empty(listener.Events);
+        for (var block = 4; block < 8; block++)
+        {
+            Render(node, block * Block);
+        }
 
-        processor.Fail = false;
-        processor.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
-        Render(node, 5 * Block);
-        Assert.True(node.NotesHeld);
-        processor.Next = [PluginEvent.NoteOff(0, 0, 60)];
-        Render(node, 6 * Block);
-        Assert.False(node.NotesHeld);
+        Assert.Equal(180, listener.Events.Count(e => e.Event.Kind == PluginEventKind.NoteOff && e.Event.Data1 == 60));
     }
 
     [Theory]

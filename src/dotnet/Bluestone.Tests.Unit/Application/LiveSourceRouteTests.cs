@@ -194,6 +194,25 @@ public sealed class LiveSourceRouteTests
     }
 
     [Fact]
+    public void ADelayedHealthyBlock_IsNotReleasedBeforeItIsProcessedAfterSourceFailure()
+    {
+        var rig = new Rig();
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play();
+
+        rig.Source.EventOutput.DelayBlocks = 1;
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        rig.Play();
+
+        rig.Emitter.Fail = true;
+        var delayed = rig.Play();
+        Assert.Equal([PluginEventKind.NoteOn], delayed.Select(e => e.Kind));
+
+        var releases = rig.Play();
+        Assert.Equal(2, releases.Count(e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 60));
+    }
+
+    [Fact]
     public void ARecoveredSourceFailure_PreservesQueuedMidi_AndTracksTheFreshNoteOnly()
     {
         using var playback = new PlaybackFixture();

@@ -117,7 +117,10 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
   Note-offs decrement overlapping note-ons, and channel resets and route releases clear state. Readers combine
   lock-free held flags, never writers' counters. Failed publishers reset telemetry independently of their bounded
   release ledgers. Failure-version metadata travels beside queued events, preserving their MIDI payload and order;
-  telemetry ignores older generations and retired releases so delayed cleanup cannot clear a recovered same-key note.
+  telemetry ignores older note generations and retired releases so delayed cleanup cannot clear a recovered same-key note.
+  On a source-generation change, old observations are cleared before the current block is processed, allowing opaque
+  plugin stages to repopulate their junctions from the events they actually emit. Controller versions do not reset note
+  counters because controllers can bypass note stages.
   A publisher that stops rendering or processing expires after the
   routes' 250 ms heartbeat; a transport stop alone does not clear a source that still renders.
   `SetRoute.Junctions` carries junction positions and can be refreshed without replacing a route with unchanged

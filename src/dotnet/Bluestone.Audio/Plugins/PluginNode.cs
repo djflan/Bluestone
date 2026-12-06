@@ -358,17 +358,6 @@ public sealed class PluginNode : AudioNode
                     _emittedCount--;
                 }
             }
-            else if (e.Kind == PluginEventKind.ControlChange && e.Data1 is 120 or 123)
-            {
-                var start = e.Channel * 128;
-                for (var slot = start; slot < start + 128; slot++)
-                {
-                    _emittedCount -= _emitted[slot];
-                    _emitted[slot] = 0;
-                    _owedCount -= _owed[slot];
-                    _owed[slot] = 0;
-                }
-            }
             else if (e.Kind == PluginEventKind.ControlChange && e.Data1 == Sustain)
             {
                 _pedals[e.Channel] = e.Data2 >= 64;
