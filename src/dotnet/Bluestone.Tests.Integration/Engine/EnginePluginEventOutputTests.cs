@@ -53,6 +53,10 @@ public sealed class EnginePluginEventOutputTests
                 && rig.Audio.JunctionMeterOf(arp.Id.Value) is { NotesHeld: false }
                 && rig.Audio.JunctionMeterOf(synth) is { NotesHeld: false },
             "the arpeggiator's gap, not a copy of Echo's held source note");
+        await WaitForNotesAsync(rig, () => rig.Audio.JunctionMeterOf(rig.Echo.Id.Value)?.NotesHeld == true
+                && rig.Audio.JunctionMeterOf(arp.Id.Value)?.NotesHeld == true
+                && rig.Audio.JunctionMeterOf(synth)?.NotesHeld == true,
+            "the arpeggiator's next open gate while Echo still holds its generated source note");
     }
 
     [Fact]

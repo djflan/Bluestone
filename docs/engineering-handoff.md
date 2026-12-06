@@ -546,5 +546,7 @@ follow-ups.
       observations can go unlit.
     - A junction fed by independent routes combines their held-note states; a channel-wide reset on one route
       does not clear the other routes' observations.
+    - The engine protocol caps watched junctions and per-route observation points at 512 each. Junctions beyond
+      those limits do not receive engine note telemetry; MIDI routing itself is unaffected.
     - The real desktop workflow with Melody Sauce 3, Arpeggiator, SuperClassic, and RIVERSIDE was not exercised.
       Headless captures show fixture states, not telemetry from those plugins.

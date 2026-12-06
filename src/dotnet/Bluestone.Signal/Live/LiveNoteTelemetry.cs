@@ -100,6 +100,22 @@ public sealed class LiveNoteTelemetry
         }
     }
 
+    internal void ClearStage(int stage)
+    {
+        if ((uint)stage < (uint)_counters.Length)
+        {
+            _counters[stage].Clear();
+        }
+    }
+
+    internal void ClearFrom(int stage)
+    {
+        for (var index = Math.Max(0, stage); index < _counters.Length; index++)
+        {
+            _counters[index].Clear();
+        }
+    }
+
     // The same heartbeat as source routes: no processing for 250 ms means no current runtime publisher.
     internal bool IsCurrent(long timestamp) =>
         Volatile.Read(ref _observedAt) is var observed && observed != 0

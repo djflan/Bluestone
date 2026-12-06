@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using Bluestone.Domain.Devices;
+using Bluestone.Domain.Midi;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
 using Bluestone.Signal.Live;
@@ -73,6 +75,47 @@ public sealed class LiveNoteTelemetryTests
     }
 
     [Fact]
+    public void FailedStage_ClearsOnlyItsOutputAndDownstreamCounters_ThenObservesFreshEvents()
+    {
+        var stage = new FailingStage();
+        var downstream = new GateAfterFailure();
+        var afterFailure = Guid.NewGuid();
+        var afterDownstream = Guid.NewGuid();
+        var chain = new LiveChain(
+            [(stage, EventClass.Notes), (downstream, EventClass.Notes)],
+            capacity: 1024,
+            junctions: [new(Input, 0), new(afterFailure, 1), new(afterDownstream, 2)]);
+        var output = new LiveEventBuffer(1024);
+        var block = new LiveBlock(0, 1);
+        LiveEvent[] held = [.. Enumerable.Repeat(LiveEvent.NoteOn(0, 0, 60, 100), 600)];
+
+        chain.Process(block, held, output);
+        Assert.True(chain.Notes.HasHeldNotes(Input));
+        Assert.True(chain.Notes.HasHeldNotes(afterFailure));
+        Assert.True(chain.Notes.HasHeldNotes(afterDownstream));
+
+        stage.FailNext = true;
+        output.Clear();
+        chain.Process(new LiveBlock(1, 2), [], output);
+        Assert.True(chain.Notes.HasHeldNotes(Input));
+        Assert.False(chain.Notes.HasHeldNotes(afterFailure));
+        Assert.True(chain.Notes.HasHeldNotes(afterDownstream));
+        Assert.Equal(255, output.Events.ToArray().Count(e => e.IsNoteOff && e.Data1 == 60));
+        Assert.Contains(output.Events.ToArray(), e => e.IsNoteOn && e.Data1 == 72);
+
+        output.Clear();
+        chain.Process(new LiveBlock(2, 3), [LiveEvent.NoteOn(2, 0, 62, 100)], output);
+        Assert.True(chain.Notes.HasHeldNotes(afterFailure));
+        Assert.True(chain.Notes.HasHeldNotes(afterDownstream));
+
+        output.Clear();
+        chain.Process(new LiveBlock(3, 4), [LiveEvent.NoteOff(3, 0, 62)], output);
+        Assert.False(chain.Notes.HasHeldNotes(afterFailure));
+        Assert.False(chain.Notes.HasHeldNotes(afterDownstream));
+        Assert.True(chain.Notes.HasHeldNotes(Input));
+    }
+
+    [Fact]
     public void ObservingAndReleasingJunctions_InSteadyState_AllocatesNothing()
     {
         var chain = new LiveChain([], junctions: [new(Input, 0), new(Output, 0)]);
@@ -86,5 +129,89 @@ public sealed class LiveNoteTelemetryTests
         }
 
         Assert.Equal(0, Allocations.InSteadyState(Step, 100));
+    }
+
+    private sealed class FailingStage : ILiveProcessor, ILiveTelemetryReset
+    {
+        private int _held;
+        private bool _reset;
+
+        public bool FailNext { get; set; }
+
+        public void SetParameter(ParameterId parameter, ControlValue value)
+        {
+        }
+
+        public void Process(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
+        {
+            if (FailNext)
+            {
+                var releases = Math.Min(255, _held);
+                for (var i = 0; i < releases; i++)
+                {
+                    output.Add(LiveEvent.NoteOff(block.StartTick, 0, 60));
+                }
+
+                _held = 0;
+                _reset = true;
+                FailNext = false;
+                return;
+            }
+
+            foreach (var e in input)
+            {
+                output.Add(e);
+                if (e.IsNoteOn)
+                {
+                    _held++;
+                }
+                else if (e.IsNoteOff && _held > 0)
+                {
+                    _held--;
+                }
+            }
+        }
+
+        public void Release(in LiveBlock block, LiveEventBuffer output)
+        {
+        }
+
+        public bool TakeTelemetryReset()
+        {
+            var reset = _reset;
+            _reset = false;
+            return reset;
+        }
+    }
+
+    private sealed class GateAfterFailure : ILiveProcessor
+    {
+        private bool _generated;
+
+        public void SetParameter(ParameterId parameter, ControlValue value)
+        {
+        }
+
+        public void Process(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
+        {
+            foreach (var e in input)
+            {
+                output.Add(e);
+                if (e.IsNoteOff && !_generated)
+                {
+                    output.Add(LiveEvent.NoteOn(e.Tick, 0, 72, 100));
+                    _generated = true;
+                }
+                else if (e.IsNoteOff && _generated && e.Data1 == 62)
+                {
+                    output.Add(LiveEvent.NoteOff(e.Tick, 0, 72));
+                    _generated = false;
+                }
+            }
+        }
+
+        public void Release(in LiveBlock block, LiveEventBuffer output)
+        {
+        }
     }
 }

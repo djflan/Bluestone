@@ -107,6 +107,12 @@ public sealed class LiveChain
 
     public ILiveProcessor this[int index] => _stages[index].Processor;
 
+    /// <summary>Forgets notes observed at one junction stage. Processing thread only.</summary>
+    public void ClearObservationsAtStage(int stage) => Notes.ClearStage(stage);
+
+    /// <summary>Forgets notes observed at and after one junction stage. Processing thread only.</summary>
+    public void ClearObservationsFromStage(int stage) => Notes.ClearFrom(stage);
+
     /// <summary>Events lost because a block held more than the buffers' capacity.</summary>
     public long Dropped => _current.Dropped + _next.Dropped + _handled.Dropped + _produced.Dropped + _around.Dropped;
 
@@ -162,6 +168,11 @@ public sealed class LiveChain
 
         _produced.Clear();
         processor.Process(block, _handled.Events, _produced);
+        if (processor is ILiveTelemetryReset reset && reset.TakeTelemetryReset())
+        {
+            Notes.ClearFrom(index + 1);
+        }
+
         if (release)
         {
             processor.Release(block, _produced);

@@ -100,6 +100,35 @@ public sealed class LiveInputTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task JunctionObservationsStayOnTheAppliedGraphWhileARefreshIsPendingOrRejected()
+    {
+        var arp = BuiltInDevices.CreateArpeggiator(rate: 2);
+        var track = await TrackWith(arp);
+        var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        var input = _session.Project.ChainOf(track)!.Id.Value;
+        _controller.Live.CoordinateJunctionUpdatesWithGraph();
+        _controller.SetThruTrack(track);
+        Play(60);
+
+        Assert.True(_controller.Live.HasJunctionNotes(input));
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+
+        _session.Execute(DeviceCommands.InsertDevice(track, bypass, Definitions));
+        await _controller.RefreshAsync(Ct);
+        var pendingGraph = _controller.Live.CaptureJunctions();
+
+        // The refresh updated route plans before the asynchronous graph was accepted. A rejected graph must not
+        // make its new observation key authoritative.
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+        Assert.False(_controller.Live.HasJunctionNotes(bypass.Id.Value));
+
+        _controller.Live.ApplyJunctions(pendingGraph);
+
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+        Assert.True(_controller.Live.HasJunctionNotes(bypass.Id.Value));
+    }
+
+    [Fact]
     public async Task LocalRouteNotesRemainAvailableWhenAudioIsOff_WithoutAnActiveAudioMeter()
     {
         var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };

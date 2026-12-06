@@ -64,6 +64,17 @@ internal sealed class MidiEngine : IDisposable
 
         return false;
     }
+
+    internal void AudioStreamClosed()
+    {
+        lock (_routes)
+        {
+            foreach (var route in _routeById.Values)
+            {
+                route.AudioStreamClosed();
+            }
+        }
+    }
     // Every live route of each track (a layered chain, several outputs: ADR 0037), rebuilt off the input path.
     private readonly Dictionary<Guid, EngineRoute[]> _routeByTrack = [];
     private readonly Dictionary<PluginNode, LiveSourceSet> _players = [];

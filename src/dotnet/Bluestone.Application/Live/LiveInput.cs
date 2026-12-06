@@ -101,6 +101,42 @@ public sealed class LiveInput : IDisposable
     private long _lastSoftwareInput;
     private Thread? _thread;
     private volatile bool _running;
+    private bool _coordinateJunctionUpdates;
+
+    internal void CoordinateJunctionUpdatesWithGraph()
+    {
+        lock (_gate)
+        {
+            _coordinateJunctionUpdates = true;
+        }
+    }
+
+    internal LiveJunctionSnapshot CaptureJunctions()
+    {
+        lock (_gate)
+        {
+            return new LiveJunctionSnapshot(
+                [.. _runners.Values.Concat(_sources.Values)
+                    .SelectMany(runners => runners)
+                    .Distinct()
+                    .Select(runner => (runner, runner.Plan.Junctions))]);
+        }
+    }
+
+    internal void ApplyJunctions(LiveJunctionSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        lock (_gate)
+        {
+            foreach (var (runner, junctions) in snapshot.Routes)
+            {
+                if (runner.ApplyJunctions(junctions) && runner.IsRemote && runner.RemoteRoute >= 0)
+                {
+                    _remote!.UpdateJunctions(runner.RemoteRoute, junctions);
+                }
+            }
+        }
+    }
 
     public LiveInput(IPlaybackTransport engine, IMonotonicClock clock)
         : this(engine, clock, null)
@@ -671,10 +707,11 @@ public sealed class LiveInput : IDisposable
                 continue;
             }
 
-            if (!existing.Plan.Junctions.SequenceEqual(candidate.Plan.Junctions))
+            var junctionsChanged = !existing.Plan.Junctions.SequenceEqual(candidate.Plan.Junctions);
+            if (junctionsChanged)
             {
-                existing.RefreshJunctions(candidate.Plan);
-                if (existing.IsRemote && existing.RemoteRoute >= 0)
+                existing.RefreshJunctions(candidate.Plan, applyObservations: !_coordinateJunctionUpdates);
+                if (!_coordinateJunctionUpdates && existing.IsRemote && existing.RemoteRoute >= 0)
                 {
                     _remote!.UpdateJunctions(existing.RemoteRoute, candidate.Plan.Junctions);
                 }
@@ -809,3 +846,5 @@ public sealed class LiveInput : IDisposable
     private double StoppedTempo() =>
         _project?.Sequence.TempoMap is { } tempo ? tempo.TempoAt(new Tick(Math.Max(0, _engine.Position.Value))).BeatsPerMinute : 120;
 }
+
+internal sealed record LiveJunctionSnapshot(ImmutableArray<(LiveRunner Runner, ImmutableArray<LiveJunction> Junctions)> Routes);

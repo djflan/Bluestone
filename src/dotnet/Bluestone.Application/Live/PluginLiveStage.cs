@@ -14,7 +14,7 @@ namespace Bluestone.Application.Live;
 /// so nothing it started can hang: sustain pedals and overlapping notes included, and releases that do not fit go out at
 /// the next block. The only thread that processes the instance is the one running this stage.
 /// </summary>
-internal sealed class PluginLiveStage : ILiveProcessor
+internal sealed class PluginLiveStage : ILiveProcessor, ILiveTelemetryReset
 {
     private readonly PluginInstance _instance;
     private readonly PluginEvent[] _input;
@@ -25,6 +25,7 @@ internal sealed class PluginLiveStage : ILiveProcessor
     private readonly LiveReleaseLedger _emitted = new();
     private readonly LiveSystemExclusiveStore? _systemExclusive;
     private bool _failing;
+    private bool _telemetryReset;
     private long _songFrame;
 
     /// <param name="instance">The device's instance.</param>
@@ -53,6 +54,13 @@ internal sealed class PluginLiveStage : ILiveProcessor
 
     public void SetParameter(ParameterId parameter, ControlValue value)
     {
+    }
+
+    public bool TakeTelemetryReset()
+    {
+        var reset = _telemetryReset;
+        _telemetryReset = false;
+        return reset;
     }
 
     public void Process(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
@@ -96,6 +104,7 @@ internal sealed class PluginLiveStage : ILiveProcessor
         {
             ReleaseEmitted(block.StartTick, output);
             _failing = !delivered;
+            _telemetryReset |= _failing;
         }
 
         if (!delivered)
@@ -152,6 +161,7 @@ internal sealed class PluginLiveStage : ILiveProcessor
         {
             ReleaseEmitted(block.StartTick, output);
             _failing = true;
+            _telemetryReset = true;
         }
     }
 

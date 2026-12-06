@@ -123,6 +123,9 @@ internal sealed class AudioHost : IDisposable
     /// <summary>Lock-free note snapshots of live routes, filtered by whether audio is running.</summary>
     public Func<Guid, bool, bool>? JunctionNotes { get; set; }
 
+    /// <summary>Raised when the device stream closes, distinct from realizing a graph with no instruments.</summary>
+    public Action? StreamClosed { get; set; }
+
     /// <summary>The engine rendering now, if a device is open.</summary>
     internal AudioEngine? Engine => Volatile.Read(ref _engine);
 
@@ -500,6 +503,7 @@ internal sealed class AudioHost : IDisposable
         }
 
         InstrumentsChanged?.Invoke(new Dictionary<Guid, (PluginNode, int)>());
+        StreamClosed?.Invoke();
         _statusChanged = true;
     }
 

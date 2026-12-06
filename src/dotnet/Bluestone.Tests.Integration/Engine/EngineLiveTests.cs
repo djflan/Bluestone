@@ -138,6 +138,104 @@ public sealed class EngineLiveTests
     }
 
     [Fact]
+    public async Task ClosingAndReopeningTheAudioStream_ClearsAnInstrumentRoutesStaleNoteTelemetry()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await Rig.StartAsync(host, withClip: false);
+        var runner = rig.Controller.Live.RunnerOf(rig.Synth)!;
+        Assert.Null(runner.Plan.Source);
+        var junction = runner.Plan.Junctions[0].Key;
+        var channel = Domain.Midi.MidiChannel.FromIndex(0);
+        var note = new Domain.Midi.NoteNumber(60);
+        rig.Audio.WatchJunctions([junction]);
+
+        Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOn(channel, note, new Domain.Midi.Velocity(100)), SystemMonotonicClock.Instance.Now));
+        await rig.RenderAsync([], 1);
+        await WaitUntilAsync(() => rig.Audio.JunctionMeterOf(junction) is { NotesHeld: true, AudioAvailable: true }, Patience, "the held instrument-route note");
+
+        rig.Audio.Stop();
+        await WaitUntilAsync(() => !rig.Audio.IsRunning, Patience, "the audio stream to close");
+        rig.Audio.Start(new AudioSettings(true, null, Rate, Block));
+        await WaitUntilAsync(() => rig.Audio.IsRunning, Patience, "the audio stream to reopen");
+        await rig.WaitForANewGraphAsync();
+        await rig.RenderAsync([], 1);
+        await WaitUntilAsync(
+            () => rig.Audio.JunctionMeterOf(junction) is { NotesHeld: false, AudioAvailable: true },
+            Patience,
+            "stale note telemetry to clear on the reopened stream");
+
+        Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOn(channel, note, new Domain.Midi.Velocity(100)), SystemMonotonicClock.Instance.Now));
+        await rig.RenderAsync([], 1);
+        await WaitUntilAsync(() => rig.Audio.JunctionMeterOf(junction) is { NotesHeld: true, AudioAvailable: true }, Patience, "a new note after reopening");
+        Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOff(channel, note, Domain.Midi.Velocity.DefaultRelease), SystemMonotonicClock.Instance.Now));
+        await rig.RenderAsync([], 1);
+        await WaitUntilAsync(() => rig.Audio.JunctionMeterOf(junction) is { NotesHeld: false, AudioAvailable: true }, Patience, "the new note's release");
+    }
+
+    [Fact]
+    public async Task AFailedEngineEffect_ClearsOnlyItsOutputTelemetryAfterBoundedReleases()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await Rig.StartAsync(host, withClip: false, transpose: 7, external: true);
+        var runner = rig.Controller.Live.RunnerOf(rig.Synth)!;
+        var inputKey = runner.Plan.Junctions[0].Key;
+        var outputKey = runner.Plan.Junctions[1].Key;
+        rig.Audio.WatchJunctions([inputKey, outputKey]);
+        var channel = Domain.Midi.MidiChannel.FromIndex(0);
+        var note = new Domain.Midi.NoteNumber(60);
+
+        for (var batch = 1; batch <= 10; batch++)
+        {
+            for (var overlap = 0; overlap < 60; overlap++)
+            {
+                Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOn(channel, note, new Domain.Midi.Velocity(100)), SystemMonotonicClock.Instance.Now));
+            }
+
+            var expected = batch * 60;
+            await WaitUntilAsync(
+                () => rig.Port!.Sent.Count(message => message.Bytes is [0x90, 67, 100]) >= expected,
+                Patience,
+                $"the first {expected} transposed notes");
+        }
+
+        await WaitUntilAsync(
+            () => rig.Audio.JunctionMeterOf(inputKey)?.NotesHeld == true && rig.Audio.JunctionMeterOf(outputKey)?.NotesHeld == true,
+            Patience,
+            "held notes at both sides of the effect");
+
+        var effect = rig.Session.Project.ChainOf(rig.Synth)!.Devices[0];
+        var instance = rig.Devices.InstanceOf(effect.Id)!;
+        KillProcess(instance.WorkerProcessId!.Value);
+        await WaitUntilAsync(() => instance.Status.State == Bluestone.Plugins.PluginInstanceState.Unavailable, Patience, "the effect worker to fail");
+        Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOn(channel, new Domain.Midi.NoteNumber(62), new Domain.Midi.Velocity(100)), SystemMonotonicClock.Instance.Now));
+        await WaitUntilAsync(
+            () => rig.Port!.Sent.Count(message => message.Bytes is [0x80, 67, _] or [0x90, 67, 0]) == 255,
+            Patience,
+            "the effect's bounded release backlog");
+        await WaitUntilAsync(
+            () => rig.Audio.JunctionMeterOf(inputKey)?.NotesHeld == true && rig.Audio.JunctionMeterOf(outputKey) is { NotesHeld: false },
+            Patience,
+            "only downstream telemetry to clear after failure");
+        Assert.Equal(255, rig.Port!.Sent.Count(message => message.Bytes is [0x80, 67, _] or [0x90, 67, 0]));
+
+        for (var batch = 0; batch < 10; batch++)
+        {
+            for (var overlap = 0; overlap < 60; overlap++)
+            {
+                Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOff(channel, note, Domain.Midi.Velocity.DefaultRelease), SystemMonotonicClock.Instance.Now));
+            }
+
+            await Task.Delay(20, Ct);
+        }
+
+        Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOff(channel, new Domain.Midi.NoteNumber(62), Domain.Midi.Velocity.DefaultRelease), SystemMonotonicClock.Instance.Now));
+        await WaitUntilAsync(
+            () => rig.Audio.JunctionMeterOf(inputKey) is { NotesHeld: false } && rig.Audio.JunctionMeterOf(outputKey) is { NotesHeld: false },
+            Patience,
+            "both observations to clear after input releases");
+    }
+
+    [Fact]
     public async Task TheGraphsCompensation_FollowsMonitoring_AsTheInstrumentsDepthChanges()
     {
         await using var host = new PluginTestHost();

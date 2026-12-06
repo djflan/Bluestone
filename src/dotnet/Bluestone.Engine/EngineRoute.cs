@@ -94,6 +94,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private long _pumpedFrame;
     private int _delayToMaster;
     private double _stoppedTempo = 120;
+    private int _resetNotesAfterStreamClose;
 
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
     {
@@ -496,6 +497,11 @@ internal sealed class EngineRoute : ILiveEventSource
             return RenderFromSource(context, received, tempo, events);
         }
 
+        if (Interlocked.Exchange(ref _resetNotesAfterStreamClose, 0) != 0)
+        {
+            _chain.ClearObservationsFromStage(0);
+        }
+
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         var heard = TimeSpan.Zero;
         if (context.HeardTimestamp != 0 && _node is { } node)
@@ -531,6 +537,15 @@ internal sealed class EngineRoute : ILiveEventSource
         return Emit(block, events, 0);
     }
 
+    /// <summary>Invalidates notes from a closed audio stream on the next processing block.</summary>
+    public void AudioStreamClosed()
+    {
+        if (Instrument is not null && Source is null)
+        {
+            Interlocked.Exchange(ref _resetNotesAfterStreamClose, 1);
+        }
+    }
+
     // A route from a source: a release it owes first, then what the source put out this block, at its frames.
     private int RenderFromSource(in AudioRenderContext context, SourceEventInbox inbox, double tempo, Span<PluginEvent> events)
     {
@@ -561,12 +576,13 @@ internal sealed class EngineRoute : ILiveEventSource
             }
         }
 
-        _output.Clear();
-        _chain.Process(block, _input.Events, _output);
         if (_sourceNode?.EventOutput.IsAvailable == false)
         {
-            _chain.Notes.Clear();
+            _chain.ClearObservationsAtStage(0);
         }
+
+        _output.Clear();
+        _chain.Process(block, _input.Events, _output);
 
         return Emit(block, events, count);
     }
@@ -705,12 +721,13 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         _pending.Clear();
-        _output.Clear();
-        _chain.Process(block, _input.Events, _output);
         if (_sourceNode?.EventOutput.IsAvailable == false)
         {
-            _chain.Notes.Clear();
+            _chain.ClearObservationsAtStage(0);
         }
+
+        _output.Clear();
+        _chain.Process(block, _input.Events, _output);
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.

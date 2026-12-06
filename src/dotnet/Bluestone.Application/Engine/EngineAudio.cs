@@ -43,7 +43,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     private readonly string _graphDirectory;
     private readonly Lock _gate = new();
     private readonly Lock _rebuild = new();
-    private readonly List<(long Id, string Path)> _graphFiles = [];
+    private readonly List<(long Id, string Path, LiveJunctionSnapshot Junctions)> _graphFiles = [];
     private readonly HashSet<PluginInstance> _watched = [];
     private readonly Dictionary<long, TaskCompletionSource<string?>> _renders = [];
     private IEngineLink? _link;
@@ -85,6 +85,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
         _prepareFormat = prepareFormat;
         _options = options ?? new EngineAudioOptions();
         _graphDirectory = _options.GraphDirectory ?? Path.Combine(Path.GetTempPath(), $"bluestone-engine-{Environment.ProcessId}");
+        _playback.Live.CoordinateJunctionUpdatesWithGraph();
         _playback.Refreshed += (_, _) => _ = Task.Run(Rebuild);
         // The monitored instrument is played live: the engine plays it at depth 1 (and compensates for that).
         _playback.Live.MonitoredInstrumentChanged += (_, _) => _ = Task.Run(Rebuild);
@@ -377,6 +378,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             {
                 if (_link is not { } connected || _status is not { State: AudioDeviceState.Running or AudioDeviceState.Fallback, SampleRate: > 0, BlockFrames: > 0 } status)
                 {
+                    _playback.Live.ApplyJunctions(_playback.Live.CaptureJunctions());
                     return;
                 }
 
@@ -405,6 +407,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 (description, problems) = _describer.Describe(_session.Project, routing.Graph, _playback.Devices, directory);
             }
 
+            var junctions = _playback.Live.CaptureJunctions();
             Watch(description);
             Directory.CreateDirectory(_graphDirectory);
             var id = Interlocked.Increment(ref _nextGraph);
@@ -413,7 +416,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             bool changed;
             lock (_gate)
             {
-                _graphFiles.Add((id, path));
+                _graphFiles.Add((id, path, junctions));
                 changed = !problems.SequenceEqual(_describeProblems);
                 _describeProblems = problems;
                 _graphLink = link;
@@ -433,7 +436,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
         lock (_gate)
         {
             _wanted = null;
-            foreach (var (_, path) in _graphFiles)
+            foreach (var (_, path, _) in _graphFiles)
             {
                 TryDelete(path);
             }
@@ -595,6 +598,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     private void OnStatus(IEngineLink link, AudioDeviceStatus status)
     {
         bool describe;
+        var noStream = false;
         AudioFormat? prepare = null;
         lock (_gate)
         {
@@ -607,6 +611,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             _status = status;
 
             var open = status.State is AudioDeviceState.Running or AudioDeviceState.Fallback;
+            noStream = !open;
             describe = open && (!ReferenceEquals(_graphLink, link) || previous is null || previous.SampleRate != status.SampleRate || previous.BlockFrames != status.BlockFrames
                 || previous.State is not (AudioDeviceState.Running or AudioDeviceState.Fallback));
             var format = new AudioFormat(status.SampleRate, status.BlockFrames);
@@ -637,6 +642,11 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             _ = Task.Run(Rebuild);
         }
 
+        if (noStream)
+        {
+            _playback.Live.ApplyJunctions(_playback.Live.CaptureJunctions());
+        }
+
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -644,6 +654,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     {
         List<string> stale;
         bool changed = false;
+        LiveJunctionSnapshot? junctions = null;
         lock (_gate)
         {
             stale = [.. _graphFiles.Where(g => g.Id < loaded.GraphId).Select(g => g.Path)];
@@ -657,9 +668,10 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
 
             if (ReferenceEquals(link, _link) && loaded.Applied && loaded.GraphId >= _firstGraphOfStream && loaded.GraphId > _answeredGraph)
             {
-                var junctions = _meters.Junctions.Where(pair => pair.Value.AudioAvailable)
+                junctions = _graphFiles.FirstOrDefault(g => g.Id == loaded.GraphId).Junctions;
+                var meterJunctions = _meters.Junctions.Where(pair => pair.Value.AudioAvailable)
                     .ToDictionary(pair => pair.Key, pair => pair.Value with { NotesHeld = false });
-                Volatile.Write(ref _meters, _meters with { Junctions = junctions });
+                Volatile.Write(ref _meters, _meters with { Junctions = meterJunctions });
                 _answeredGraph = loaded.GraphId;
                 PlayingGraph = loaded.GraphId;
                 _latencyFrames = loaded.LatencyFrames;
@@ -671,6 +683,11 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
         foreach (var path in stale)
         {
             TryDelete(path);
+        }
+
+        if (junctions is not null)
+        {
+            _playback.Live.ApplyJunctions(junctions);
         }
 
         if (changed)
