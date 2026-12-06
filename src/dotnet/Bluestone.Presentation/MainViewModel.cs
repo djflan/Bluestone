@@ -1936,8 +1936,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     /// <summary>
-    /// Reads a chain junction's audio level and runtime notes from the running engine (ADR 0037); null when audio is off or the junction is
-    /// not watched. Set by the app; called on the UI thread.
+    /// Reads a chain junction's audio level and runtime notes from the engine (ADR 0037); null when the junction is not
+    /// watched or has neither an audio meter nor held runtime notes. Set by the app; called on the UI thread.
     /// </summary>
     public Func<Guid, Bluestone.Audio.MeterReading?>? JunctionLevelSource { get; set; }
 

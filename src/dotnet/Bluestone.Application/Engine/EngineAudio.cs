@@ -378,7 +378,8 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             {
                 if (_link is not { } connected || _status is not { State: AudioDeviceState.Running or AudioDeviceState.Fallback, SampleRate: > 0, BlockFrames: > 0 } status)
                 {
-                    _playback.Live.ApplyJunctions(_playback.Live.CaptureJunctions());
+                    var offline = _playback.CaptureAudioGraphSnapshot();
+                    _playback.Live.ApplyJunctions(offline.Junctions);
                     return;
                 }
 
@@ -392,9 +393,8 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 _described = (rate, block);
             }
 
-            var junctions = _playback.Live.CaptureJunctions();
-            var project = _session.Project;
-            var routing = _playback.Routing;
+            var snapshot = _playback.CaptureAudioGraphSnapshot();
+            var routing = snapshot.Routing;
             AudioGraphDescription description;
             ImmutableArray<string> problems;
             if (routing is null)
@@ -407,7 +407,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 var live = _playback.Live.MonitoredInstruments;
                 _describer.Monitored = _wanted?.LowLatencyMonitoring == true ? live : [];
                 _describer.LivePlayed = live;
-                (description, problems) = _describer.Describe(project, routing.Graph, _playback.Devices, directory);
+                (description, problems) = _describer.Describe(routing.Project, routing.Graph, routing.Devices, directory);
             }
 
             Watch(description);
@@ -418,7 +418,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             bool changed;
             lock (_gate)
             {
-                _graphFiles.Add((id, path, junctions));
+                _graphFiles.Add((id, path, snapshot.Junctions));
                 changed = !problems.SequenceEqual(_describeProblems);
                 _describeProblems = problems;
                 _graphLink = link;

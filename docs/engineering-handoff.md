@@ -541,18 +541,20 @@ follow-ups.
     - Not verified: real third-party plugins with an event output; Windows and Linux (not run or measured there for
       this change);
       real device callbacks and heavy-DSP plugins (timing measured with reference plugins in worker processes, macOS).
-22. **Junction note telemetry ([#197](https://github.com/djflan/Bluestone/issues/197)), deferred or not verified:**
+22. **Junction note telemetry ([#197](https://github.com/djflan/Bluestone/issues/197)), known limitations and unverified behavior:**
     - Lamps show sampled held-note state, not a separate activity pulse. Notes that begin and end between
       observations can go unlit.
     - A junction fed by independent routes combines their held-note states; a channel-wide reset on one route
       does not clear the other routes' observations.
     - When a plugin stage or route source fails, Bluestone forgets the notes observed after it, including notes a
-      healthy downstream generator was holding; those show again with its next note. Telemetry does not track which
-      upstream note produced each downstream note.
+      healthy downstream generator was holding; those show again with its next note. Opaque plugins that transform,
+      reorder, or delay same-key events can also make source-generation attribution ambiguous; telemetry reports
+      observed output notes but cannot identify which upstream note produced each downstream note.
     - Right after a graph change or an audio restart, a lamp can show a stale state for up to one status interval
       (about 250 ms at most) before the new observations replace it.
-    - While audio is off, the engine sends a junction status about 30 times a second even when no note is held, and
-      `EngineAudio.Rebuild` applies route junctions while holding its gate. Neither affects real-time paths.
+    - While audio is off, the engine sends a junction status about 30 times a second even when no note is held. The
+      no-device `EngineAudio.Rebuild` path applies route junctions while holding its control gate; neither affects
+      real-time paths.
     - The engine protocol caps watched junctions and per-route observation points at 512 each. Junctions beyond
       those limits do not receive engine note telemetry; MIDI routing itself is unaffected.
     - The real desktop workflow with Melody Sauce 3, Arpeggiator, SuperClassic, and RIVERSIDE was not exercised.

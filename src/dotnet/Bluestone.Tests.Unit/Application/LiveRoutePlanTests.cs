@@ -209,6 +209,75 @@ public sealed class LiveRoutePlanTests
         Assert.Contains(new LiveJunction(shared.Id.Value, 0), plan.Junctions);
     }
 
+    [Fact]
+    public void LayeredDiamonds_KeepLiveRouteExpansionBounded()
+    {
+        const int layers = 14;
+        var track = Track.Create("Keys");
+        var project = Project.CreateNew() with { Sequence = Sequence.CreateEmpty(Bluestone.Domain.Time.Ppqn.Default).WithTrack(track) };
+        project = project.WithChain(DeviceChain.Create(ChainOwner.ForTrack(track.Id)));
+        var sources = new[] { SignalNode.Track(track.Id) };
+        for (var layer = 0; layer < layers; layer++)
+        {
+            var left = DeviceChain.Create(ChainOwner.Rack, $"Left {layer}") with { Devices = [BuiltInDevices.CreateTranspose(layer + 1)] };
+            var right = DeviceChain.Create(ChainOwner.Rack, $"Right {layer}") with { Devices = [BuiltInDevices.CreateTranspose(-(layer + 1))] };
+            project = project.WithChain(left).WithChain(right);
+            var connections = new List<SignalConnection>();
+            foreach (var source in sources)
+            {
+                connections.Add(SignalConnection.Create(SignalKind.Events, source, SignalNode.Rack(left.Id)));
+                connections.Add(SignalConnection.Create(SignalKind.Events, source, SignalNode.Rack(right.Id)));
+            }
+
+            project = project with { Connections = [.. project.Connections, .. connections] };
+            sources = [SignalNode.Rack(left.Id), SignalNode.Rack(right.Id)];
+        }
+
+        var instrument = ExternalInstrument.Create("Hardware", new EndpointReference("loopback", "hw", "Hardware"));
+        project = project with
+        {
+            Instruments = [instrument],
+            Connections =
+            [
+                .. project.Connections,
+                .. sources.Select(source => SignalConnection.Create(SignalKind.Events, source, SignalNode.ExternalPart(instrument.Id))),
+            ],
+        };
+
+        var plans = LiveRoutePlan.FindAll(project, track.Id, Catalog, (_, _) => Hardware);
+
+        Assert.Equal(2, plans.Length);
+    }
+
+    [Fact]
+    public void RepeatedOwnerCycleWithAnotherConnectionSet_DoesNotKeepExpandingRoutes()
+    {
+        var track = Track.Create("Track A");
+        var transpose = BuiltInDevices.CreateTranspose(12);
+        var rack = DeviceChain.Create(ChainOwner.Rack, "Rack B");
+        var project = Project.CreateNew() with { Sequence = Sequence.CreateEmpty(Bluestone.Domain.Time.Ppqn.Default).WithTrack(track) };
+        project = project.WithChain(DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [transpose] }).WithChain(rack) with
+        {
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Events, SignalNode.Track(track.Id), SignalNode.Rack(rack.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Rack(rack.Id), SignalNode.Track(track.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Device(transpose.Id), SignalNode.Rack(rack.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.ChainInput(rack.Id), SignalNode.Track(track.Id))
+                    with { Mapping = ChannelMapping.ForceTo(MidiChannel.FromNumber(2)) },
+            ],
+        };
+        var cycleConnections = SignalRoutingValidator.Errors(SignalRoutingValidator.Validate(project, Catalog.Lookup))
+            .SelectMany(issue => issue.Connections)
+            .ToHashSet();
+
+        Assert.Contains(project.Connections[0].Id, cycleConnections);
+        Assert.Contains(project.Connections[1].Id, cycleConnections);
+        Assert.DoesNotContain(project.Connections[2].Id, cycleConnections);
+        Assert.DoesNotContain(project.Connections[3].Id, cycleConnections);
+        Assert.Single(LiveRoutePlan.FindAll(project, track.Id, Catalog, (_, _) => null));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

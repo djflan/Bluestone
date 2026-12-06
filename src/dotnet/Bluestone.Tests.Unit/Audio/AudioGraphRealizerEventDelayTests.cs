@@ -1,4 +1,5 @@
 using Bluestone.Audio;
+using Bluestone.Audio.Plugins;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Protocol.Exchange;
@@ -89,13 +90,47 @@ public sealed class AudioGraphRealizerEventDelayTests
         var active = Description(connected: true);
         realizer.Realize(active);
         var sourceNode = realizer.PluginNodes[sourceKey];
+        var listener = new RecordingListener();
+        sourceNode.EventOutput.Add(listener);
         var context = new AudioRenderContext(Block, Rate, false, 0, false);
         sourceNode.EventOutput.Publish(context, [PluginEvent.NoteOn(0, 0, 69, 100)]);
-        sourceNode.EventOutput.Publish(context, []);
+        sourceNode.EventOutput.Publish(context, [PluginEvent.NoteOff(0, 0, 69)]);
         Assert.True(sourceNode.EventOutput.NotesHeld);
 
         realizer.Realize(Description(connected: false));
         realizer.Realize(active);
+        sourceNode.EventOutput.Publish(context, []);
+
+        Assert.False(sourceNode.EventOutput.NotesHeld);
+        Assert.Contains(listener.Events, e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 69);
+    }
+
+    [Fact]
+    public void ReactivatingAPluginWithoutSoftwareEventEdges_ClearsItsOldHeldNotes()
+    {
+        var sourceKey = Guid.NewGuid();
+        AudioGraphDescription Description(bool active)
+        {
+            var builder = new AudioGraphDescriptionBuilder();
+            if (active)
+            {
+                var source = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, sourceKey, "Generator"));
+                builder.ConnectToMaster(source);
+            }
+
+            return builder.Build(0, [sourceKey]);
+        }
+
+        var processor = new SilentProcessor();
+        using var realizer = new AudioGraphRealizer(Rate, Block, _ => processor);
+        realizer.Realize(Description(active: true));
+        var sourceNode = realizer.PluginNodes[sourceKey];
+        var context = new AudioRenderContext(Block, Rate, false, 0, false);
+        sourceNode.EventOutput.Publish(context, [PluginEvent.NoteOn(0, 0, 69, 100)]);
+        Assert.True(sourceNode.EventOutput.NotesHeld);
+
+        realizer.Realize(Description(active: false));
+        realizer.Realize(Description(active: true));
         sourceNode.EventOutput.Publish(context, []);
 
         Assert.False(sourceNode.EventOutput.NotesHeld);
@@ -133,5 +168,12 @@ public sealed class AudioGraphRealizerEventDelayTests
         }
 
         public bool QueueParameterChange(uint parameterId, double normalizedValue, int sampleOffset) => true;
+    }
+
+    private sealed class RecordingListener : IPluginEventListener
+    {
+        public List<PluginEvent> Events { get; } = [];
+
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) => Events.AddRange(events.ToArray());
     }
 }

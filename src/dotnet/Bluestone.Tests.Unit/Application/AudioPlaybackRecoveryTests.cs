@@ -105,17 +105,32 @@ public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
         var track = Track.Create("Keys");
         var identity = new PluginIdentity("clap", "test", "snapshot-instrument", "Instrument", "Test", PluginKind.Instrument, "1");
         var definition = PluginDeviceHost.DefinitionOf(identity);
-        var devices = DeviceCatalog.BuiltIn.With(definition);
+        var stageDefinition = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.snapshot-effect"),
+            Name = "Snapshot effect",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Events,
+            Handles = EventClass.Notes,
+        };
+        var devices = DeviceCatalog.BuiltIn.With(definition).With(stageDefinition);
         _playback.UseDevices(devices);
         _session.Execute(ProjectCommands.AddTrack(track));
         var instrument = DeviceInstance.Create(definition.ToReference());
+        var stage = DeviceInstance.Create(stageDefinition.ToReference());
         var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
         _session.Execute(DeviceCommands.InsertDevice(track.Id, instrument, devices.Lookup));
+        _session.Execute(DeviceCommands.InsertDevice(track.Id, stage, devices.Lookup));
         _session.Execute(DeviceCommands.InsertDevice(track.Id, bypass, devices.Lookup));
         await _playback.RefreshAsync(TestContext.Current.CancellationToken);
         var expectedNoteSources = ProjectAudioGraph.TransparentNoteSources(_session.Project, devices);
         Assert.Contains(bypass.Id.Value, expectedNoteSources.Keys);
+        Assert.DoesNotContain(stage.Id.Value, expectedNoteSources.Keys);
 
+        // A graph rebuild must pair the prepared signal graph with the project and catalog it was prepared from.
+        _playback.UseDevices(DeviceCatalog.BuiltIn);
+        _session.New();
         _backend.Devices.Add(Device("built-in", "Speakers", 48_000, isDefault: true));
         var changedProjectDuringBuild = false;
         using var audio = new AudioPlayback(
@@ -143,6 +158,7 @@ public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
 
         Assert.Empty(ProjectAudioGraph.TransparentNoteSources(_session.Project, devices));
         Assert.Equal(expectedNoteSources, noteSources);
+        Assert.DoesNotContain(stage.Id.Value, noteSources.Keys);
     }
 
     public async ValueTask DisposeAsync()

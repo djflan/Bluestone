@@ -56,6 +56,83 @@ public sealed class LiveNoteTelemetryTests
     }
 
     [Fact]
+    public void PluginProvenance_DoesNotLetSaturatedRetiredDebtConsumeARecoveredRelease()
+    {
+        var provenance = new LiveNoteProvenance();
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOn(0, 0, 60, 100), 0)]);
+        for (var index = 0; index < 600; index++)
+        {
+            provenance.Annotate(LiveEvent.NoteOn(0, 0, 60, 100));
+        }
+
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOn(1, 0, 60, 100), 1)]);
+        for (var index = 0; index < 255; index++)
+        {
+            provenance.Annotate(LiveEvent.NoteOff(1, 0, 60) with { IsRetiredRelease = true });
+        }
+
+        provenance.Annotate(LiveEvent.NoteOn(1, 0, 60, 100));
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOff(2, 0, 60), 1)]);
+
+        var release = provenance.Annotate(LiveEvent.NoteOff(2, 0, 60));
+
+        Assert.False(release.IsRetiredRelease);
+
+        static LiveEvent Versioned(LiveEvent e, long version) => e with { SourceVersion = version, HasSourceVersion = true };
+    }
+
+    [Fact]
+    public void PluginProvenance_RecognizesVelocityZeroNoteOnAsRetiredRelease()
+    {
+        var provenance = new LiveNoteProvenance();
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOn(0, 0, 60, 100), 0)]);
+        provenance.Annotate(LiveEvent.NoteOn(0, 0, 60, 100));
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOn(1, 0, 60, 100), 1)]);
+
+        var release = provenance.Annotate(new LiveEvent(1, LiveEventKind.NoteOn, 0, 60, 0));
+
+        Assert.True(release.IsRetiredRelease);
+
+        static LiveEvent Versioned(LiveEvent e, long version) => e with { SourceVersion = version, HasSourceVersion = true };
+    }
+
+    [Fact]
+    public void PluginProvenance_PreservesExplicitRetiredInputRelease()
+    {
+        var provenance = new LiveNoteProvenance();
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOn(0, 0, 60, 100), 0)]);
+        provenance.Annotate(LiveEvent.NoteOn(0, 0, 60, 100));
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOn(1, 0, 60, 100), 1)]);
+        provenance.Annotate(LiveEvent.NoteOn(1, 0, 60, 100));
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOff(2, 0, 60) with { IsRetiredRelease = true }, 1)]);
+
+        var release = provenance.Annotate(LiveEvent.NoteOff(2, 0, 60));
+
+        Assert.True(release.IsRetiredRelease);
+
+        static LiveEvent Versioned(LiveEvent e, long version) => e with { SourceVersion = version, HasSourceVersion = true };
+    }
+
+    [Fact]
+    public void PluginProvenance_NewNoteInSameInputBlockClearsRetiredReleaseMarker()
+    {
+        var provenance = new LiveNoteProvenance();
+        provenance.ObserveInput([Versioned(LiveEvent.NoteOn(0, 0, 60, 100), 0)]);
+        provenance.Annotate(LiveEvent.NoteOn(0, 0, 60, 100));
+        provenance.ObserveInput([
+            Versioned(LiveEvent.NoteOff(1, 0, 60) with { IsRetiredRelease = true }, 0),
+            Versioned(LiveEvent.NoteOn(1, 0, 60, 100), 1),
+        ]);
+        provenance.Annotate(LiveEvent.NoteOn(1, 0, 60, 100));
+
+        var release = provenance.Annotate(LiveEvent.NoteOff(1, 0, 60));
+
+        Assert.False(release.IsRetiredRelease);
+
+        static LiveEvent Versioned(LiveEvent e, long version) => e with { SourceVersion = version, HasSourceVersion = true };
+    }
+
+    [Fact]
     public void RetiredReleaseForAnUnseenNote_StillEndsARecoveredSameKeyArpeggiatorInput()
     {
         var arpeggiator = new LiveArpeggiatorProcessor(new Ppqn(480));

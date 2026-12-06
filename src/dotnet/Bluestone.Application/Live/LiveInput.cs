@@ -98,6 +98,7 @@ public sealed class LiveInput : IDisposable
     private TrackId? _monitored;
     private DeviceId? _monitoredInstrument;
     private ImmutableHashSet<DeviceId> _monitoredInstruments = [];
+    private long _junctionSnapshotVersion;
     private long _lastSoftwareInput;
     private Thread? _thread;
     private volatile bool _running;
@@ -115,7 +116,9 @@ public sealed class LiveInput : IDisposable
     {
         lock (_gate)
         {
+            var version = ++_junctionSnapshotVersion;
             return new LiveJunctionSnapshot(
+                version,
                 [.. _runners.Values.Concat(_sources.Values)
                     .SelectMany(runners => runners)
                     .Distinct()
@@ -130,12 +133,12 @@ public sealed class LiveInput : IDisposable
         {
             foreach (var (runner, junctions) in snapshot.Routes)
             {
-                if (!IsCurrent(runner) || !runner.Plan.Junctions.SequenceEqual(junctions))
+                if (!IsCurrent(runner))
                 {
                     continue;
                 }
 
-                if (runner.ApplyJunctions(junctions) && runner.IsRemote && runner.RemoteRoute >= 0)
+                if (runner.ApplyJunctions(junctions, snapshot.Version) && runner.IsRemote && runner.RemoteRoute >= 0)
                 {
                     _remote!.UpdateJunctions(runner.RemoteRoute, junctions);
                 }
@@ -742,7 +745,9 @@ public sealed class LiveInput : IDisposable
             var junctionsChanged = !existing.Plan.Junctions.SequenceEqual(candidate.Plan.Junctions);
             if (junctionsChanged)
             {
-                existing.RefreshJunctions(candidate.Plan, applyObservations: !_coordinateJunctionUpdates);
+                var applyObservations = !_coordinateJunctionUpdates;
+                var version = applyObservations ? ++_junctionSnapshotVersion : 0;
+                existing.RefreshJunctions(candidate.Plan, applyObservations, version);
                 if (!_coordinateJunctionUpdates && existing.IsRemote && existing.RemoteRoute >= 0)
                 {
                     _remote!.UpdateJunctions(existing.RemoteRoute, candidate.Plan.Junctions);
@@ -879,4 +884,6 @@ public sealed class LiveInput : IDisposable
         _project?.Sequence.TempoMap is { } tempo ? tempo.TempoAt(new Tick(Math.Max(0, _engine.Position.Value))).BeatsPerMinute : 120;
 }
 
-internal sealed record LiveJunctionSnapshot(ImmutableArray<(LiveRunner Runner, ImmutableArray<LiveJunction> Junctions)> Routes);
+internal sealed record LiveJunctionSnapshot(
+    long Version,
+    ImmutableArray<(LiveRunner Runner, ImmutableArray<LiveJunction> Junctions)> Routes);

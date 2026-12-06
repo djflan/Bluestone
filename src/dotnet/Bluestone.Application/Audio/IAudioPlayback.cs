@@ -113,8 +113,9 @@ public interface IAudioPlayback : IDisposable
     void SetMixerMeterSettings(MixerMeterSettings settings);
 
     /// <summary>
-    /// A chain junction's audio and runtime notes (ADR 0037): chain ID for its input, device ID after it. Null when audio
-    /// is off or the junction is not watched. Note-only junctions report notes with silent audio levels. Allocates nothing.
+    /// A chain junction's audio and runtime notes (ADR 0037): chain ID for its input, device ID after it. Null when the
+    /// junction is not watched or has neither an audio meter nor held runtime notes. Note-only readings have silent audio
+    /// levels. Allocates nothing.
     /// </summary>
     MeterReading? JunctionMeterOf(Guid junction);
 

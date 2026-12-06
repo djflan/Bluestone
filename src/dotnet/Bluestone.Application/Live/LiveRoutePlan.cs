@@ -140,16 +140,16 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         var plans = new List<LiveRoutePlan>();
         var played = new HashSet<DeviceId>();
         var queue = new Queue<(SignalNode Node, RoutePath Path, int From)>();
-        var paths = new Dictionary<SignalNode, List<RoutePath>>
+        var paths = new Dictionary<SignalNode, RoutePath>
         {
-            [start] = [new RoutePath([], [])],
+            [start] = new RoutePath([], []),
         };
 
         // Only connections routing validation accepts, as the signal graph follows them (SignalGraph).
         var rejected = SignalRoutingValidator.Errors(SignalRoutingValidator.Validate(project, devices.Lookup))
             .SelectMany(issue => issue.Connections)
             .ToHashSet();
-        queue.Enqueue((start, paths[start][0], startJunction));
+        queue.Enqueue((start, paths[start], startJunction));
         while (queue.Count > 0)
         {
             var (node, path, first) = queue.Dequeue();
@@ -263,39 +263,30 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         {
             if (!paths.TryGetValue(destination, out var known))
             {
-                paths[destination] = [next];
+                paths[destination] = next;
                 queue.Enqueue((destination, next, 0));
                 return;
             }
 
-            for (var index = 0; index < known.Count; index++)
+            if (!known.Stages.SequenceEqual(next.Stages))
             {
-                var existing = known[index];
-                if (!existing.Stages.SequenceEqual(next.Stages))
-                {
-                    continue;
-                }
-
-                var merged = existing;
-                foreach (var junction in next.Junctions)
-                {
-                    if (!merged.Junctions.Contains(junction))
-                    {
-                        merged = merged with { Junctions = merged.Junctions.Add(junction) };
-                    }
-                }
-
-                if (merged.Junctions.Length != existing.Junctions.Length)
-                {
-                    known[index] = merged;
-                    queue.Enqueue((destination, merged, 0));
-                }
-
                 return;
             }
 
-            known.Add(next);
-            queue.Enqueue((destination, next, 0));
+            var merged = known;
+            foreach (var junction in next.Junctions)
+            {
+                if (!merged.Junctions.Contains(junction))
+                {
+                    merged = merged with { Junctions = merged.Junctions.Add(junction) };
+                }
+            }
+
+            if (merged.Junctions.Length != known.Junctions.Length)
+            {
+                paths[destination] = merged;
+                queue.Enqueue((destination, merged, 0));
+            }
         }
     }
 

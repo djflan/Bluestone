@@ -60,6 +60,7 @@ public sealed class PlaybackController : IAsyncDisposable
     // engine being lost, so the latest transport command always wins.
     private readonly Lock _startGate = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Lock _graphSnapshotGate = new();
     private readonly Dictionary<EndpointId, IMidiOutput> _open = [];
 
     // _open as of the last refresh, for thru and audition, which run outside the refresh gate.
@@ -171,6 +172,14 @@ public sealed class PlaybackController : IAsyncDisposable
     /// <summary>The routing as last prepared, including the evaluated signal graph.</summary>
     public PreparedRouting? Routing { get; private set; }
 
+    internal (PreparedRouting? Routing, LiveJunctionSnapshot Junctions) CaptureAudioGraphSnapshot()
+    {
+        lock (_graphSnapshotGate)
+        {
+            return (Routing, Live.CaptureJunctions());
+        }
+    }
+
     /// <summary>Problems opening outputs during the last refresh.</summary>
     public ImmutableArray<string> OutputProblems { get; private set; } = [];
 
@@ -207,7 +216,6 @@ public sealed class PlaybackController : IAsyncDisposable
             var prepared = !NeedsRendering(project, devices)
                 ? PlaybackRouting.Prepare(project, devices, profiles, endpoints)
                 : await Task.Run(() => PlaybackRouting.Prepare(project, devices, profiles, endpoints), cancellationToken).ConfigureAwait(false);
-            Routing = prepared;
             var problems = ImmutableArray.CreateBuilder<string>();
 
             var slots = prepared.Slots;
@@ -231,7 +239,11 @@ public sealed class PlaybackController : IAsyncDisposable
 
             Volatile.Write(ref _published, _open.ToImmutableDictionary());
             var instruments = prepared.Instruments;
-            Live.Update(project, devices, (id, port) => instruments.FirstOrDefault(i => i.Instrument.Id == id)?.FindPort(port) is { Endpoint.IsUsable: true } usable ? usable.Endpoint.Endpoint : null, Volatile.Read(ref _published));
+            lock (_graphSnapshotGate)
+            {
+                Live.Update(project, devices, (id, port) => instruments.FirstOrDefault(i => i.Instrument.Id == id)?.FindPort(port) is { Endpoint.IsUsable: true } usable ? usable.Endpoint.Endpoint : null, Volatile.Read(ref _published));
+                Routing = prepared;
+            }
             ApplyMetronome();
             ApplyThru();
             InputProblems = await Recorder.SetInputsAsync(OpenInputAsync, WantedInputs(), cancellationToken).ConfigureAwait(false);
