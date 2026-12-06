@@ -53,6 +53,7 @@ internal static class EngineHost
                 InstrumentsChanged = midi.UseInstruments,
                 PostLive = midi.PostLive,
                 JunctionNotes = midi.HasJunctionNotes,
+                StreamClosed = midi.AudioStreamClosed,
             };
 
             // Once per engine process, before Ready and before anything can play: compact the start-up leftovers so the

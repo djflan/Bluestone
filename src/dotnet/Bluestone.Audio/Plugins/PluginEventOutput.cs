@@ -25,6 +25,7 @@ public sealed class PluginEventOutput
     private AudioRenderContext _heldContext;
     private int _delayBlocks;
     private readonly int[] _notes = new int[16 * 128];
+    private readonly int[] _staleNotes = new int[16 * 128];
     private long _noteCount;
     private int _notesHeld;
     private long _publishedAt;
@@ -122,11 +123,16 @@ public sealed class PluginEventOutput
         events[.._heldCount].CopyTo(_held);
     }
 
-    // The render thread declares failure independently of the bounded release ledger: telemetry must not retain
-    // counts beyond that ledger's saturation limit. Queued events and owed releases are still delivered unchanged.
+    // The render thread declares failure independently of the bounded release ledger. Keep the failed generation's
+    // release debt separate so those delayed note-offs cannot decrement notes from a recovered generation.
     internal void MarkUnavailable()
     {
-        Array.Clear(_notes);
+        for (var slot = 0; slot < _notes.Length; slot++)
+        {
+            _staleNotes[slot] = (int)Math.Min(int.MaxValue, (long)_staleNotes[slot] + _notes[slot]);
+            _notes[slot] = 0;
+        }
+
         _noteCount = 0;
         Volatile.Write(ref _notesHeld, 0);
         Volatile.Write(ref _available, 0);
@@ -147,10 +153,17 @@ public sealed class PluginEventOutput
                 _notes[slot]++;
                 _noteCount++;
             }
-            else if ((e.Kind == PluginEventKind.NoteOff || (e.Kind == PluginEventKind.NoteOn && e.Data2 == 0)) && _notes[slot] > 0)
+            else if (e.Kind == PluginEventKind.NoteOff || e.Kind == PluginEventKind.NoteOn && e.Data2 == 0)
             {
-                _notes[slot]--;
-                _noteCount--;
+                if (_staleNotes[slot] > 0)
+                {
+                    _staleNotes[slot]--;
+                }
+                else if (_notes[slot] > 0)
+                {
+                    _notes[slot]--;
+                    _noteCount--;
+                }
             }
             else if (e.Kind == PluginEventKind.ControlChange && e.Data1 is 120 or 123)
             {
@@ -159,6 +172,7 @@ public sealed class PluginEventOutput
                 {
                     _noteCount -= _notes[key];
                     _notes[key] = 0;
+                    _staleNotes[key] = 0;
                 }
             }
         }

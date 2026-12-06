@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
@@ -51,6 +52,7 @@ internal sealed class LiveRunner : ILiveEventSource
     private static readonly TimeSpan SilentSource = TimeSpan.FromMilliseconds(250);
     private readonly ConcurrentQueue<(LiveEvent Event, TimeSpan Timestamp)> _queue = new();
     private readonly LiveChain _chain;
+    private ImmutableArray<LiveJunction> _appliedJunctions;
     private readonly LiveEventBuffer _input = new(Capacity);
     private readonly LiveEventBuffer _output = new(Capacity);
     private readonly LiveEventBuffer _releases = new(Capacity);
@@ -98,6 +100,7 @@ internal sealed class LiveRunner : ILiveEventSource
 
         _systemExclusive = systemExclusive ?? new LiveSystemExclusiveStore();
         _chain = chain;
+        _appliedJunctions = plan.Junctions;
         _ppqn = ppqn;
         _external = external;
         _engine = engine;
@@ -111,19 +114,35 @@ internal sealed class LiveRunner : ILiveEventSource
 
     public LiveNoteTelemetry Notes => _chain.Notes;
 
-    internal void RefreshJunctions(LiveRoutePlan plan)
+    internal void RefreshJunctions(LiveRoutePlan plan, bool applyObservations)
     {
         if (!Plan.IsSameAs(plan))
         {
             throw new ArgumentException("Only a route with the same execution may refresh its observation points.", nameof(plan));
         }
 
-        if (!IsRemote)
+        Volatile.Write(ref _plan, plan);
+        if (applyObservations)
         {
-            _chain.Notes.SetJunctions(plan.Junctions);
+            ApplyJunctions(plan.Junctions);
         }
 
-        Volatile.Write(ref _plan, plan);
+    }
+
+    internal bool ApplyJunctions(ImmutableArray<LiveJunction> junctions)
+    {
+        if (_appliedJunctions.SequenceEqual(junctions))
+        {
+            return false;
+        }
+
+        if (!IsRemote)
+        {
+            _chain.Notes.SetJunctions(junctions);
+        }
+
+        _appliedJunctions = junctions;
+        return true;
     }
 
     /// <summary>The instrument's node when the route ends at a plugin instrument that the audio engine plays.</summary>
@@ -432,12 +451,13 @@ internal sealed class LiveRunner : ILiveEventSource
             }
         }
 
-        _output.Clear();
-        _chain.Process(block, _input.Events, _output);
         if (SourceNode?.EventOutput.IsAvailable == false)
         {
-            _chain.Notes.Clear();
+            _chain.ClearObservationsAtStage(0);
         }
+
+        _output.Clear();
+        _chain.Process(block, _input.Events, _output);
 
         return Emit(block, events, count);
     }
@@ -559,12 +579,13 @@ internal sealed class LiveRunner : ILiveEventSource
             }
         }
 
-        _output.Clear();
-        _chain.Process(block, _input.Events, _output);
         if (SourceNode?.EventOutput.IsAvailable == false)
         {
-            _chain.Notes.Clear();
+            _chain.ClearObservationsAtStage(0);
         }
+
+        _output.Clear();
+        _chain.Process(block, _input.Events, _output);
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.

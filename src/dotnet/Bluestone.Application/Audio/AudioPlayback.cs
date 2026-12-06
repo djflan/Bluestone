@@ -93,6 +93,7 @@ public sealed class AudioPlayback : IAudioPlayback
         _prepareFormat = prepareFormat;
         _checkInterval = checkInterval ?? DefaultCheckInterval;
         _clock = clock ?? SystemMonotonicClock.Instance;
+        _playback.Live.CoordinateJunctionUpdatesWithGraph();
         _playback.Refreshed += (_, _) => _ = Task.Run(Rebuild);
         _playback.Live.MonitoredInstrumentChanged += (_, _) =>
         {
@@ -356,12 +357,15 @@ public sealed class AudioPlayback : IAudioPlayback
         {
             if (_engine is not { } engine || _graph is not { } graph)
             {
+                _playback.Live.ApplyJunctions(_playback.Live.CaptureJunctions());
                 return;
             }
 
+            var junctions = _playback.Live.CaptureJunctions();
             if (_playback.Routing is not { } routing)
             {
                 engine.Publish(AudioGraph.Silent(engine.BlockFrames));
+                _playback.Live.ApplyJunctions(junctions);
                 return;
             }
 
@@ -372,6 +376,7 @@ public sealed class AudioPlayback : IAudioPlayback
             // Live routes bind to the new graph's nodes before it renders, so its first block already plays them.
             _playback.Live.UseInstruments(graph.PluginNodes, node => result.Graph.DelayToMasterOf(node) ?? 0);
             engine.Publish(result.Graph);
+            _playback.Live.ApplyJunctions(junctions);
             var changed = !result.Problems.SequenceEqual(GraphProblems);
             GraphProblems = result.Problems;
             if (changed)

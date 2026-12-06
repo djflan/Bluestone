@@ -169,6 +169,38 @@ public sealed class PluginNodeEventOutputTests
     }
 
     [Fact]
+    public void ReleasesFromAFailedGeneration_DoNotClearARecoveredSameKeyNote()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+
+        for (var block = 0; block < 3; block++)
+        {
+            processor.Next = Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60).ToArray();
+            Render(node, block * Block);
+        }
+
+        Assert.True(node.NotesHeld);
+
+        processor.Fail = true;
+        Render(node, 3 * Block);
+        Assert.False(node.NotesHeld);
+
+        processor.Fail = false;
+        processor.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        Render(node, 4 * Block);
+        Assert.True(node.NotesHeld);
+
+        // The remaining old note-offs are delivered after recovery, but cannot end the new note.
+        Render(node, 5 * Block);
+        Assert.True(node.NotesHeld);
+
+        processor.Next = [PluginEvent.NoteOff(0, 0, 60)];
+        Render(node, 6 * Block);
+        Assert.False(node.NotesHeld);
+    }
+
+    [Fact]
     public void ARemovedListener_HearsNothingMore()
     {
         var processor = new EmittingProcessor();
