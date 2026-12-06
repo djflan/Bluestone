@@ -274,6 +274,31 @@ public sealed class LiveRoutePlanTests
     }
 
     [Fact]
+    public void FromARunTimeSource_ThroughATrackWithoutAChain_ObservesTheBareTrackInput()
+    {
+        var sourceTrack = Track.Create("Source");
+        var bareTrack = Track.Create("Bare track");
+        var source = Of(Chords);
+        var instrument = ExternalInstrument.Create("Hardware", new EndpointReference("loopback", "hw", "Hardware"));
+        var sequence = Sequence.CreateEmpty(Bluestone.Domain.Time.Ppqn.Default)
+            .WithTrack(sourceTrack)
+            .WithTrack(bareTrack);
+        var project = Project.CreateNew() with { Sequence = sequence, Instruments = [instrument] };
+        project = project.WithChain(DeviceChain.Create(ChainOwner.ForTrack(sourceTrack.Id)) with { Devices = [source] }) with
+        {
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.Track(bareTrack.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Track(bareTrack.Id), SignalNode.ExternalPart(instrument.Id)),
+            ],
+        };
+
+        var plan = Assert.Single(LiveRoutePlan.FindFrom(project, source.Id, Catalog.With(Chords), (_, _) => Hardware));
+
+        Assert.Contains(new LiveJunction(bareTrack.Id.Value, plan.Junctions[^1].Stage), plan.Junctions);
+    }
+
+    [Fact]
     public void FromADeviceThatIsNotARunTimeSource_ThereAreNoRoutes()
     {
         var source = Of(Chords);

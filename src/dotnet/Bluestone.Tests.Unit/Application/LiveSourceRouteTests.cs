@@ -9,6 +9,7 @@ using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Protocol.Exchange;
 using Bluestone.Signal;
 using Bluestone.Signal.Live;
+using Bluestone.Tests.Unit.Playback;
 
 namespace Bluestone.Tests.Unit.Application;
 
@@ -112,6 +113,58 @@ public sealed class LiveSourceRouteTests
         rig.Play();
         Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
     }
+
+    [Fact]
+    public void ARecoveredSourceFailure_IsRememberedUntilTheExternalRoutePumps()
+    {
+        using var playback = new PlaybackFixture();
+        var output = playback.Outputs[0];
+        var sourceId = DeviceId.New();
+        var emitter = new Emitter();
+        var source = new PluginNode(emitter, "Source", Block);
+        var context = new LiveContext(
+            Project.CreateNew(),
+            DeviceCatalog.BuiltIn,
+            new Dictionary<EndpointId, IMidiOutput> { [output.Endpoint.Id] = output },
+            _ => null,
+            new Dictionary<DeviceId, PluginNode> { [sourceId] = source },
+            playback.Engine);
+        var plan = new LiveRoutePlan(default, [], LiveTargetKind.External, output.Endpoint, null, sourceId)
+        {
+            Junctions = [new LiveJunction(sourceId.Value, 0)],
+        };
+        var runner = LiveRunner.Create(plan, context, new LiveLatencyMeter());
+        source.EventOutput.Add(runner.SourceListener!);
+        var input = Rig.Silence();
+        var rendered = Rig.Silence();
+
+        for (var block = 0; block < 10; block++)
+        {
+            emitter.Next = [.. Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60)];
+            RenderSource(source, block, input, rendered);
+        }
+
+        runner.Pump(TimeSpan.FromSeconds(1), 120);
+        runner.Pump(TimeSpan.FromSeconds(1.01), 120);
+        Assert.True(runner.Notes.HasHeldNotes(sourceId.Value));
+
+        emitter.Fail = true;
+        RenderSource(source, 10, input, rendered);
+        emitter.Fail = false;
+        for (var block = 11; block < 15; block++)
+        {
+            emitter.Next = [];
+            RenderSource(source, block, input, rendered);
+        }
+
+        Assert.True(source.EventOutput.IsAvailable);
+        runner.Pump(TimeSpan.FromSeconds(2), 120);
+
+        Assert.False(runner.Notes.HasHeldNotes(sourceId.Value));
+    }
+
+    private static void RenderSource(PluginNode source, int block, StereoBuffer input, StereoBuffer output) =>
+        source.Render(new AudioRenderContext(Block, 48_000, false, block * Block, block == 0), input, output);
 
     [Fact]
     public void SampleOffsets_ArriveUnchanged_AtSlowTempo_AndAHighRate()
