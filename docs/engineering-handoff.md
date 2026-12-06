@@ -546,10 +546,13 @@ follow-ups.
       observations can go unlit.
     - A junction fed by independent routes combines their held-note states; a channel-wide reset on one route
       does not clear the other routes' observations.
-    - When a plugin stage or route source fails, Bluestone forgets the notes observed after it, including notes a
-      healthy downstream generator was holding; those show again with its next note. Opaque plugins that transform,
-      reorder, or delay same-key events can also make source-generation attribution ambiguous; telemetry reports
-      observed output notes but cannot identify which upstream note produced each downstream note.
+    - Plugin failure/recovery can temporarily desynchronize downstream observations across generations. If the source
+      fails without releases, autonomous notes from a healthy downstream generator may remain dark until a later
+      versioned input refreshes provenance. In a mixed-generation output block, an old note-on may be attributed to the
+      recovered generation and a later note-off may fail to clear its lamp. These are indicator-only stale/missed states;
+      MIDI delivery is unchanged. Opaque plugins that transform, reorder, or delay same-key events can also make
+      source-generation attribution ambiguous; telemetry reports observed output notes but cannot identify which
+      upstream note produced each downstream note.
     - An unsunk built-in transformed tail can be observed without a MIDI destination; an unsunk plugin MIDI effect is
       not instantiated or run solely for telemetry. It is observed when an active playable route executes it.
     - An engine route used only for observation reports at most its first 64 stages. This does not truncate playable
