@@ -43,8 +43,12 @@ public sealed class EnginePluginEventOutputTests
         var arp = BuiltInDevices.CreateArpeggiator(rate: 2);
         await using var rig = await Rig.StartAsync(host, between: arp);
         var synth = rig.Session.Project.ChainOf(rig.Lead)!.Devices[^1].Id.Value;
-        await rig.Audio.RenderForTestAsync(rig.File(), 18 * Block, Block, Ct,
+        await rig.Audio.RenderForTestAsync(rig.File(), 8 * Block, Block, Ct,
             [new TestNote(rig.Lead.Value, KeyFrame, 0, 0x90, 69, 127)]);
+        await WaitForNotesAsync(rig, () => rig.Audio.JunctionMeterOf(rig.Echo.Id.Value)?.NotesHeld == true
+                && rig.Audio.JunctionMeterOf(arp.Id.Value)?.NotesHeld == true
+                && rig.Audio.JunctionMeterOf(synth)?.NotesHeld == true,
+            "the arpeggiator's open gate at both downstream junctions");
         await WaitForNotesAsync(rig, () => rig.Audio.JunctionMeterOf(rig.Echo.Id.Value)?.NotesHeld == true
                 && rig.Audio.JunctionMeterOf(arp.Id.Value) is { NotesHeld: false }
                 && rig.Audio.JunctionMeterOf(synth) is { NotesHeld: false },

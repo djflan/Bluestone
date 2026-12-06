@@ -667,6 +667,12 @@ internal sealed class MidiEngine : IDisposable
 
         lock (_routes)
         {
+            if (_routeById.TryGetValue(spec.Route, out var current) && current.CanRefreshJunctions(spec, output))
+            {
+                current.RefreshJunctions(spec);
+                return;
+            }
+
             var route = EngineRoute.Create(spec, output, Playback, Meter, effect => Effect(effect, problems), out var unknown);
             if (_routeById.Remove(spec.Route, out var previous))
             {

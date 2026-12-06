@@ -582,7 +582,7 @@ public sealed class ProjectAudioGraphTests : IDisposable
         var input = graphs.JunctionMeterOf(chain.Id.Value)!;
         var afterTranspose = graphs.JunctionMeterOf(transpose.Id.Value)!;
         Assert.Equal(_tone.Take(Rate / 10).Max(), input.Read().PeakLeft, 3);
-        Assert.Equal(default, afterTranspose.Read());
+        Assert.Equal(new MeterReading(0, 0, 0, 0), afterTranspose.Read());
 
         graphs.WatchJunctions([transpose.Id.Value]);
         Assert.True(afterTranspose.IsWatched);

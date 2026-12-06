@@ -11,15 +11,23 @@ public readonly record struct LiveJunction(Guid Key, int Stage);
 /// </summary>
 public sealed class LiveNoteTelemetry
 {
-    private readonly LiveJunction[] _junctions;
+    private LiveJunction[] _junctions;
     private readonly Counter[] _counters;
     private long _observedAt;
 
-    public LiveNoteTelemetry(IEnumerable<LiveJunction> junctions)
+    internal LiveNoteTelemetry(int stageCount, IEnumerable<LiveJunction>? junctions)
     {
-        ArgumentNullException.ThrowIfNull(junctions);
-        _junctions = [.. junctions];
-        _counters = [.. _junctions.Select(_ => new Counter())];
+        _counters = new Counter[junctions is null ? 0 : stageCount + 1];
+        for (var stage = 0; stage < _counters.Length; stage++)
+        {
+            _counters[stage] = new Counter();
+        }
+
+        _junctions = [];
+        if (junctions is not null)
+        {
+            SetJunctions(junctions);
+        }
     }
 
     public bool HasHeldNotes(Guid key)
@@ -29,9 +37,9 @@ public sealed class LiveNoteTelemetry
             return false;
         }
 
-        for (var i = 0; i < _junctions.Length; i++)
+        foreach (var junction in Volatile.Read(ref _junctions))
         {
-            if (_junctions[i].Key == key && _counters[i].Held)
+            if (junction.Key == key && _counters[junction.Stage].Held)
             {
                 return true;
             }
@@ -57,6 +65,19 @@ public sealed class LiveNoteTelemetry
         }
     }
 
+    /// <summary>Replaces observation points without resetting the route's held-note counters. Control thread only.</summary>
+    public void SetJunctions(IEnumerable<LiveJunction> junctions)
+    {
+        ArgumentNullException.ThrowIfNull(junctions);
+        var next = junctions.ToArray();
+        if (next.Any(junction => junction.Stage < 0 || junction.Stage >= _counters.Length))
+        {
+            throw new ArgumentOutOfRangeException(nameof(junctions), "A junction must refer to a stage this route processes.");
+        }
+
+        Volatile.Write(ref _junctions, next);
+    }
+
     internal void Observe(int stage, ReadOnlySpan<LiveEvent> events)
     {
         if (stage == 0)
@@ -64,12 +85,9 @@ public sealed class LiveNoteTelemetry
             Volatile.Write(ref _observedAt, Stopwatch.GetTimestamp());
         }
 
-        for (var i = 0; i < _junctions.Length; i++)
+        if ((uint)stage < (uint)_counters.Length)
         {
-            if (_junctions[i].Stage == stage)
-            {
-                _counters[i].Track(events);
-            }
+            _counters[stage].Track(events);
         }
     }
 

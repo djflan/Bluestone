@@ -331,8 +331,25 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
         }
     }
 
-    public MeterReading? JunctionMeterOf(Guid junction) =>
-        IsRunning && Volatile.Read(ref _watchedJunctionSet).Contains(junction) && Volatile.Read(ref _meters).Junctions.TryGetValue(junction, out var reading) ? reading : null;
+    public MeterReading? JunctionMeterOf(Guid junction)
+    {
+        if (!Volatile.Read(ref _watchedJunctionSet).Contains(junction))
+        {
+            return null;
+        }
+
+        var running = IsRunning;
+        var localNotes = _playback.Live.HasJunctionNotes(junction);
+        if (Volatile.Read(ref _meters).Junctions.TryGetValue(junction, out var reading)
+            && (running || !reading.AudioAvailable))
+        {
+            return reading with { NotesHeld = reading.NotesHeld || localNotes };
+        }
+
+        return localNotes
+            ? new MeterReading(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true }
+            : null;
+    }
 
     /// <summary>Sends the set to the engine (at most <see cref="EngineLimits.MaxWatchedJunctions"/>), and again to an engine that restarts.</summary>
     public void WatchJunctions(IReadOnlyCollection<Guid> junctions)
@@ -342,17 +359,8 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
         {
             _watchedJunctions = [.. junctions.Distinct().Take(EngineLimits.MaxWatchedJunctions)];
             Volatile.Write(ref _watchedJunctionSet, _watchedJunctions.ToFrozenSet());
-            _link?.Send(Watching());
+            _link?.Send(new WatchJunctions(_watchedJunctions));
         }
-    }
-
-    private WatchJunctions Watching()
-    {
-        var sources = ProjectAudioGraph.TransparentNoteSources(_session.Project, _playback.Devices);
-        return new WatchJunctions(_watchedJunctions)
-        {
-            NoteSources = [.. _watchedJunctions.Where(sources.ContainsKey).Select(key => new JunctionNoteSource(key, sources[key]))],
-        };
     }
 
     /// <summary>
@@ -410,7 +418,6 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 _describeProblems = problems;
                 _graphLink = link;
                 link.Send(new LoadAudioGraph(id, path, rate, block));
-                link.Send(Watching());
             }
 
             if (changed)
@@ -490,7 +497,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
 
             if (!_watchedJunctions.IsEmpty)
             {
-                link.Send(Watching());
+                link.Send(new WatchJunctions(_watchedJunctions));
             }
 
             if (_wanted is { } wanted)
@@ -614,6 +621,11 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             {
                 // A graph is about to be described for this stream; until the engine applies it, audio is not ready.
                 ForgetAnsweredGraphs();
+                Volatile.Write(ref _meters, Meters.None);
+            }
+            else if (!open)
+            {
+                Volatile.Write(ref _meters, Meters.None);
             }
         }
 
@@ -718,7 +730,12 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     }
 
     private static MeterReading Reading(in MeterSpec meter) =>
-        new(meter.PeakLeft, meter.PeakRight, meter.RmsLeft, meter.RmsRight) { LastOverTimestamp = meter.LastOverTimestamp, NotesHeld = meter.NotesHeld };
+        new(meter.PeakLeft, meter.PeakRight, meter.RmsLeft, meter.RmsRight)
+        {
+            LastOverTimestamp = meter.LastOverTimestamp,
+            NotesHeld = meter.NotesHeld,
+            AudioAvailable = meter.AudioAvailable,
+        };
 
     private static MixerMeterReading MixerReading(in MeterSpec meter) =>
         new(

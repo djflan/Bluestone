@@ -40,6 +40,8 @@ namespace Bluestone.Application.Live;
 /// </remarks>
 internal sealed class LiveRunner : ILiveEventSource
 {
+    private LiveRoutePlan _plan;
+
     private const int Capacity = 512;
 
     // Input waiting for a block; more is dropped (and counted), so a route whose node is not rendered cannot grow without bound.
@@ -78,7 +80,7 @@ internal sealed class LiveRunner : ILiveEventSource
 
     private LiveRunner(LiveRoutePlan plan, LiveChain chain, Ppqn ppqn, IMidiOutput? external, IPlaybackTransport? engine, PluginNode? node, LiveLatencyMeter? latency, int fixedFrames, int sampleRate, PluginNode? source = null, LiveSystemExclusiveStore? systemExclusive = null)
     {
-        Plan = plan;
+        _plan = plan;
         SourceNode = source;
         if (source is not null)
         {
@@ -105,9 +107,24 @@ internal sealed class LiveRunner : ILiveEventSource
         _sampleRate = sampleRate;
     }
 
-    public LiveRoutePlan Plan { get; }
+    public LiveRoutePlan Plan => Volatile.Read(ref _plan);
 
     public LiveNoteTelemetry Notes => _chain.Notes;
+
+    internal void RefreshJunctions(LiveRoutePlan plan)
+    {
+        if (!Plan.IsSameAs(plan))
+        {
+            throw new ArgumentException("Only a route with the same execution may refresh its observation points.", nameof(plan));
+        }
+
+        if (!IsRemote)
+        {
+            _chain.Notes.SetJunctions(plan.Junctions);
+        }
+
+        Volatile.Write(ref _plan, plan);
+    }
 
     /// <summary>The instrument's node when the route ends at a plugin instrument that the audio engine plays.</summary>
     public PluginNode? Node { get; }

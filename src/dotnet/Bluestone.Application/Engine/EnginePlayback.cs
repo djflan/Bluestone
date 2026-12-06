@@ -505,6 +505,22 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         return remote.Id;
     }
 
+    void ILiveRemote.UpdateJunctions(int route, IReadOnlyList<LiveJunction> junctions)
+    {
+        lock (_gate)
+        {
+            if (!_remoteRoutes.TryGetValue(route, out var remote))
+            {
+                return;
+            }
+
+            remote.UpdateJunctions(junctions);
+            var spec = remote.Spec();
+            _routes[route] = spec;
+            _link?.Send(spec);
+        }
+    }
+
     void ILiveRemote.Remove(int route)
     {
         RemoteRoute? remote;
@@ -601,6 +617,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
     {
         private static readonly ImmutableArray<int> Silent = [.. Enumerable.Repeat(-1, RouteStageSpec.MapLength)];
         private readonly List<PluginInstance> _watched = [];
+        private LiveRoutePlan _plan = plan;
 
         public int Id { get; set; }
 
@@ -609,6 +626,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         // for it).
         public SetRoute Spec()
         {
+            var plan = Volatile.Read(ref _plan);
             var stages = new List<RouteStageSpec>();
             foreach (var stage in plan.Stages)
             {
@@ -639,11 +657,18 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
             var spec = plan.Target == LiveTargetKind.Software
                 ? new SetRoute(Id, plan.Track.Value, -1, ppqn.TicksPerQuarterNote, [.. stages], plan.Instrument!.Value.Value, plan.Source?.Value)
                 : new SetRoute(Id, plan.Track.Value, ((IEngineEndpoint)output!).Handle, ppqn.TicksPerQuarterNote, [.. stages], Source: plan.Source?.Value);
-            return spec with { Junctions = [.. plan.Junctions.Select(j => new RouteJunction(j.Key, j.Stage))] };
+            return spec with { Junctions = [.. plan.Junctions.Take(EngineLimits.MaxWatchedJunctions).Select(j => new RouteJunction(j.Key, j.Stage))] };
+        }
+
+        public void UpdateJunctions(IReadOnlyList<LiveJunction> junctions)
+        {
+            var current = Volatile.Read(ref _plan);
+            Volatile.Write(ref _plan, current with { Junctions = [.. junctions] });
         }
 
         public void Watch()
         {
+            var plan = Volatile.Read(ref _plan);
             foreach (var stage in plan.Stages)
             {
                 if (stage.Device is { } device && plugins(device.Id) is { } instance && !_watched.Contains(instance))

@@ -72,7 +72,6 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         && Target == other.Target
         && Endpoint?.Id == other.Endpoint?.Id
         && Instrument == other.Instrument
-        && Junctions.SequenceEqual(other.Junctions)
         && Stages.SequenceEqual(other.Stages);
 
     /// <summary>The first of <see cref="FindAll"/>: the nearest target, or <see cref="LiveTargetKind.None"/>.</summary>
@@ -181,7 +180,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                         // definition ends the note path (ADR 0037). A plugin that makes audio and events is played the
                         // same way and is never a stage, which would drive its one instance twice; its own output
                         // reaches what follows it only while it runs (ADR 0056), so the route ends there.
-                        if (definition.Produces.HasFlag(SignalKinds.Audio) && device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal) && played.Add(device.Id))
+                        if (definition.Produces.HasFlag(SignalKinds.Audio) && device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal))
                         {
                             var observed = before;
                             if (!definition.ProducesAudioAndEvents && (definition.PassesThrough & EventClass.Notes) != EventClass.None)
@@ -201,7 +200,15 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                                 }
                             }
 
-                            plans.Add(new LiveRoutePlan(track, before.Stages, LiveTargetKind.Software, null, device.Id, source) { Junctions = observed.Junctions });
+                            var plan = new LiveRoutePlan(track, before.Stages, LiveTargetKind.Software, null, device.Id, source) { Junctions = observed.Junctions };
+                            if (played.Add(device.Id))
+                            {
+                                AddOrMerge(plans, plan);
+                            }
+                            else
+                            {
+                                MergeObservations(plans, plan);
+                            }
                         }
 
                         if (definition.ProducesAudioAndEvents || (definition.PassesThrough & EventClass.Notes) == EventClass.None)
@@ -233,10 +240,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                     if (endpoints(destination.AsInstrument(), destination.Port) is { } endpoint)
                     {
                         var plan = new LiveRoutePlan(track, next.Stages, LiveTargetKind.External, endpoint, null, source) { Junctions = next.Junctions };
-                        if (!plans.Any(p => p.IsSameAs(plan)))
-                        {
-                            plans.Add(plan);
-                        }
+                        AddOrMerge(plans, plan);
                     }
                 }
                 else if (destination.Kind is SignalNodeKind.Track or SignalNodeKind.Rack && seen.Add(destination))
@@ -247,6 +251,43 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         }
 
         return plans;
+    }
+
+    private static void AddOrMerge(List<LiveRoutePlan> plans, LiveRoutePlan plan)
+    {
+        var index = plans.FindIndex(existing => existing.IsSameAs(plan));
+        if (index < 0)
+        {
+            plans.Add(plan);
+        }
+        else
+        {
+            MergeObservations(plans, index, plan);
+        }
+    }
+
+    private static void MergeObservations(List<LiveRoutePlan> plans, LiveRoutePlan plan)
+    {
+        var index = plans.FindIndex(existing => existing.IsSameAs(plan));
+        if (index >= 0)
+        {
+            MergeObservations(plans, index, plan);
+        }
+    }
+
+    private static void MergeObservations(List<LiveRoutePlan> plans, int index, LiveRoutePlan plan)
+    {
+        var existing = plans[index];
+        var junctions = existing.Junctions;
+        foreach (var junction in plan.Junctions)
+        {
+            if (!junctions.Contains(junction))
+            {
+                junctions = junctions.Add(junction);
+            }
+        }
+
+        plans[index] = existing with { Junctions = junctions };
     }
 
     private sealed record RoutePath(ImmutableArray<LiveRouteStage> Stages, ImmutableArray<LiveJunction> Junctions)

@@ -92,6 +92,8 @@ public readonly record struct MeterSpec(float PeakLeft, float PeakRight, float R
 {
     public bool NotesHeld { get; init; }
 
+    public bool AudioAvailable { get; init; } = true;
+
     /// <summary>The stable wire value of the mixer display mode (0–5); junction meters leave this at PeakRms.</summary>
     public byte DisplayMode { get; init; }
 
@@ -134,12 +136,12 @@ public readonly record struct AudioCounters(long Callbacks, long Xruns, long Dis
 /// </summary>
 public readonly record struct LiveLatencySpec(long Notes, long Average, long Min, long Max, long DeadlineMisses);
 
-/// <summary>Engine → Bluestone, about 30 times a second while a device is open: the meters and the stream's figures.</summary>
+/// <summary>Engine → Bluestone: meters and stream figures while a device is open, or watched MIDI junction state while it is off.</summary>
 public sealed record AudioStatus(MeterSpec Master, ImmutableArray<StripMeter> Strips, AudioCounters Counters, LiveLatencySpec Live = default) : EngineMessage
 {
     public override EngineMessageType Type => EngineMessageType.AudioStatus;
 
-    /// <summary>The watched chain junctions' meters (ADR 0037), by junction key, for those the playing graph has.</summary>
+    /// <summary>The watched chain junctions' audio and note state (ADR 0037), by junction key.</summary>
     public ImmutableArray<StripMeter> Junctions { get; init; } = [];
 }
 
@@ -149,13 +151,8 @@ public sealed record AudioStatus(MeterSpec Master, ImmutableArray<StripMeter> St
 /// </summary>
 public sealed record WatchJunctions(ImmutableArray<Guid> Keys) : EngineMessage
 {
-    /// <summary>Transparent junctions read the actual note publisher at Source, without synthesizing track input.</summary>
-    public ImmutableArray<JunctionNoteSource> NoteSources { get; init; } = [];
-
     public override EngineMessageType Type => EngineMessageType.WatchJunctions;
 }
-
-public readonly record struct JunctionNoteSource(Guid Key, Guid Source);
 
 /// <summary>
 /// Bluestone → engine, tests only (and only with an engine started for tests, whose audio device is a stand-in that does

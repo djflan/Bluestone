@@ -98,7 +98,7 @@ public sealed class LiveChain
         _handled = new LiveEventBuffer(capacity);
         _produced = new LiveEventBuffer(capacity);
         _around = new LiveEventBuffer(capacity);
-        Notes = new LiveNoteTelemetry(junctions ?? []);
+        Notes = new LiveNoteTelemetry(_stages.Length, junctions);
     }
 
     public LiveNoteTelemetry Notes { get; }

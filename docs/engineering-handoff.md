@@ -537,3 +537,10 @@ follow-ups.
     - Not verified: real third-party plugins with an event output; Windows and Linux (not run or measured there for
       this change);
       real device callbacks and heavy-DSP plugins (timing measured with reference plugins in worker processes, macOS).
+22. **Junction note telemetry ([#197](https://github.com/djflan/Bluestone/issues/197)), deferred or not verified:**
+    - Lamps show sampled held-note state, not a separate activity pulse. Notes that begin and end between
+      observations can go unlit.
+    - A junction fed by independent routes combines their held-note states; a channel-wide reset on one route
+      does not clear the other routes' observations.
+    - The real desktop workflow with Melody Sauce 3, Arpeggiator, SuperClassic, and RIVERSIDE was not exercised.
+      Headless captures show fixture states, not telemetry from those plugins.
