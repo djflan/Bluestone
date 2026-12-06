@@ -130,12 +130,44 @@ public sealed class LiveInput : IDisposable
         {
             foreach (var (runner, junctions) in snapshot.Routes)
             {
+                if (!IsCurrent(runner) || !runner.Plan.Junctions.SequenceEqual(junctions))
+                {
+                    continue;
+                }
+
                 if (runner.ApplyJunctions(junctions) && runner.IsRemote && runner.RemoteRoute >= 0)
                 {
                     _remote!.UpdateJunctions(runner.RemoteRoute, junctions);
                 }
             }
         }
+    }
+
+    private bool IsCurrent(LiveRunner runner)
+    {
+        foreach (var runners in _runners.Values)
+        {
+            foreach (var current in runners)
+            {
+                if (ReferenceEquals(current, runner))
+                {
+                    return true;
+                }
+            }
+        }
+
+        foreach (var runners in _sources.Values)
+        {
+            foreach (var current in runners)
+            {
+                if (ReferenceEquals(current, runner))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public LiveInput(IPlaybackTransport engine, IMonotonicClock clock)

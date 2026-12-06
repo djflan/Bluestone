@@ -392,9 +392,12 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 _described = (rate, block);
             }
 
+            var junctions = _playback.Live.CaptureJunctions();
+            var project = _session.Project;
+            var routing = _playback.Routing;
             AudioGraphDescription description;
             ImmutableArray<string> problems;
-            if (_playback.Routing is not { } routing)
+            if (routing is null)
             {
                 (description, problems) = (AudioGraphDescription.Empty, []);
             }
@@ -404,10 +407,9 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 var live = _playback.Live.MonitoredInstruments;
                 _describer.Monitored = _wanted?.LowLatencyMonitoring == true ? live : [];
                 _describer.LivePlayed = live;
-                (description, problems) = _describer.Describe(_session.Project, routing.Graph, _playback.Devices, directory);
+                (description, problems) = _describer.Describe(project, routing.Graph, _playback.Devices, directory);
             }
 
-            var junctions = _playback.Live.CaptureJunctions();
             Watch(description);
             Directory.CreateDirectory(_graphDirectory);
             var id = Interlocked.Increment(ref _nextGraph);

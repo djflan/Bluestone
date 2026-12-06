@@ -109,6 +109,7 @@ public sealed class LiveInputTests : IAsyncDisposable
         _controller.Live.CoordinateJunctionUpdatesWithGraph();
         _controller.SetThruTrack(track);
         Play(60);
+        var previousGraph = _controller.Live.CaptureJunctions();
 
         Assert.True(_controller.Live.HasJunctionNotes(input));
         Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
@@ -123,6 +124,11 @@ public sealed class LiveInputTests : IAsyncDisposable
         Assert.False(_controller.Live.HasJunctionNotes(bypass.Id.Value));
 
         _controller.Live.ApplyJunctions(pendingGraph);
+
+        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
+        Assert.True(_controller.Live.HasJunctionNotes(bypass.Id.Value));
+
+        _controller.Live.ApplyJunctions(previousGraph);
 
         Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
         Assert.True(_controller.Live.HasJunctionNotes(bypass.Id.Value));
