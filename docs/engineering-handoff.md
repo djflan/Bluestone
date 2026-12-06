@@ -251,7 +251,11 @@ follow-ups.
    distributions, synchronized final counter snapshots, and measured-window render maxima are not implemented;
    callback-count estimates and lifetime maxima are not proof of zero missing callbacks or stable live depth 1.
    The playback probe checks initial/final stream equality only; transient fallback that recovers between snapshots
-   also needs stronger evidence before qualification.
+   also needs stronger evidence before qualification. The original 128-frame full-suite `CollectBudgetTests` failures
+   remain unattributed: the revised test checks `Render` wall time, not worker wait or physical timing; one loaded
+   fixture callback recorded 2.50 ms total across three `TryCollect` calls. Since `HostBlockExchange.TryCollect`
+   re-anchors the relative remainder from `CollectBudget.Bound`, that sample cannot separate spinning from preemption;
+   a possible overrun at the handoff is unconfirmed ([#205](https://github.com/djflan/Bluestone/issues/205)).
 2. **Plugins:** editors verified on Linux, embedded (not floating) editors, second-architecture workers
    (Rosetta), SysEx to native plugins, note expressions, a protocol message for a worker-side idle-handler failure
    (today it is logged to standard error and that instance's notifications stop). The full list is in

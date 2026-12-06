@@ -450,7 +450,9 @@ variable, `LiveInput` runs them in Bluestone exactly as before.
   wait past it; the instance's own collect wait (2 ms by default, longer than a 64-frame block) applies only where
   there is no budget (the live thread, Bluestone's process, and the tests' offline render, which is not paced like a
   device). `CollectBudgetTests` renders callbacks with three depth-1 plugins whose workers never answer, at 64 and 128
-  frames, and checks that a callback waits no longer than the budget in all.
+  frames, and checks that the fastest of 14 depth-1-miss `Render` wall-time samples is within 0.25 ms of the budget.
+  It excludes one warm-up callback per fresh fixture; this is a callback-time check, not a direct measurement of worker
+  wait.
 - **Missed depth-1 deadlines.** A block that is not back within the budget is silent (the failure policy), as any
   late block. After 3 misses within 1,000 blocks (2.7–5.3 s at 128–256 frames) the instance falls back to depth 2 by
   itself (`AttachedPluginInstance.FellBack`), and stays there until depth 1 is asked for again after another depth
