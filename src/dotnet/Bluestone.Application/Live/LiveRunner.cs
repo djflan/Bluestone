@@ -53,7 +53,7 @@ internal sealed class LiveRunner : ILiveEventSource
     private readonly ConcurrentQueue<(LiveEvent Event, TimeSpan Timestamp)> _queue = new();
     private readonly LiveChain _chain;
     private ImmutableArray<LiveJunction> _appliedJunctions;
-    private bool _sourceFailed;
+    private long _sourceFailureVersion;
     private readonly LiveEventBuffer _input = new(Capacity);
     private readonly LiveEventBuffer _output = new(Capacity);
     private readonly LiveEventBuffer _releases = new(Capacity);
@@ -85,6 +85,7 @@ internal sealed class LiveRunner : ILiveEventSource
     {
         _plan = plan;
         SourceNode = source;
+        _sourceFailureVersion = source?.EventOutput.FailureVersion ?? 0;
         if (source is not null)
         {
             if (node is not null)
@@ -451,7 +452,7 @@ internal sealed class LiveRunner : ILiveEventSource
             }
         }
 
-        ForgetFailedSource(SourceNode?.EventOutput.IsAvailable == false);
+        ObserveSourceFailure();
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
@@ -576,28 +577,25 @@ internal sealed class LiveRunner : ILiveEventSource
             }
         }
 
-        ForgetFailedSource(SourceNode?.EventOutput.IsAvailable == false);
+        ObserveSourceFailure();
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
     }
 
-    // When the source fails, its notes and what the stages made of them are forgotten once; while it stays failed,
-    // only its own junction is cleared, so notes downstream stages go on generating stay visible.
-    private void ForgetFailedSource(bool failed)
+    // A version survives a failure and recovery between route pumps.
+    private void ObserveSourceFailure()
     {
-        if (!failed)
+        if (SourceNode is not { } source)
         {
-            _sourceFailed = false;
+            return;
         }
-        else if (!_sourceFailed)
+
+        var version = source.EventOutput.FailureVersion;
+        if (version != Volatile.Read(ref _sourceFailureVersion))
         {
-            _sourceFailed = true;
+            Volatile.Write(ref _sourceFailureVersion, version);
             _chain.ClearObservationsFromStage(0);
-        }
-        else
-        {
-            _chain.ClearObservationsAtStage(0);
         }
     }
 

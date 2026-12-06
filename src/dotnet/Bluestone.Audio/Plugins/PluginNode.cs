@@ -358,6 +358,17 @@ public sealed class PluginNode : AudioNode
                     _emittedCount--;
                 }
             }
+            else if (e.Kind == PluginEventKind.ControlChange && e.Data1 is 120 or 123)
+            {
+                var start = e.Channel * 128;
+                for (var slot = start; slot < start + 128; slot++)
+                {
+                    _emittedCount -= _emitted[slot];
+                    _emitted[slot] = 0;
+                    _owedCount -= _owed[slot];
+                    _owed[slot] = 0;
+                }
+            }
             else if (e.Kind == PluginEventKind.ControlChange && e.Data1 == Sustain)
             {
                 _pedals[e.Channel] = e.Data2 >= 64;
@@ -375,13 +386,12 @@ public sealed class PluginNode : AudioNode
         if (!delivered)
         {
             OweEmitted();
-            EventOutput.RetireGeneration();
         }
 
         var released = _owedCount > 0 ? ReleaseOwed(_published.AsSpan(0, _outputEvents.Length)) : 0;
         if (!delivered)
         {
-            EventOutput.Publish(context, _published.AsSpan(0, released));
+            EventOutput.Publish(context, _published.AsSpan(0, released), released, retireGeneration: true, available: false);
             EventOutput.MarkUnavailable();
             return;
         }
@@ -394,7 +404,7 @@ public sealed class PluginNode : AudioNode
         }
 
         _outputEvents.AsSpan(0, emitted).CopyTo(_published.AsSpan(released));
-        EventOutput.Publish(context, _published.AsSpan(0, released + emitted));
+        EventOutput.Publish(context, _published.AsSpan(0, released + emitted), released, retireGeneration: false, available: true);
     }
 
     // Moves what the plugin sounds into what is owed a release.

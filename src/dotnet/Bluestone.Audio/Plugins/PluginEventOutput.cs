@@ -22,6 +22,7 @@ public sealed class PluginEventOutput
     private readonly PluginEvent[] _held;
     private IPluginEventListener[] _listeners = [];
     private int _heldCount;
+    private int _heldRetiredReleaseCount;
     private AudioRenderContext _heldContext;
     private int _delayBlocks;
     private readonly int[] _notes = new int[16 * 128];
@@ -29,10 +30,16 @@ public sealed class PluginEventOutput
     private long _noteCount;
     private int _notesHeld;
     private long _publishedAt;
+    private long _failureVersion;
     private int _available = 1;
 
     /// <summary>Whether the source delivered its latest block. Read without locking.</summary>
     public bool IsAvailable => Volatile.Read(ref _available) != 0;
+
+    /// <summary>
+    /// Changes when the source becomes unavailable, preserving failures that recover before a route observes them.
+    /// </summary>
+    public long FailureVersion => Volatile.Read(ref _failureVersion);
 
     /// <summary>Notes handed to listeners and not ended, counted per channel/key. Readable without locks.</summary>
     public bool NotesHeld => HasHeldNotes(Stopwatch.GetTimestamp());
@@ -89,8 +96,20 @@ public sealed class PluginEventOutput
     /// events, so nothing (a note-off above all) is lost on the switch.
     /// </summary>
     public void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events)
+        => Publish(context, events, retiredReleaseCount: 0, retireGeneration: false, available: true);
+
+    internal void Publish(
+        in AudioRenderContext context,
+        ReadOnlySpan<PluginEvent> events,
+        int retiredReleaseCount,
+        bool retireGeneration,
+        bool available)
     {
-        Volatile.Write(ref _available, 1);
+        if (available)
+        {
+            Volatile.Write(ref _available, 1);
+        }
+
         Volatile.Write(ref _publishedAt, Stopwatch.GetTimestamp());
         var listeners = Volatile.Read(ref _listeners);
         var delayed = Volatile.Read(ref _delayBlocks) != 0;
@@ -98,18 +117,24 @@ public sealed class PluginEventOutput
         {
             var held = _held.AsSpan(0, _heldCount);
             var heldContext = _heldContext.Frames > 0 ? _heldContext : context;
-            TrackNotes(held);
+            TrackNotes(held, _heldRetiredReleaseCount);
             foreach (var listener in listeners)
             {
                 listener.Receive(heldContext, held);
             }
 
             _heldCount = 0;
+            _heldRetiredReleaseCount = 0;
+        }
+
+        if (retireGeneration)
+        {
+            RetireGeneration();
         }
 
         if (!delayed)
         {
-            TrackNotes(events);
+            TrackNotes(events, retiredReleaseCount);
             foreach (var listener in listeners)
             {
                 listener.Receive(context, events);
@@ -119,6 +144,7 @@ public sealed class PluginEventOutput
         }
 
         _heldCount = Math.Min(events.Length, _held.Length);
+        _heldRetiredReleaseCount = Math.Min(retiredReleaseCount, _heldCount);
         _heldContext = context;
         events[.._heldCount].CopyTo(_held);
     }
@@ -141,14 +167,18 @@ public sealed class PluginEventOutput
     // The render thread declares failure independently of the bounded release ledger.
     internal void MarkUnavailable()
     {
-        RetireGeneration();
-        Volatile.Write(ref _available, 0);
+        if (Interlocked.Exchange(ref _available, 0) != 0)
+        {
+            Interlocked.Increment(ref _failureVersion);
+        }
     }
 
-    private void TrackNotes(ReadOnlySpan<PluginEvent> events)
+    private void TrackNotes(ReadOnlySpan<PluginEvent> events, int retiredReleaseCount)
     {
+        var index = 0;
         foreach (var e in events)
         {
+            var retiredRelease = index++ < retiredReleaseCount;
             if (e.Channel >= 16 || e.Data1 >= 128)
             {
                 continue;
@@ -162,9 +192,12 @@ public sealed class PluginEventOutput
             }
             else if (e.Kind == PluginEventKind.NoteOff || e.Kind == PluginEventKind.NoteOn && e.Data2 == 0)
             {
-                if (_staleNotes[slot] > 0)
+                if (retiredRelease)
                 {
-                    _staleNotes[slot]--;
+                    if (_staleNotes[slot] > 0)
+                    {
+                        _staleNotes[slot]--;
+                    }
                 }
                 else if (_notes[slot] > 0)
                 {

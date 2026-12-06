@@ -161,6 +161,10 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
             {
                 path = path.At(first == 0 ? chain.Id.Value : devicesInChain[first - 1].Id.Value);
             }
+            else if (node.Kind == SignalNodeKind.Track)
+            {
+                path = path.At(node.AsTrack().Value);
+            }
 
             at[first] = path;
             RoutePath? current = path;
