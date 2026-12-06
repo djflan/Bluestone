@@ -245,13 +245,14 @@ public sealed class AudioGraphImageTests : IDisposable
         builder.AddMeterPoint(Key(), [synth, clips]);
         builder.AddMeterPoint(Key(), [effect]);
         builder.AddMasterBusMeterPoint(Key());
-        return builder.Build(
+        var description = builder.Build(
             -2.5,
             [Key(), Key()],
             masterPan: 0.25,
             masterMuted: true,
             masterGainAutomation: [new DescribedAutomationPoint(0, -12, true), new DescribedAutomationPoint(24_000, 0, false)],
             masterPanAutomation: [new DescribedAutomationPoint(0, 1, true), new DescribedAutomationPoint(24_000, -1, false)]);
+        return description with { NoteSources = description.NoteSources.Add(Key(), builder.KeyOf(synth)) };
     }
 
     private static void AssertSame(AudioGraphDescription expected, AudioGraphDescription actual)
@@ -273,6 +274,7 @@ public sealed class AudioGraphImageTests : IDisposable
             expected.MeterPoints.Select(p => (p.Key, string.Join(",", p.Nodes), p.IncludesMasterBus)),
             actual.MeterPoints.Select(p => (p.Key, string.Join(",", p.Nodes), p.IncludesMasterBus)));
         Assert.True(expected.Retained.SetEquals(actual.Retained));
+        Assert.Equal(expected.NoteSources.OrderBy(pair => pair.Key), actual.NoteSources.OrderBy(pair => pair.Key));
         Assert.Equal(expected.Nodes.Length, actual.Nodes.Length);
         foreach (var (e, a) in expected.Nodes.Zip(actual.Nodes))
         {

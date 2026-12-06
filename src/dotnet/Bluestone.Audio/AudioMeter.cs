@@ -6,6 +6,9 @@ public readonly record struct MeterReading(float PeakLeft, float PeakRight, floa
     /// <summary>Notes actually held at this junction by runtime publishers, independent of its audio level.</summary>
     public bool NotesHeld { get; init; }
 
+    /// <summary>Whether this junction has an audio meter; note telemetry may be present without audio.</summary>
+    public bool AudioAvailable { get; init; } = true;
+
     /// <summary>
     /// When the meter last measured a sample over full scale, in <see cref="System.Diagnostics.Stopwatch"/> ticks, or 0 if it
     /// has not since it was created or watched again. The held peak falls slowly and can stay over 1 long after the over;

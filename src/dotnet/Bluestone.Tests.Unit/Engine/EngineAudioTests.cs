@@ -184,6 +184,45 @@ public sealed class EngineAudioTests : IAsyncDisposable
     }
 
     [Fact]
+    public void JunctionNoteTelemetry_IsAvailableWhileAudioIsOff_AndDoesNotActivateAnAudioMeter()
+    {
+        var link = new RecordingLink();
+        var junction = Guid.NewGuid();
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        Client.Received(link, new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true })],
+        });
+
+        var reading = _audio.JunctionMeterOf(junction);
+
+        Assert.True(reading?.NotesHeld);
+        Assert.False(reading?.AudioAvailable);
+    }
+
+    [Fact]
+    public void ClosingOrReopeningTheAudioStream_DoesNotReuseItsOldJunctionNoteState()
+    {
+        var link = new RecordingLink();
+        var junction = Guid.NewGuid();
+        Client.Connected(link, restarted: false);
+        _audio.WatchJunctions([junction]);
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
+        Client.Received(link, new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { NotesHeld = true })],
+        });
+        Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
+
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Off, null, 0, 0, 0, 0, null));
+
+        Assert.Null(_audio.JunctionMeterOf(junction));
+        Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
+        Assert.Null(_audio.JunctionMeterOf(junction));
+    }
+
+    [Fact]
     public async Task AGraph_IsDescribedForTheOpenStream_AndItsFileIsDeletedOnceANewerOneIsLoaded()
     {
         var link = new RecordingLink();

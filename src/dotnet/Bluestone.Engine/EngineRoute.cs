@@ -63,6 +63,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private readonly LiveEventBuffer _releases = new(Capacity);
     private readonly LiveNoteLedger _ledger = new();
     private readonly LiveSystemExclusiveStore _systemExclusive;
+    private SetRoute _spec;
     private readonly Ppqn _ppqn;
     private readonly PlaybackEngine _engine;
     private readonly LiveMeter _meter;
@@ -97,6 +98,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
     {
         _systemExclusive = systemExclusive;
+        _spec = spec;
         Id = spec.Route;
         Track = spec.Track;
         Instrument = spec.Instrument;
@@ -129,6 +131,27 @@ internal sealed class EngineRoute : ILiveEventSource
     public Guid Track { get; }
 
     public LiveNoteTelemetry Notes => _chain.Notes;
+
+    public bool CanRefreshJunctions(SetRoute spec, IMidiOutput? output)
+    {
+        var current = _spec;
+        return current.Route == spec.Route
+            && current.Track == spec.Track
+            && current.Output == spec.Output
+            && current.Ppqn == spec.Ppqn
+            && current.Instrument == spec.Instrument
+            && current.Source == spec.Source
+            && ReferenceEquals(Output, output)
+            && current.Stages.Length == spec.Stages.Length
+            && current.Stages.Zip(spec.Stages).All(pair => SameStage(pair.First, pair.Second));
+    }
+
+    public void RefreshJunctions(SetRoute spec)
+    {
+        var junctions = spec.Junctions.IsDefault ? [] : spec.Junctions;
+        _chain.Notes.SetJunctions([.. junctions.Select(junction => new LiveJunction(junction.Key, junction.Stage))]);
+        _spec = spec;
+    }
 
     /// <summary>The plugin device whose output the route starts from (ADR 0056), or null for a route from the track's input.</summary>
     public Guid? Source { get; }
@@ -222,6 +245,14 @@ internal sealed class EngineRoute : ILiveEventSource
         var fixedFrames = spec.Instrument is null && plugins.Count > 0 ? plugins.Min(p => Math.Min(EffectBlockFrames, p.Instance.MaxBlockFrames)) : 0;
         return new EngineRoute(spec, output, new LiveChain(stages, Capacity, spec.Junctions.Select(j => new LiveJunction(j.Key, j.Stage))), ppqn, engine, meter, [.. plugins], fixedFrames, rate, systemExclusive);
     }
+
+    private static bool SameStage(RouteStageSpec first, RouteStageSpec second) =>
+        first.Device == second.Device
+        && first.Channel == second.Channel
+        && first.Parameters.AsSpan().SequenceEqual(second.Parameters.AsSpan())
+        && first.Plugin == second.Plugin
+        && first.Handles == second.Handles
+        && first.Map.AsSpan().SequenceEqual(second.Map.AsSpan());
 
     /// <summary>
     /// Makes the route the live source of <paramref name="node"/> (or of nothing), with the frames from the node's output

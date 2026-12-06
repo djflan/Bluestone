@@ -141,10 +141,10 @@ internal sealed class AudioHost : IDisposable
             lock (_watchGate)
             {
                 Volatile.Write(ref _watched, watch.Keys.IsDefault ? [] : [.. watch.Keys]);
-                Volatile.Write(ref _noteSources, watch.NoteSources.GroupBy(s => s.Key).ToImmutableDictionary(g => g.Key, g => g.Last().Source));
                 Volatile.Read(ref _realizer)?.Watch(_watched);
             }
 
+            _wake.Set();
             return;
         }
 
@@ -210,7 +210,7 @@ internal sealed class AudioHost : IDisposable
         var meteredAt = checkedAt;
         while (_running)
         {
-            _wake.WaitOne(Volatile.Read(ref _engine) is null ? CheckInterval : MeterInterval);
+            _wake.WaitOne(Volatile.Read(ref _engine) is null && Volatile.Read(ref _watched).Length == 0 ? CheckInterval : MeterInterval);
             RunPending();
             if (Stopwatch.GetElapsedTime(meteredAt) >= MeterInterval)
             {
@@ -491,6 +491,12 @@ internal sealed class AudioHost : IDisposable
         _slot.Engine = null;
         Interlocked.Exchange(ref _engine, null)?.Dispose();
         Interlocked.Exchange(ref _realizer, null)?.Dispose();
+        _noteSources = ImmutableDictionary<Guid, Guid>.Empty;
+        lock (_queues)
+        {
+            _meters = null;
+        }
+
         InstrumentsChanged?.Invoke(new Dictionary<Guid, (PluginNode, int)>());
         _statusChanged = true;
     }
@@ -615,6 +621,7 @@ internal sealed class AudioHost : IDisposable
 
         InstrumentsChanged?.Invoke(instruments);
         engine.Publish(realized.Graph);
+        _noteSources = description.NoteSources;
         _plugins.Use(graph: true, realizer.PluginNodes.Keys);
         if (acknowledge)
         {
@@ -743,7 +750,7 @@ internal sealed class AudioHost : IDisposable
     {
         if (_output is not { } output || _engine is not { } engine || _realizer is not { } realizer)
         {
-            return null;
+            return JunctionNotesStatus();
         }
 
         AudioStreamStatus stream;
@@ -791,8 +798,9 @@ internal sealed class AudioHost : IDisposable
         {
             if (junctions.Count < EngineLimits.MaxWatchedJunctions)
             {
-                var reading = realizer.JunctionMeterOf(key)?.Read() ?? default;
-                var source = Volatile.Read(ref _noteSources).GetValueOrDefault(key, key);
+                var meter = realizer.JunctionMeterOf(key);
+                var reading = meter?.Read() ?? default;
+                var source = _noteSources.GetValueOrDefault(key, key);
                 reading = reading with
                 {
                     NotesHeld = JunctionNotes?.Invoke(key) == true
@@ -806,11 +814,32 @@ internal sealed class AudioHost : IDisposable
         return new AudioStatus(Meter(realizer.Master.Meter.ReadLevel()), strips.ToImmutable(), counters, _meter.Read(_plugins.DeadlineMisses)) { Junctions = junctions.ToImmutable() };
     }
 
+    private AudioStatus? JunctionNotesStatus()
+    {
+        var watched = Volatile.Read(ref _watched);
+        if (watched.Length == 0)
+        {
+            return null;
+        }
+
+        var junctions = ImmutableArray.CreateBuilder<StripMeter>();
+        foreach (var key in watched)
+        {
+            if (JunctionNotes?.Invoke(key) == true)
+            {
+                junctions.Add(new StripMeter(key, new MeterSpec(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true }));
+            }
+        }
+
+        return new AudioStatus(default, [], default) { Junctions = junctions.ToImmutable() };
+    }
+
     private static MeterSpec Meter(MeterReading reading) =>
         new(Level(reading.PeakLeft), Level(reading.PeakRight), Level(reading.RmsLeft), Level(reading.RmsRight))
         {
             LastOverTimestamp = reading.LastOverTimestamp,
             NotesHeld = reading.NotesHeld,
+            AudioAvailable = reading.AudioAvailable,
         };
 
     private static MeterSpec Meter(MixerMeterReading reading) =>

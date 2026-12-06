@@ -4,6 +4,7 @@ using Bluestone.Domain.Time;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Wire;
 using Bluestone.Plugins;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Application.Live;
 
@@ -22,6 +23,9 @@ internal interface ILiveRemote
     /// each handles (<paramref name="handles"/>; every transmitted class without it); returns its route id.
     /// </summary>
     int Add(LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins, Func<DeviceInstance, EventClass>? handles = null);
+
+    /// <summary>Refreshes observation points without replacing the route's running processors or held notes.</summary>
+    void UpdateJunctions(int route, IReadOnlyList<LiveJunction> junctions);
 
     /// <summary>Ends a route started by <see cref="Add"/>, releasing its notes.</summary>
     void Remove(int route);

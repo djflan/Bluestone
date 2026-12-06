@@ -1348,6 +1348,17 @@ public sealed class MainViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public void ANoteOnlyJunctionReading_LightsTheNoteLampWithoutActivatingItsAudioMeter()
+    {
+        var junction = new JunctionSignal { CanCarryNotes = true, CanCarryAudio = true };
+        junction.Update(true, new Bluestone.Audio.MeterReading(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true }, System.Diagnostics.Stopwatch.GetTimestamp());
+
+        Assert.True(junction.NotesHeld);
+        Assert.False(junction.Levels.IsActive);
+        Assert.Equal(MeterLevels.FloorDecibels, junction.Levels.PeakLeft);
+    }
+
+    [Fact]
     public async Task ReorderingTwoReceivers_GivesEachPanelAPickerForItsOwnDevice()
     {
         await TwoTracksAsync();

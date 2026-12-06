@@ -12,6 +12,7 @@ using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
 using Bluestone.Playback;
 using Bluestone.Profiles;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Tests.Unit.Engine;
 
@@ -305,6 +306,23 @@ public sealed class EnginePlaybackTests : IAsyncDisposable
         Assert.Null(stage.Plugin);
         Assert.Equal(EventClass.Transmitted, (EventClass)stage.Handles);
         Assert.True(((EventClass)stage.Handles).HasFlag(EventClass.SystemExclusive));
+    }
+
+    [Fact]
+    public void ARouteWithMoreThanTheMeterLimitOfJunctions_StillReachesTheEngine()
+    {
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        var plan = new LiveRoutePlan(TrackId.New(), [], LiveTargetKind.Software, null, DeviceId.New())
+        {
+            Junctions = [.. Enumerable.Range(0, EngineLimits.MaxWatchedJunctions + 1).Select(_ => new LiveJunction(Guid.NewGuid(), 0))],
+        };
+
+        ((ILiveRemote)_playback).Add(plan, null, Resolution, _ => null);
+
+        var route = Assert.IsType<SetRoute>(link.Sent.OfType<SetRoute>().Last());
+        Assert.Equal(EngineLimits.MaxWatchedJunctions, route.Junctions.Length);
+        Assert.InRange(EngineChannel.Encode(route, new byte[EngineLimits.MaxFrameBytes]), 1, EngineLimits.MaxFrameBytes);
     }
 
     private sealed class RecordingLink : IEngineLink

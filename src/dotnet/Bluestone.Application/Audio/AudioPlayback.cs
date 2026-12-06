@@ -321,19 +321,22 @@ public sealed class AudioPlayback : IAudioPlayback
 
     public MeterReading? JunctionMeterOf(Guid junction)
     {
-        if (!IsRunning || !Volatile.Read(ref _watched).Contains(junction) || _graph is not { } graph)
+        if (!Volatile.Read(ref _watched).Contains(junction))
         {
             return null;
         }
 
-        var reading = graph.JunctionMeterOf(junction)?.Read() ?? default;
-        var source = Volatile.Read(ref _noteSources).GetValueOrDefault(junction, junction);
-        return reading with
+        var graph = IsRunning ? _graph : null;
+        var source = graph is null ? junction : Volatile.Read(ref _noteSources).GetValueOrDefault(junction, junction);
+        var notesHeld = _playback.Live.HasJunctionNotes(junction)
+            || _playback.Live.HasJunctionNotes(source)
+            || graph?.PluginNodes.GetValueOrDefault(new DeviceId(source))?.NotesHeld == true;
+        if (graph?.JunctionMeterOf(junction) is not { } meter)
         {
-            NotesHeld = _playback.Live.HasJunctionNotes(junction)
-                || _playback.Live.HasJunctionNotes(source)
-                || graph.PluginNodes.GetValueOrDefault(new DeviceId(source))?.NotesHeld == true,
-        };
+            return notesHeld ? new MeterReading(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true } : null;
+        }
+
+        return meter.Read() with { NotesHeld = notesHeld };
     }
 
     public void WatchJunctions(IReadOnlyCollection<Guid> junctions)

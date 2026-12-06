@@ -35,7 +35,7 @@ public sealed class EngineAudioMessageTests
         new TestRendered(2, "No audio device is open."),
         new EngineProblem(-1, "Studio is not available. Playing through the system default output until it returns.", EngineProblemArea.Audio),
         new AudioStatus(default, [], default) { Junctions = [new StripMeter(Strip, new MeterSpec(0.5f, 0.5f, 0.25f, 0.25f) { NotesHeld = true }), new StripMeter(Guid.Empty, default)] },
-        new WatchJunctions([Strip, Guid.Empty]) { NoteSources = [new JunctionNoteSource(Guid.Empty, Strip)] },
+        new WatchJunctions([Strip, Guid.Empty]),
         new WatchJunctions([]),
     ];
 
@@ -76,7 +76,6 @@ public sealed class EngineAudioMessageTests
         Assert.Equal(junctions.Junctions, ((AudioStatus)EngineChannel.Decode(Encoded(junctions))).Junctions);
         var watch = All.OfType<WatchJunctions>().First();
         Assert.Equal(watch.Keys, ((WatchJunctions)EngineChannel.Decode(Encoded(watch))).Keys);
-        Assert.Equal(watch.NoteSources, ((WatchJunctions)EngineChannel.Decode(Encoded(watch))).NoteSources);
     }
 
     public static TheoryData<EngineMessage, string> Malformed() => new()
@@ -154,14 +153,28 @@ public sealed class EngineAudioMessageTests
         var length = EngineChannel.Encode(full, frame);
         var empty = EngineChannel.Encode(new AudioStatus(meter, [], default), new byte[EngineLimits.MaxFrameBytes]);
 
-        // Each strip or junction is its key and a 43-byte meter (four levels, mode, two values, ready, last over, notes).
-        Assert.Equal(empty + ((EngineLimits.MaxMeters + EngineLimits.MaxWatchedJunctions) * (16 + 43)), length);
+        // Each strip or junction is its key and a 44-byte meter (four levels, mode, two values, ready, last over, notes and audio presence).
+        Assert.Equal(empty + ((EngineLimits.MaxMeters + EngineLimits.MaxWatchedJunctions) * (16 + 44)), length);
         Assert.InRange(length, 1, EngineLimits.MaxFrameBytes);
         var decoded = (AudioStatus)EngineChannel.Decode(frame.AsSpan(0, length));
         Assert.Equal(meter, decoded.Master);
         Assert.All(decoded.Strips, s => Assert.Equal(meter, s.Levels));
         Assert.All(decoded.Junctions, j => Assert.Equal(meter, j.Levels));
         Assert.Equal(EngineLimits.MaxWatchedJunctions, decoded.Junctions.Length);
+    }
+
+    [Fact]
+    public void JunctionMeterWithoutAudio_RoundTripsItsAbsenceSeparatelyFromHeldNotes()
+    {
+        var status = new AudioStatus(default, [], default)
+        {
+            Junctions = [new StripMeter(Strip, new MeterSpec(0, 0, 0, 0) { AudioAvailable = false, NotesHeld = true })],
+        };
+        var decoded = (AudioStatus)EngineChannel.Decode(Encoded(status));
+
+        var meter = Assert.Single(decoded.Junctions).Levels;
+        Assert.False(meter.AudioAvailable);
+        Assert.True(meter.NotesHeld);
     }
 
     [Fact]

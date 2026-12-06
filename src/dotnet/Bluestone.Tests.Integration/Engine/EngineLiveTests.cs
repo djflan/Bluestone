@@ -101,6 +101,43 @@ public sealed class EngineLiveTests
     }
 
     [Fact]
+    public async Task AnEngineMidiRoute_RefreshesJunctionsWithoutReleasingHeldNotes_WhileAudioIsOff()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await Rig.StartAsync(host, withClip: false, transpose: 5, external: true);
+        var runner = rig.Controller.Live.RunnerOf(rig.Synth)!;
+        var input = runner.Plan.Junctions[0].Key;
+        rig.Audio.WatchJunctions([input]);
+        rig.Audio.Stop();
+        await WaitUntilAsync(() => !rig.Audio.IsRunning, Patience, "audio to stop");
+
+        var channel = Domain.Midi.MidiChannel.FromIndex(0);
+        var note = new Domain.Midi.NoteNumber(60);
+        Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOn(channel, note, new Domain.Midi.Velocity(100)), SystemMonotonicClock.Instance.Now));
+        await WaitUntilAsync(() => rig.Port!.Sent.Any(m => m.Bytes is [0x90, 65, 100]), Patience, "the note from the engine");
+        await WaitUntilAsync(
+            () => rig.Audio.JunctionMeterOf(input) is { NotesHeld: true, AudioAvailable: false },
+            Patience,
+            "the note-only engine telemetry");
+
+        var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        rig.Session.Execute(DeviceCommands.InsertDevice(rig.Synth, bypass, DeviceCatalog.BuiltIn.Lookup));
+        await rig.Controller.RefreshAsync(Ct);
+
+        Assert.Same(runner, rig.Controller.Live.RunnerOf(rig.Synth));
+        rig.Audio.WatchJunctions([input, bypass.Id.Value]);
+        await WaitUntilAsync(
+            () => rig.Audio.JunctionMeterOf(bypass.Id.Value) is { NotesHeld: true, AudioAvailable: false },
+            Patience,
+            "the refreshed junction");
+        Assert.DoesNotContain(rig.Port!.Sent, message => message.Bytes is [0x80, 65, _] or [0x90, 65, 0]);
+
+        Assert.True(rig.Controller.Live.Post(rig.Synth, Midi.Wire.ChannelMessage.NoteOff(channel, note, Domain.Midi.Velocity.DefaultRelease), SystemMonotonicClock.Instance.Now));
+        await WaitUntilAsync(() => rig.Port!.Sent.Any(m => m.Bytes is [0x80, 65, _] or [0x90, 65, 0]), Patience, "the note release");
+        await WaitUntilAsync(() => rig.Audio.JunctionMeterOf(bypass.Id.Value)?.NotesHeld != true, Patience, "the released note telemetry");
+    }
+
+    [Fact]
     public async Task TheGraphsCompensation_FollowsMonitoring_AsTheInstrumentsDepthChanges()
     {
         await using var host = new PluginTestHost();

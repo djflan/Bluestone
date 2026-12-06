@@ -160,7 +160,7 @@ public sealed class ProjectAudioGraph : IDisposable
             foreach (var device in chain.Devices)
             {
                 var definition = devices.Find(device.Definition.Id);
-                var transparent = device.IsBypassed || definition is { ProducesAudioAndEvents: false } known
+                var transparent = device.IsBypassed || definition is null || definition is { ProducesAudioAndEvents: false } known
                     && ((known.Handles & EventClass.Notes) == EventClass.None
                         || !known.Produces.HasFlag(SignalKinds.Events) && (known.PassesThrough & EventClass.Notes) != EventClass.None);
                 if (transparent)
@@ -210,7 +210,8 @@ public sealed class ProjectAudioGraph : IDisposable
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(signal);
         ArgumentNullException.ThrowIfNull(devices);
-        return new Builder(this, project, signal, devices, projectDirectory).Run();
+        var (description, problems) = new Builder(this, project, signal, devices, projectDirectory).Run();
+        return (description with { NoteSources = TransparentNoteSources(project, devices) }, problems);
     }
 
     /// <summary>Closes the files of every clip node this object opened. Call once no engine renders its graphs.</summary>

@@ -87,6 +87,19 @@ public sealed class LiveRoutePlanTests
     }
 
     [Fact]
+    public void MissingDeviceDefinitions_DoNotBecomeNotePublishersForTransparentTails()
+    {
+        var missing = Of(SynthA);
+        var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        var (project, track) = TrackWith(missing, bypass);
+        var chain = project.ChainOf(track.Id)!;
+
+        var aliases = ProjectAudioGraph.TransparentNoteSources(project, DeviceCatalog.BuiltIn);
+
+        Assert.Equal(chain.Id.Value, aliases[bypass.Id.Value]);
+    }
+
+    [Fact]
     public void APluginNoteEffect_InFrontOfTwoInstruments_IsPlayedLiveOnTheFirstRouteOnly()
     {
         var arp = new DeviceDefinition

@@ -16,11 +16,12 @@ namespace Bluestone.Audio;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Layout (version 6), native-endian, which is little-endian on every supported platform, every section 8-aligned:
+/// Layout (version 8), native-endian, which is little-endian on every supported platform, every section 8-aligned:
 /// a 144-byte header (magic "BSGR", version, each section's count and offset, and the master settings), then nodes, clip
 /// regions, plugin events, plugin parameter changes, strips, steps, retained keys, strings, bytes (UTF-8 names and
 /// paths, and SysEx), plugin links (each plugin instance's block exchange file, generation, and shape, for the
-/// engine to attach to), chain junction meter points with the node indices each sums, and sample-timed strip/Master automation. A plugin event is stored compactly, with its SysEx in the bytes section, not as the 272-byte
+/// engine to attach to), chain junction meter points with the node indices each sums, sample-timed strip/Master
+/// automation, and junction note sources. A plugin event is stored compactly, with its SysEx in the bytes section, not as the 272-byte
 /// <see cref="PluginEvent"/>.
 /// </para>
 /// <para>
@@ -33,7 +34,7 @@ namespace Bluestone.Audio;
 /// </remarks>
 public static class AudioGraphImage
 {
-    public const int Version = 7;
+    public const int Version = 8;
 
     private const uint Magic = 0x52475342; // "BSGR"
     private const int HeaderSize = 144;
@@ -54,7 +55,8 @@ public static class AudioGraphImage
     private const int MeterPointSection = 10;
     private const int MeterNodeSection = 11;
     private const int AutomationSection = 12;
-    private const int SectionCount = 13;
+    private const int NoteSourceSection = 13;
+    private const int SectionCount = 14;
     private static readonly long MaxCollectWaitTicks = TimeSpan.FromMinutes(1).Ticks;
 
     private static readonly int[] ElementSizes =
@@ -72,6 +74,7 @@ public static class AudioGraphImage
         Unsafe.SizeOf<MeterPointEntry>(),
         sizeof(int),
         Unsafe.SizeOf<AutomationEntry>(),
+        Unsafe.SizeOf<NoteSourceEntry>(),
     ];
 
     /// <summary>Writes <paramref name="description"/> to a new array.</summary>
@@ -262,7 +265,14 @@ public static class AudioGraphImage
                 }
             }
 
-            return builder.Build(Finite(masterGain), retained.ToArray(), Finite(masterPan), masterMuted != 0, masterGainAutomation, masterPanAutomation);
+            var noteSources = ImmutableDictionary.CreateBuilder<Guid, Guid>();
+            foreach (var entry in Section<NoteSourceEntry>(image, counts, offsets, NoteSourceSection))
+            {
+                noteSources.Add(entry.Key, entry.Source);
+            }
+
+            var description = builder.Build(Finite(masterGain), retained.ToArray(), Finite(masterPan), masterMuted != 0, masterGainAutomation, masterPanAutomation);
+            return description with { NoteSources = noteSources.ToImmutable() };
         }
         catch (ArgumentException ex)
         {
@@ -582,6 +592,7 @@ public static class AudioGraphImage
                 _meterPoints.Count,
                 _meterNodes.Count,
                 _automation.Count,
+                description.NoteSources.Count,
             ];
             long position = HeaderSize;
             for (var section = 0; section < SectionCount; section++)
@@ -632,6 +643,12 @@ public static class AudioGraphImage
             CollectionsMarshal.AsSpan(_meterPoints).CopyTo(Section<MeterPointEntry>(image, MeterPointSection));
             CollectionsMarshal.AsSpan(_meterNodes).CopyTo(Section<int>(image, MeterNodeSection));
             CollectionsMarshal.AsSpan(_automation).CopyTo(Section<AutomationEntry>(image, AutomationSection));
+            var sources = Section<NoteSourceEntry>(image, NoteSourceSection);
+            var index = 0;
+            foreach (var (key, source) in _description.NoteSources.OrderBy(pair => pair.Key))
+            {
+                sources[index++] = new NoteSourceEntry(key, source);
+            }
         }
 
         private void AddAutomation(int strip, int kind, ImmutableArray<DescribedAutomationPoint> points)
@@ -726,6 +743,9 @@ public static class AudioGraphImage
         public int FirstAutomation;
         public int AutomationCount;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct NoteSourceEntry(Guid Key, Guid Source);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct AutomationEntry

@@ -573,7 +573,7 @@ public sealed class LiveInput : IDisposable
             // Only a route that can play claims its plugin effects: one that cannot leaves them to routes that can.
             LiveRunner[] fresh = [.. plans.Select(Create)];
             claimed.UnionWith(fresh.Where(r => r.CanPlay).SelectMany(r => r.Plan.PluginStages));
-            var next = fresh.Select(f => current.FirstOrDefault(c => c.Plan.IsSameAs(f.Plan) && SameBinding(c, f)) ?? f).ToArray();
+            var next = Reuse(current, fresh);
             if (next.Length != current.Length || next.Zip(current).Any(p => !ReferenceEquals(p.First, p.Second)))
             {
                 sourceReplacements.Add((source, next));
@@ -590,7 +590,7 @@ public sealed class LiveInput : IDisposable
 
             // A route that is the same as before (same stages, same binding) keeps its runner, with the notes it holds: only
             // what changed is replaced.
-            var next = fresh.Select(f => current.FirstOrDefault(c => c.Plan.IsSameAs(f.Plan) && SameBinding(c, f)) ?? f).ToArray();
+            var next = Reuse(current, fresh);
             if (next.Length != current.Length || next.Zip(current).Any(p => !ReferenceEquals(p.First, p.Second)))
             {
                 replacements.Add((track, next));
@@ -656,6 +656,34 @@ public sealed class LiveInput : IDisposable
         {
             RunnersFor(monitored);
         }
+    }
+
+    private LiveRunner[] Reuse(LiveRunner[] current, LiveRunner[] fresh)
+    {
+        var next = new LiveRunner[fresh.Length];
+        for (var i = 0; i < fresh.Length; i++)
+        {
+            var candidate = fresh[i];
+            var existing = current.FirstOrDefault(r => r.Plan.IsSameAs(candidate.Plan) && SameBinding(r, candidate));
+            if (existing is null)
+            {
+                next[i] = candidate;
+                continue;
+            }
+
+            if (!existing.Plan.Junctions.SequenceEqual(candidate.Plan.Junctions))
+            {
+                existing.RefreshJunctions(candidate.Plan);
+                if (existing.IsRemote && existing.RemoteRoute >= 0)
+                {
+                    _remote!.UpdateJunctions(existing.RemoteRoute, candidate.Plan.Junctions);
+                }
+            }
+
+            next[i] = existing;
+        }
+
+        return next;
     }
 
     private static bool SameBinding(LiveRunner a, LiveRunner b) =>

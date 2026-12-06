@@ -40,6 +40,22 @@ public sealed class LiveNoteTelemetryTests
     }
 
     [Fact]
+    public void RefreshingObservationPoints_PreservesHeldNotesForExistingAndNewJunctions()
+    {
+        var chain = new LiveChain([(LiveSilentProcessor.Instance, EventClass.None)], junctions: [new(Input, 0)]);
+        var output = new LiveEventBuffer();
+        chain.Process(new LiveBlock(0, 1), [LiveEvent.NoteOn(0, 0, 60, 100)], output);
+
+        chain.Notes.SetJunctions([new(Input, 0), new(Output, 1)]);
+
+        Assert.True(chain.Notes.HasHeldNotes(Input));
+        Assert.True(chain.Notes.HasHeldNotes(Output));
+        chain.Process(new LiveBlock(1, 2), [LiveEvent.NoteOff(1, 0, 60)], output);
+        Assert.False(chain.Notes.HasHeldNotes(Input));
+        Assert.False(chain.Notes.HasHeldNotes(Output));
+    }
+
+    [Fact]
     public void Arpeggiator_GateEndsOutput_WhileItsSourceNoteRemainsHeld()
     {
         var chain = new LiveChain([(new LiveArpeggiatorProcessor(new Ppqn(480)), EventClass.Notes)], junctions: [new(Input, 0), new(Output, 1)]);
