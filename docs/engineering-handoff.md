@@ -317,6 +317,9 @@ follow-ups.
    - `TestRender` preflights all note routes but does not pin route topology through the offline render. A concurrent
      route edit can invalidate the preflight and produce a partial test render; holding `_routes` for the render
      could block live MIDI, so a coherent snapshot/version check is deferred.
+   - The route-candidate registry behavior has a direct regression test, but there is no deterministic engine-level
+     test for a graph sweep interleaving with route attachment. Forcing that window would require a test hook or a
+     timing-sensitive race test; both are deferred.
    - The render-ahead `heardIn` estimate in `AudioOutput` has an error that skews audio against the timeline; the
      loop-aware follow (ADR 0032) now tolerates the skew at the wrap but does not remove it.
    - Every mixer or device parameter edit still runs a full sync and plan reload. Not built: a parameter fast path
