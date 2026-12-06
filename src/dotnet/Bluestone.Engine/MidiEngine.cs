@@ -487,53 +487,59 @@ internal sealed class MidiEngine : IDisposable
     // Under _routes. Build every replacement before retiring anything.
     private void ReplaceGraphRoutes(List<(SetRoute Spec, IMidiOutput? Output)> specs, List<EngineProblem> problems, bool reset = false)
     {
-        var old = _graphRoutes.Select(id => _routeById[id]).ToArray();
-        var kept = new Dictionary<EngineRoute, SetRoute>();
-        var added = new List<EngineRoute>();
-        var independentPlugins = _routeById.Values.Where(r => !_graphRoutes.Contains(r.Id)).SelectMany(r => r.PluginDevices).ToHashSet();
-        foreach (var (spec, output) in specs)
+        try
         {
-            if (spec.Stages.Any(s => s.Plugin is { } plugin && independentPlugins.Contains(plugin.Device)))
+            var old = _graphRoutes.Select(id => _routeById[id]).ToArray();
+            var kept = new Dictionary<EngineRoute, SetRoute>();
+            var added = new List<EngineRoute>();
+            var independentPlugins = _routeById.Values.Where(r => !_graphRoutes.Contains(r.Id)).SelectMany(r => r.PluginDevices).ToHashSet();
+            foreach (var (spec, output) in specs)
             {
-                continue; // An immediate route may have claimed the plugin after the snapshot was prepared.
+                if (spec.Stages.Any(s => s.Plugin is { } plugin && independentPlugins.Contains(plugin.Device)))
+                {
+                    continue; // An immediate route may have claimed the plugin after the snapshot was prepared.
+                }
+
+                var existing = reset ? null : old.FirstOrDefault(r => !kept.ContainsKey(r) && r.CanRefreshJunctions(spec with { Route = r.Id }, output));
+                if (existing is not null)
+                {
+                    kept.Add(existing, spec with { Route = existing.Id });
+                }
+                else
+                {
+                    added.Add(CreateRoute(spec, output, problems));
+                }
             }
 
-            var existing = reset ? null : old.FirstOrDefault(r => !kept.ContainsKey(r) && r.CanRefreshJunctions(spec with { Route = r.Id }, output));
-            if (existing is not null)
+            foreach (var route in old.Where(r => !kept.ContainsKey(r)))
             {
-                kept.Add(existing, spec with { Route = existing.Id });
+                _routeById.Remove(route.Id);
+                _graphRoutes.Remove(route.Id);
+                Retire(route);
             }
-            else
+
+            foreach (var (route, spec) in kept)
             {
-                added.Add(CreateRoute(spec, output, problems));
+                route.RefreshJunctions(spec);
             }
-        }
 
-        foreach (var route in old.Where(r => !kept.ContainsKey(r)))
+            foreach (var route in added)
+            {
+                _routeById.Add(route.Id, route);
+                _graphRoutes.Add(route.Id);
+                Volatile.Write(ref _noteRoutes, [.. _noteRoutes, route]);
+            }
+
+            foreach (var track in old.Concat(added).Select(r => r.Track).Distinct())
+            {
+                Index(track);
+            }
+
+        }
+        finally
         {
-            _routeById.Remove(route.Id);
-            _graphRoutes.Remove(route.Id);
-            Retire(route);
+            UseRoutePlugins();
         }
-
-        foreach (var (route, spec) in kept)
-        {
-            route.RefreshJunctions(spec);
-        }
-
-        foreach (var route in added)
-        {
-            _routeById.Add(route.Id, route);
-            _graphRoutes.Add(route.Id);
-            Volatile.Write(ref _noteRoutes, [.. _noteRoutes, route]);
-        }
-
-        foreach (var track in old.Concat(added).Select(r => r.Track).Distinct())
-        {
-            Index(track);
-        }
-
-        UseRoutePlugins();
     }
 
     /// <summary>
@@ -890,22 +896,28 @@ internal sealed class MidiEngine : IDisposable
                 return;
             }
 
-            var route = CreateRoute(spec, output, problems);
-            if (_routeById.Remove(spec.Route, out var previous))
+            try
             {
-                Retire(previous);
-            }
+                var route = CreateRoute(spec, output, problems);
+                if (_routeById.Remove(spec.Route, out var previous))
+                {
+                    Retire(previous);
+                }
 
-            _routeById[spec.Route] = route;
-            if (spec.GraphId != 0)
+                _routeById[spec.Route] = route;
+                if (spec.GraphId != 0)
+                {
+                    _graphRoutes.Add(spec.Route);
+                }
+
+                Volatile.Write(ref _noteRoutes, [.. _noteRoutes, route]);
+                Index(spec.Track);
+                Bind(route);
+            }
+            finally
             {
-                _graphRoutes.Add(spec.Route);
+                UseRoutePlugins();
             }
-
-            Volatile.Write(ref _noteRoutes, [.. _noteRoutes, route]);
-            Index(spec.Track);
-            Bind(route);
-            UseRoutePlugins();
         }
     }
 
@@ -929,6 +941,7 @@ internal sealed class MidiEngine : IDisposable
 
     private EngineRoute CreateRoute(SetRoute spec, IMidiOutput? output, List<EngineProblem> problems)
     {
+        _plugins.RetainRouteCandidates(spec.Stages.Where(s => s.Plugin is not null).Select(s => s.Plugin!.Device));
         var route = EngineRoute.Create(spec, output, Playback, Meter, effect => Effect(effect, problems), out var unknown);
         route.StoppedTempo = StoppedTempo();
         if (unknown is not null)

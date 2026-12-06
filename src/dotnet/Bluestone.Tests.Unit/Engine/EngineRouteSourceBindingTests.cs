@@ -155,6 +155,32 @@ public sealed class EngineRouteSourceBindingTests
     }
 
     [Fact]
+    public void RoutePluginCandidatesSurviveGraphSweepsUntilOwnershipCommits()
+    {
+        const int frames = 64;
+        using var directory = new TestDirectory();
+        var shape = new ExchangeOptions(frames, 0, 2);
+        var exchangePath = directory.File("plugin");
+        using var worker = WorkerBlockExchange.Create(exchangePath, shape, 1);
+        using var plugins = new PluginRegistry(restarted: false);
+        var routePlugin = Guid.NewGuid();
+        plugins.RetainRouteCandidates([routePlugin]);
+        var link = new DescribedPluginLink(shape, 1, TimeSpan.Zero, false, 0, new PluginDataPlane(exchangePath, 1, shape));
+        var instance = plugins.Attach(routePlugin, "Route effect", link, []);
+
+        var graphPlugin = Guid.NewGuid();
+        plugins.RetainGraphCandidates([graphPlugin]);
+        plugins.Use(graph: true, [graphPlugin]);
+        plugins.ReleaseGraphCandidates();
+        Assert.True(instance.IsAttached);
+
+        plugins.Use(graph: false, [routePlugin]);
+        Assert.True(instance.IsAttached);
+        plugins.Use(graph: false, []);
+        Assert.False(instance.IsAttached);
+    }
+
+    [Fact]
     public void TestRender_ReportsAnUnroutableNoteInsteadOfReturningSilentSamples()
     {
         const int frames = 64;

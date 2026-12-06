@@ -314,6 +314,9 @@ follow-ups.
      (`HostBlockExchange` withdraw path, `PluginBlockPipeline` Busy submit). Design: a `TryCollect` Withdrawn
      status (a contract change; check it against ADR 0044 first), a per-slot event history, and undelivered events
      carried into the next block at offset 0, with overflow counted in `InputEventsDropped`.
+   - `TestRender` preflights all note routes but does not pin route topology through the offline render. A concurrent
+     route edit can invalidate the preflight and produce a partial test render; holding `_routes` for the render
+     could block live MIDI, so a coherent snapshot/version check is deferred.
    - The render-ahead `heardIn` estimate in `AudioOutput` has an error that skews audio against the timeline; the
      loop-aware follow (ADR 0032) now tolerates the skew at the wrap but does not remove it.
    - Every mixer or device parameter edit still runs a full sync and plan reload. Not built: a parameter fast path

@@ -18,6 +18,7 @@ internal sealed class PluginRegistry : IDisposable
     private HashSet<Guid> _graph = [];
     private readonly HashSet<Guid> _graphCandidates = [];
     private HashSet<Guid> _routes = [];
+    private readonly HashSet<Guid> _routeCandidates = [];
 
     /// <param name="restarted">Started after a crash: each instance sweeps its plugin's notes before its first block.</param>
     public PluginRegistry(bool restarted) => _restarted = restarted;
@@ -83,6 +84,15 @@ internal sealed class PluginRegistry : IDisposable
         }
     }
 
+    /// <summary>Reserves route devices before their route becomes visible to ownership tracking.</summary>
+    public void RetainRouteCandidates(IEnumerable<Guid> keys)
+    {
+        lock (_gate)
+        {
+            _routeCandidates.UnionWith(keys);
+        }
+    }
+
     /// <summary>The devices the graph (or the live routes) use now; instances neither uses are released.</summary>
     public void Use(bool graph, IEnumerable<Guid> keys)
     {
@@ -95,6 +105,7 @@ internal sealed class PluginRegistry : IDisposable
             else
             {
                 _routes = [.. keys];
+                _routeCandidates.Clear();
             }
 
             ReleaseUnused();
@@ -150,12 +161,14 @@ internal sealed class PluginRegistry : IDisposable
 
             _plugins.Clear();
             _graphCandidates.Clear();
+            _routeCandidates.Clear();
         }
     }
 
     private void ReleaseUnused()
     {
-        foreach (var gone in _plugins.Keys.Where(k => !_graph.Contains(k) && !_graphCandidates.Contains(k) && !_routes.Contains(k)).ToList())
+        foreach (var gone in _plugins.Keys.Where(k => !_graph.Contains(k) && !_graphCandidates.Contains(k) && !_routes.Contains(k)
+            && !_routeCandidates.Contains(k)).ToList())
         {
             _plugins.Remove(gone, out var entry);
             entry!.Instance.Dispose();
