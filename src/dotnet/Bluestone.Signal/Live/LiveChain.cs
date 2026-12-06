@@ -116,6 +116,18 @@ public sealed class LiveChain
     /// <summary>Forgets observations not made in one source-output generation. Processing thread only.</summary>
     public void ClearObservationsUnlessSourceVersion(long version) => Notes.ClearUnlessSourceVersion(version);
 
+    /// <summary>Resets source provenance state in stages after the route binds to another source. Processing thread only.</summary>
+    public void ResetSourceVersions()
+    {
+        foreach (var (processor, _) in _stages)
+        {
+            if (processor is ILiveSourceVersionReset reset)
+            {
+                reset.ResetSourceVersion();
+            }
+        }
+    }
+
     /// <summary>Events lost because a block held more than the buffers' capacity.</summary>
     public long Dropped => _current.Dropped + _next.Dropped + _handled.Dropped + _produced.Dropped + _around.Dropped;
 

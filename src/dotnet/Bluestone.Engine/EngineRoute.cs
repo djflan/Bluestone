@@ -771,6 +771,7 @@ internal sealed class EngineRoute : ILiveEventSource
         if (Interlocked.CompareExchange(ref _observationsToClearGeneration, -1, generation) == generation)
         {
             _chain.ClearObservationsFromStage(0);
+            _chain.ResetSourceVersions();
         }
     }
 

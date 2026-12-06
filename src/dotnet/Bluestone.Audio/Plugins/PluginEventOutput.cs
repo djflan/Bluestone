@@ -40,6 +40,7 @@ public sealed class PluginEventOutput
     private long _publishedAt;
     private long _failureVersion;
     private int _available = 1;
+    private int _clearNotesOnNextPublish;
 
     /// <summary>Whether the source delivered its latest block. Read without locking.</summary>
     public bool IsAvailable => Volatile.Read(ref _available) != 0;
@@ -113,6 +114,16 @@ public sealed class PluginEventOutput
         bool retireGeneration,
         bool available)
     {
+        if (Interlocked.Exchange(ref _clearNotesOnNextPublish, 0) != 0)
+        {
+            _heldCount = 0;
+            _heldRetiredReleaseCount = 0;
+            Array.Clear(_notes);
+            Array.Clear(_staleNotes);
+            _noteCount = 0;
+            Volatile.Write(ref _notesHeld, 0);
+        }
+
         if (available)
         {
             Volatile.Write(ref _available, 1);
@@ -158,6 +169,8 @@ public sealed class PluginEventOutput
         _heldContext = context;
         events[.._heldCount].CopyTo(_held);
     }
+
+    internal void ClearNotesOnNextPublish() => Interlocked.Exchange(ref _clearNotesOnNextPublish, 1);
 
     // Moves the notes sounding now into the failed generation's release debt, before the failure's releases go out, so
     // those releases (and any owed into later blocks) cannot end notes from a recovered generation.

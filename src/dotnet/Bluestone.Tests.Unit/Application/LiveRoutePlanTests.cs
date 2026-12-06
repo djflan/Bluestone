@@ -179,6 +179,36 @@ public sealed class LiveRoutePlanTests
         Assert.Single(LiveRoutePlan.FindAll(project, keys.Id, Catalog, (_, _) => null));
     }
 
+    [Fact]
+    public void ReconvergingRoutes_KeepObservationsFromBothArms()
+    {
+        var track = Track.Create("Keys");
+        var left = DeviceChain.Create(ChainOwner.Rack, "Left");
+        var right = DeviceChain.Create(ChainOwner.Rack, "Right");
+        var shared = DeviceChain.Create(ChainOwner.Rack, "Shared") with { Devices = [Of(SynthB)] };
+        var project = Project.CreateNew() with { Sequence = Sequence.CreateEmpty(Bluestone.Domain.Time.Ppqn.Default).WithTrack(track) };
+        project = project
+            .WithChain(DeviceChain.Create(ChainOwner.ForTrack(track.Id)))
+            .WithChain(left)
+            .WithChain(right)
+            .WithChain(shared) with
+        {
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Events, SignalNode.Track(track.Id), SignalNode.Rack(left.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Track(track.Id), SignalNode.Rack(right.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Rack(left.Id), SignalNode.Rack(shared.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Rack(right.Id), SignalNode.Rack(shared.Id)),
+            ],
+        };
+
+        var plan = Assert.Single(LiveRoutePlan.FindAll(project, track.Id, Catalog, (_, _) => null));
+
+        Assert.Contains(new LiveJunction(left.Id.Value, 0), plan.Junctions);
+        Assert.Contains(new LiveJunction(right.Id.Value, 0), plan.Junctions);
+        Assert.Contains(new LiveJunction(shared.Id.Value, 0), plan.Junctions);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

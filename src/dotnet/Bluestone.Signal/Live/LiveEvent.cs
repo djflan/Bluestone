@@ -168,6 +168,16 @@ public sealed class LiveEventBuffer
         }
     }
 
+    internal void Replace(int index, in LiveEvent e)
+    {
+        if ((uint)index >= (uint)Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        _items[index] = e;
+    }
+
     public void AddRange(ReadOnlySpan<LiveEvent> events)
     {
         foreach (var e in events)

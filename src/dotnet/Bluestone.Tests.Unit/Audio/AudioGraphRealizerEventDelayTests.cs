@@ -64,6 +64,43 @@ public sealed class AudioGraphRealizerEventDelayTests
         Assert.Equal(0, realized.Graph.LatencyFrames);
     }
 
+    [Fact]
+    public void ReactivatingAnEventSource_ClearsNotesHeldBeforeItWasDisconnected()
+    {
+        var sourceKey = Guid.NewGuid();
+        var instrumentKey = Guid.NewGuid();
+        AudioGraphDescription Description(bool connected)
+        {
+            var builder = new AudioGraphDescriptionBuilder();
+            var source = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, sourceKey, "Chords"));
+            var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, instrumentKey, "Synth"));
+            if (connected)
+            {
+                builder.ConnectEvents(source, instrument);
+            }
+
+            builder.ConnectToMaster(source);
+            builder.ConnectToMaster(instrument);
+            return builder.Build(0, [sourceKey, instrumentKey]);
+        }
+
+        var processor = new SilentProcessor();
+        using var realizer = new AudioGraphRealizer(Rate, Block, _ => processor) { DelayEventsOneBlock = true };
+        var active = Description(connected: true);
+        realizer.Realize(active);
+        var sourceNode = realizer.PluginNodes[sourceKey];
+        var context = new AudioRenderContext(Block, Rate, false, 0, false);
+        sourceNode.EventOutput.Publish(context, [PluginEvent.NoteOn(0, 0, 69, 100)]);
+        sourceNode.EventOutput.Publish(context, []);
+        Assert.True(sourceNode.EventOutput.NotesHeld);
+
+        realizer.Realize(Description(connected: false));
+        realizer.Realize(active);
+        sourceNode.EventOutput.Publish(context, []);
+
+        Assert.False(sourceNode.EventOutput.NotesHeld);
+    }
+
     private sealed class SilentProcessor : IPluginProcessor
     {
         public event EventHandler<NotificationKind>? Changed
