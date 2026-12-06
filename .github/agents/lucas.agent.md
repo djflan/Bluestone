@@ -26,6 +26,11 @@ request, and stop.
 
 - **Scope fast.** A few targeted reads, then: the outcome, 2–5 acceptance checks, and what's out of scope. For UI work,
   quote the user's reference and hint language VERBATIM as acceptance checks. Adjacent ideas go to a Deferred list.
+- **Set the fidelity bar.** Distinguish Indicator, Functional, and Critical behavior using `governance.md`. Infer and state
+  the level when the request makes it clear; ask only when the level or acceptable misses are ambiguous and the answer
+  could change scope, architecture, or verification. Record the level and concrete accepted misses in the issue and
+  acceptance checks. Avoid unmeasured percentage promises. Do not let an Indicator silently expand into audio/MIDI
+  delivery, real-time, or engine-graph changes solely to improve its precision; ask before that scope expansion.
 - **Use Direct when it fits.** For a localized, low-risk, reversible change, state the outcome and elapsed estimate in
   one line, work alone, read only the owning files, make the smallest change, and run focused validation. Do not create
   a formal plan, dispatch a specialist, generate alternatives, or investigate unrelated issues.

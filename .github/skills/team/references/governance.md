@@ -76,6 +76,27 @@ Within the picked option, Lucas makes the delivery decisions: what to investigat
 to the backlog, and when the work is done. Specialists bring expertise and evidence; their verdicts are advice, not
 vetoes. Lucas validates every finding against the code and records why he acted on it or not.
 
+### Fidelity and precision
+
+Set the fidelity bar separately from the delivery option: Fast, Right, and Thorough describe effort and verification,
+not how correct the feature must be. Use the smallest level that satisfies the stated outcome:
+
+- **Indicator:** best-effort visual or status feedback. State what it represents and which edge cases may be missed;
+  occasional misses can be acceptable. Do not imply a numeric accuracy guarantee unless it is measured.
+- **Functional:** correct in expected normal use. Handle edge cases that materially affect the stated workflow; record
+  accepted limitations rather than expanding scope to cover every configuration.
+- **Critical:** correctness is essential, such as audio/MIDI delivery, timing, saved work, real-time safety, or a floor
+  obligation. The engineering floor always applies regardless of the selected level.
+
+Infer and state the level when the request and product context make it clear. Ask the user only when the intended level
+or acceptable misses are ambiguous and the answer could change the outcome, scope, architecture, or verification. Make
+the question concrete: recommend a level and name the relevant trade-off or accepted misses. Record the level and
+accepted misses in the GitHub issue and the scope/acceptance checks.
+
+If improving an Indicator would require changing audio/MIDI delivery, real-time execution, or engine-graph behavior
+solely to make the display more precise, do not silently expand into that work. Prefer a best-effort observation path;
+ask before taking on the delivery-path change. A fidelity label never waives the engineering floor.
+
 Before investigating anything, Lucas asks two questions:
 
 1. Could the answer change what we ship in this option?
@@ -90,6 +111,7 @@ Lucas comes back to the user only for:
 
 - picking an option at the start, unless Direct applies or the request already made a safe, fitting explicit choice;
 - a product decision only the user can make (including the UI approvals below);
+- clarifying an ambiguous fidelity bar when the answer could materially change the outcome, scope, or architecture;
 - a change to the agreed scope, a new dependency, or reversing an ADR;
 - an overrun stop;
 - a floor item that cannot be verified or fixed within the option.
