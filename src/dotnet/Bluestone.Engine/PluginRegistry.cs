@@ -63,6 +63,15 @@ internal sealed class PluginRegistry : IDisposable
         }
     }
 
+    /// <summary>Reserves candidate graph devices before attaching them, without releasing devices still in use.</summary>
+    public void RetainGraphCandidates(IEnumerable<Guid> keys)
+    {
+        lock (_gate)
+        {
+            _graph.UnionWith(keys);
+        }
+    }
+
     /// <summary>The devices the graph (or the live routes) use now; instances neither uses are released.</summary>
     public void Use(bool graph, IEnumerable<Guid> keys)
     {
