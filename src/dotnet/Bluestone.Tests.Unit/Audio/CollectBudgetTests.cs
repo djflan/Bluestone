@@ -11,9 +11,8 @@ using Bluestone.Tests.Unit.Plugins;
 namespace Bluestone.Tests.Unit.Audio;
 
 /// <summary>
-/// Plugin collects in the engine's device callback share one budget (ADR 0044 step 7): with workers that never answer,
-/// a callback with several depth-1 plugins waits no longer than the budget in all, at 64 and 128 frames, although each
-/// plugin's own collect wait is longer than the whole block.
+/// Plugin collects in the engine's device callback share one budget (ADR 0044 step 7). Stalled-worker tests exercise
+/// 64 and 128 frames; the three-plugin test measures Render wall time of qualified depth-1 misses, not worker-wait time.
 /// </summary>
 public sealed class CollectBudgetTests : IDisposable
 {
@@ -26,49 +25,73 @@ public sealed class CollectBudgetTests : IDisposable
     [Theory]
     [InlineData(64)]
     [InlineData(128)]
-    public void ACallbackWithSeveralPluginsThatNeverAnswer_WaitsNoLongerThanTheBudgetInAll(int frames)
+    public void FastestRenderTimeForDepthOneDeadlineMisses_IsWithinTheBudgetAndTolerance(int frames)
     {
         var shape = new ExchangeOptions(frames, 0, 2);
-        var workers = new List<WorkerBlockExchange>();
-        var instances = new List<AttachedPluginInstance>();
-        var builder = new AudioGraphBuilder();
-        for (var i = 0; i < 3; i++)
-        {
-            var path = _directory.File($"plugin-{i}");
-            workers.Add(WorkerBlockExchange.Create(path, shape, 1));
-            var instance = new AttachedPluginInstance(shape, 1, TimeSpan.FromMilliseconds(2), bypassOnFailure: false);
-            instance.Attach(new PluginDataPlane(path, 1, shape));
-            instances.Add(instance);
-            builder.ConnectToMaster(builder.AddNode(new PluginNode(instance, $"Plugin {i}", frames)));
-        }
+        const int rounds = 7;
+        const int callbacksPerRound = 3;
+        const int warmupCallbacks = 1;
+        var budget = TimeSpan.FromSeconds(Share * frames / Rate);
+        var renderTimes = new List<TimeSpan>(rounds * (callbacksPerRound - warmupCallbacks));
 
-        try
+        for (var round = 0; round < rounds; round++)
         {
-            using var engine = new AudioEngine(Rate, frames, streamFromDisk: false) { CollectBudgetShare = Share };
-            engine.Publish(builder.Build(frames, new MixerStripState()));
-            var buffer = new float[2 * frames];
-            var budget = TimeSpan.FromSeconds(Share * frames / Rate);
-            var waits = new List<TimeSpan>();
-            for (var callback = 0; callback < 20; callback++)
+            var workers = new List<WorkerBlockExchange>();
+            var instances = new List<AttachedPluginInstance>();
+            try
             {
-                var started = Stopwatch.GetTimestamp();
-                engine.Render(buffer, frames, 2, new AudioDeviceBlock(callback * frames, started, TimeSpan.Zero, Rate, false));
-                waits.Add(Stopwatch.GetElapsedTime(started));
-            }
+                var builder = new AudioGraphBuilder();
+                for (var i = 0; i < 3; i++)
+                {
+                    var path = _directory.File($"plugin-{round}-{i}");
+                    workers.Add(WorkerBlockExchange.Create(path, shape, 1));
+                    var instance = new AttachedPluginInstance(shape, 1, TimeSpan.FromMilliseconds(2), bypassOnFailure: false);
+                    instances.Add(instance);
+                    instance.Attach(new PluginDataPlane(path, 1, shape));
+                    builder.ConnectToMaster(builder.AddNode(new PluginNode(instance, $"Plugin {i}", frames)));
+                }
 
-            // Unbounded, every callback would wait 3 × 2 ms; the budget is 0.8 ms at 64 frames and 1.6 ms at 128. The
-            // shortest callback is the one the test thread was not descheduled in (hosted runners run other tests at
-            // the same time), so it shows the budget itself: never passed by more than the time to give up a block.
-            var shortest = waits.Min();
-            Assert.True(shortest <= budget + TimeSpan.FromMilliseconds(0.25), $"Shortest callback {shortest.TotalMilliseconds:0.000} ms; budget {budget.TotalMilliseconds:0.000} ms.");
-            Assert.All(buffer, s => Assert.Equal(0f, s));
-            Assert.All(instances, i => Assert.True(i.LiveDeadlineMisses > 0));
+                using var engine = new AudioEngine(Rate, frames, streamFromDisk: false) { CollectBudgetShare = Share };
+                engine.Publish(builder.Build(frames, new MixerStripState()));
+                var buffer = new float[2 * frames];
+                for (var callback = 0; callback < callbacksPerRound; callback++)
+                {
+                    var missesBefore = instances.Select(i => i.LiveDeadlineMisses).ToArray();
+                    var started = Stopwatch.GetTimestamp();
+                    engine.Render(buffer, frames, 2, new AudioDeviceBlock(callback * frames, started, TimeSpan.Zero, Rate, false));
+                    var renderTime = Stopwatch.GetElapsedTime(started);
+
+                    // A miss marks a depth-1 late result; it is not a measurement of time spent waiting on workers.
+                    for (var i = 0; i < instances.Count; i++)
+                    {
+                        Assert.Equal(1L, instances[i].LiveDeadlineMisses - missesBefore[i]);
+                    }
+
+                    Assert.All(buffer, s => Assert.Equal(0f, s));
+                    if (callback >= warmupCallbacks)
+                    {
+                        renderTimes.Add(renderTime);
+                    }
+                }
+            }
+            finally
+            {
+                instances.ForEach(i => i.Dispose());
+                workers.ForEach(w => w.Dispose());
+            }
         }
-        finally
-        {
-            instances.ForEach(i => i.Dispose());
-            workers.ForEach(w => w.Dispose());
-        }
+
+        var orderedTimes = renderTimes.Order().ToArray();
+        Assert.Equal(rounds * (callbacksPerRound - warmupCallbacks), orderedTimes.Length);
+        var fastest = orderedTimes[0];
+        var tolerance = TimeSpan.FromMilliseconds(0.25);
+        // The miss counters qualify depth-1 late results, not worker-wait time. The fastest Render sample reduces
+        // sensitivity to scheduler preemption; the lower bound also rejects a callback that skipped waiting.
+        var lowerBound = budget - tolerance;
+        var upperBound = budget + tolerance;
+        Assert.True(
+            fastest >= lowerBound && fastest <= upperBound,
+            $"Fastest Render wall time for {orderedTimes.Length} depth-1 deadline-miss callbacks was {fastest.TotalMilliseconds:0.000} ms (range {fastest.TotalMilliseconds:0.000}-{orderedTimes[^1].TotalMilliseconds:0.000} ms); expected {lowerBound.TotalMilliseconds:0.000}-{upperBound.TotalMilliseconds:0.000} ms around budget {budget.TotalMilliseconds:0.000} ms.");
     }
 
     [Theory]
