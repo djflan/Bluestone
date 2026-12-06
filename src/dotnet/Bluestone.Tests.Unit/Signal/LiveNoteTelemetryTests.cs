@@ -116,6 +116,26 @@ public sealed class LiveNoteTelemetryTests
     }
 
     [Fact]
+    public void AFailedStageThatDoesNotHandleNotes_LeavesTheNotesPassingAroundItLit()
+    {
+        var stage = new FailingStage();
+        var after = Guid.NewGuid();
+        var chain = new LiveChain(
+            [(stage, EventClass.Controllers)],
+            capacity: 64,
+            junctions: [new(Input, 0), new(after, 1)]);
+        var output = new LiveEventBuffer(64);
+
+        chain.Process(new LiveBlock(0, 1), [LiveEvent.NoteOn(0, 0, 60, 100)], output);
+        Assert.True(chain.Notes.HasHeldNotes(after));
+
+        stage.FailNext = true;
+        output.Clear();
+        chain.Process(new LiveBlock(1, 2), [], output);
+        Assert.True(chain.Notes.HasHeldNotes(after));
+    }
+
+    [Fact]
     public void ObservingAndReleasingJunctions_InSteadyState_AllocatesNothing()
     {
         var chain = new LiveChain([], junctions: [new(Input, 0), new(Output, 0)]);

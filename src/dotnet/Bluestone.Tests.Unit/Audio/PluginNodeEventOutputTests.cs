@@ -201,6 +201,35 @@ public sealed class PluginNodeEventOutputTests
     }
 
     [Fact]
+    public void AReleaseAfterTheFailedGenerationsLedgerDrains_EndsARecoveredSameKeyNote()
+    {
+        var processor = new EmittingProcessor();
+        var node = new PluginNode(processor, "Source", Block);
+        for (var block = 0; block < 5; block++)
+        {
+            processor.Next = Enumerable.Repeat(PluginEvent.NoteOn(0, 0, 60, 100), 60).ToArray();
+            Render(node, block * Block);
+        }
+
+        processor.Fail = true;
+        Render(node, 5 * Block);
+        processor.Fail = false;
+
+        // 300 notes were held, but the node owes at most 255 releases for one key; let them all go out.
+        for (var block = 6; block < 12; block++)
+        {
+            Render(node, block * Block);
+        }
+
+        processor.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        Render(node, 12 * Block);
+        Assert.True(node.NotesHeld);
+        processor.Next = [PluginEvent.NoteOff(0, 0, 60)];
+        Render(node, 13 * Block);
+        Assert.False(node.NotesHeld);
+    }
+
+    [Fact]
     public void ARemovedListener_HearsNothingMore()
     {
         var processor = new EmittingProcessor();
