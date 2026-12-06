@@ -95,6 +95,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private int _delayToMaster;
     private double _stoppedTempo = 120;
     private int _resetNotesAfterStreamClose;
+    private int _observationsToClearGeneration = -1;
     private long _sourceFailureVersion;
 
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
@@ -299,6 +300,7 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         var generation = Interlocked.Increment(ref _generation);
+        Volatile.Write(ref _observationsToClearGeneration, generation);
         Volatile.Write(ref _sourceNode, node);
         Volatile.Write(ref _sourceFailureVersion, node?.EventOutput.FailureVersion ?? 0);
         _tap = node is null ? null : new SourceTap(this, generation);
@@ -570,6 +572,7 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         var count = _releaseOwed ? Release(events) : 0;
+        ClearObservationsForBinding(generation);
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         _input.Clear();
         for (var index = 0; index < received.Length; index++)
@@ -713,6 +716,7 @@ internal sealed class EngineRoute : ILiveEventSource
                 ReleaseExternal(block);
             }
 
+            ClearObservationsForBinding(generation);
             while (_input.Count < _input.Capacity && ring.TryRead(out var e, out var written, out var writtenSourceVersion))
             {
                 if (written == generation)
@@ -759,6 +763,15 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         return false;
+    }
+
+    private void ClearObservationsForBinding(int generation)
+    {
+        // A block that raced a rebind must not consume the reset for the next binding.
+        if (Interlocked.CompareExchange(ref _observationsToClearGeneration, -1, generation) == generation)
+        {
+            _chain.ClearObservationsFromStage(0);
+        }
     }
 
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.
