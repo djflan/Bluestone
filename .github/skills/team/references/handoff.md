@@ -12,6 +12,7 @@ Run log: <absolute path of the run log>  Mode: <mode>  Phase: <phase>  Model: <m
 Goal: <one sentence, observable outcome>
 Context: <what has been decided so far; links to files, ADRs, issues; the pinned SHA for reviews>
 Risk/UI tier: <routine, elevated, or high risk; and directional, material, routine, or not applicable>
+Fidelity: <Indicator | Functional | Critical; what must be correct; concrete accepted misses/limitations>
 Option picked: <Fast | Right | Thorough, and what it includes and skips>
 Scope: <what to look at or change>
 Don't investigate: <adjacent, pre-existing, or out-of-option areas; note them in one line if seen, don't chase them>
@@ -56,7 +57,9 @@ Severity:
 
 Also tag each finding **caused by this change**, **pre-existing**, or **speculative**; Lucas fixes the first kind and
 backlogs or drops the others (`governance.md`, "Decision authority"). Report "no findings in my area" when that is
-the result. Never pad.
+the result. Never pad. Judge findings against the stated fidelity level and acceptance checks: do not report an
+explicitly accepted miss as a defect. Floor issues remain actionable at every level. If the level or accepted misses are
+missing or unclear, flag that to Lucas rather than silently assuming a stricter bar.
 
 ## Build report (editing members)
 

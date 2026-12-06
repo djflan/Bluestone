@@ -15,7 +15,8 @@ post to the pull request unless the user asks.
    `git merge-base origin/<base> <sha>`. Every reviewer reviews exactly that diff:
    `git --no-pager diff <merge-base> <sha>`. If the branch moves during the review, say so and keep the pinned SHA.
 3. Read the PR body and the linked issue, so the review checks what the change claims as well as the code.
-   For user-facing UI, collect the recorded tier, the user's relevant acceptance language, supplied references, and
+   Collect the recorded fidelity level, acceptance checks, and accepted misses from the issue/PR. For user-facing UI,
+   also collect the recorded tier, the user's relevant acceptance language, supplied references, and
    the evidence and approvals that tier requires under `.github/skills/team/references/governance.md`.
 
 ## 2. Staff
@@ -52,6 +53,8 @@ Keep rejected findings out of the report, but count them.
 
 Rate each confirmed finding by whether this change caused it, and whether a miss is expensive or hard to undo
 (`governance.md`, "Decision authority"). Pre-existing and low-cost findings are reported as backlog, not blockers.
+Also judge each finding against the recorded fidelity level and acceptance checks: accepted misses are not defects,
+while floor issues remain actionable at any level.
 For platform findings, apply [`docs/platform-support.md`](../../../../../docs/platform-support.md): missing Tier 2
 parity is not by itself a defect, but real regressions, shared architectural defects, and floor issues remain
 actionable on every tier.
