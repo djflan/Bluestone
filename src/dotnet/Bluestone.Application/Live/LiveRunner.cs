@@ -42,6 +42,7 @@ namespace Bluestone.Application.Live;
 internal sealed class LiveRunner : ILiveEventSource
 {
     private LiveRoutePlan _plan;
+    private long _appliedJunctionVersion;
 
     private const int Capacity = 512;
 
@@ -116,7 +117,7 @@ internal sealed class LiveRunner : ILiveEventSource
 
     public LiveNoteTelemetry Notes => _chain.Notes;
 
-    internal void RefreshJunctions(LiveRoutePlan plan, bool applyObservations)
+    internal void RefreshJunctions(LiveRoutePlan plan, bool applyObservations, long version)
     {
         if (!Plan.IsSameAs(plan))
         {
@@ -126,14 +127,20 @@ internal sealed class LiveRunner : ILiveEventSource
         Volatile.Write(ref _plan, plan);
         if (applyObservations)
         {
-            ApplyJunctions(plan.Junctions);
+            ApplyJunctions(plan.Junctions, version);
         }
     }
 
-    internal bool ApplyJunctions(ImmutableArray<LiveJunction> junctions)
+    internal bool ApplyJunctions(ImmutableArray<LiveJunction> junctions, long version)
     {
+        if (version < _appliedJunctionVersion)
+        {
+            return false;
+        }
+
         if (_appliedJunctions.SequenceEqual(junctions))
         {
+            _appliedJunctionVersion = version;
             return false;
         }
 
@@ -143,6 +150,7 @@ internal sealed class LiveRunner : ILiveEventSource
         }
 
         _appliedJunctions = junctions;
+        _appliedJunctionVersion = version;
         return true;
     }
 

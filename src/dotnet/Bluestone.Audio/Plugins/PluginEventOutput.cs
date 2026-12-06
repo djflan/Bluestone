@@ -116,8 +116,6 @@ public sealed class PluginEventOutput
     {
         if (Interlocked.Exchange(ref _clearNotesOnNextPublish, 0) != 0)
         {
-            _heldCount = 0;
-            _heldRetiredReleaseCount = 0;
             Array.Clear(_notes);
             Array.Clear(_staleNotes);
             _noteCount = 0;

@@ -41,6 +41,7 @@ public sealed class AudioGraphRealizer : IDisposable
     private readonly List<ClipPlayerNode> _retired = [];
     private readonly LatencyCompensation _compensation = new();
     private readonly HashSet<PluginNode> _eventSources = [];
+    private readonly HashSet<PluginNode> _activePlugins = [];
 
     /// <param name="sampleRate">The engine's rate.</param>
     /// <param name="blockFrames">The engine's block size.</param>
@@ -241,14 +242,17 @@ public sealed class AudioGraphRealizer : IDisposable
             plugin.EventOutput.DelayBlocks = DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0;
         }
 
-        foreach (var source in eventSources)
+        var activePlugins = nodes.OfType<PluginNode>().ToHashSet();
+        foreach (var plugin in activePlugins)
         {
-            if (!_eventSources.Contains(source))
+            if (!_activePlugins.Contains(plugin))
             {
-                source.EventOutput.ClearNotesOnNextPublish();
+                plugin.EventOutput.ClearNotesOnNextPublish();
             }
         }
 
+        _activePlugins.Clear();
+        _activePlugins.UnionWith(activePlugins);
         _eventSources.Clear();
         _eventSources.UnionWith(eventSources);
 
@@ -296,13 +300,14 @@ public sealed class AudioGraphRealizer : IDisposable
 
         _retired.Clear();
         _clips.Clear();
+        _activePlugins.Clear();
+        _eventSources.Clear();
         foreach (var plugin in _plugins.Values)
         {
             plugin.Processor.Changed -= OnPluginChanged;
         }
 
         _plugins.Clear();
-        _eventSources.Clear();
     }
 
     private AudioNode NodeFor(DescribedNode described, ImmutableArray<string>.Builder problems, ImmutableDictionary<Guid, int>.Builder latency) =>

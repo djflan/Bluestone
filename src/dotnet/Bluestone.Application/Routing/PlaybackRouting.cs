@@ -27,6 +27,10 @@ public sealed record PreparedRouting(
     ImmutableArray<ResolvedTrackOutput> Tracks,
     SignalGraphResult Graph)
 {
+    internal Project Project { get; init; } = null!;
+
+    internal DeviceCatalog Devices { get; init; } = null!;
+
     /// <summary>Translated external instrument parameter automation (ADR 0031), after <see cref="Parts"/> in plan order.</summary>
     public ImmutableArray<ParameterPart> ParameterParts { get; init; } = [];
 
@@ -150,6 +154,8 @@ public static class PlaybackRouting
         var parameterParts = HardwareAutomation.Plan(project, instruments, slots, diagnostics);
         return new PreparedRouting([.. slots], parts.ToImmutable(), diagnostics.ToImmutable(), instruments, RouteResolver.ResolveTracks(project, instruments), graph)
         {
+            Project = project,
+            Devices = devices,
             ParameterParts = parameterParts,
         };
     }

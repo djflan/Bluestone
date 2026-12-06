@@ -100,38 +100,41 @@ public sealed class LiveInputTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task JunctionObservationsStayOnTheAppliedGraphWhileARefreshIsPendingOrRejected()
+    public async Task JunctionObservationsFollowAcceptedGraphsAcrossPendingAndRejectedRefreshes()
     {
         var arp = BuiltInDevices.CreateArpeggiator(rate: 2);
         var track = await TrackWith(arp);
         var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
-        var input = _session.Project.ChainOf(track)!.Id.Value;
         _controller.Live.CoordinateJunctionUpdatesWithGraph();
         _controller.SetThruTrack(track);
         Play(60);
-        var previousGraph = _controller.Live.CaptureJunctions();
 
-        Assert.True(_controller.Live.HasJunctionNotes(input));
         Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
 
         _session.Execute(DeviceCommands.InsertDevice(track, bypass, Definitions));
         await _controller.RefreshAsync(Ct);
-        var pendingGraph = _controller.Live.CaptureJunctions();
+        var acceptedGraph = _controller.Live.CaptureJunctions();
 
-        // The refresh updated route plans before the asynchronous graph was accepted. A rejected graph must not
-        // make its new observation key authoritative.
+        // The refresh updates route plans before the corresponding audio graph is accepted.
         Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
         Assert.False(_controller.Live.HasJunctionNotes(bypass.Id.Value));
 
-        _controller.Live.ApplyJunctions(pendingGraph);
+        _session.Execute(DeviceCommands.RemoveDevice(bypass.Id, Definitions));
+        await _controller.RefreshAsync(Ct);
+        var rejectedGraph = _controller.Live.CaptureJunctions();
 
+        // Graph A is accepted after refresh B changed the reused runner again. If B is rejected, A must still
+        // control the observations instead of being discarded because the runner already has B's plan.
+        _controller.Live.ApplyJunctions(acceptedGraph);
         Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
         Assert.True(_controller.Live.HasJunctionNotes(bypass.Id.Value));
 
-        _controller.Live.ApplyJunctions(previousGraph);
+        // B is accepted, so the late A snapshot cannot put its removed junction back.
+        _controller.Live.ApplyJunctions(rejectedGraph);
+        _controller.Live.ApplyJunctions(acceptedGraph);
 
         Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
-        Assert.True(_controller.Live.HasJunctionNotes(bypass.Id.Value));
+        Assert.False(_controller.Live.HasJunctionNotes(bypass.Id.Value));
     }
 
     [Fact]

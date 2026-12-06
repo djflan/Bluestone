@@ -5,14 +5,46 @@ public sealed class LiveNoteProvenance
 {
     private readonly int[] _current = new int[LiveEvent.NoteSlots];
     private readonly int[] _stale = new int[LiveEvent.NoteSlots];
+    private readonly int[] _retiredInputReleases = new int[LiveEvent.NoteSlots];
+    private readonly bool[] _retiredInputTouched = new bool[LiveEvent.NoteSlots];
+    private readonly ushort[] _retiredInputSlots = new ushort[LiveEvent.NoteSlots];
+    private int _retiredInputSlotCount;
     private long _version;
     private bool _hasVersion;
 
     /// <summary>Observes the source generation entering this stage. Processing thread only.</summary>
     public void ObserveInput(ReadOnlySpan<LiveEvent> events)
     {
+        for (var index = 0; index < _retiredInputSlotCount; index++)
+        {
+            var slot = _retiredInputSlots[index];
+            _retiredInputReleases[slot] = 0;
+            _retiredInputTouched[slot] = false;
+        }
+
+        _retiredInputSlotCount = 0;
         foreach (var e in events)
         {
+            if (e.IsNoteOn && e.Data2 > 0 && e.Channel < 16 && e.Data1 < 128)
+            {
+                _retiredInputReleases[e.NoteSlot] = 0;
+            }
+
+            if (e.IsRetiredRelease && (e.IsNoteOff || e.IsNoteOn && e.Data2 == 0) && e.Channel < 16 && e.Data1 < 128)
+            {
+                var slot = e.NoteSlot;
+                if (!_retiredInputTouched[slot])
+                {
+                    _retiredInputSlots[_retiredInputSlotCount++] = (ushort)slot;
+                    _retiredInputTouched[slot] = true;
+                }
+
+                if (_retiredInputReleases[slot] < int.MaxValue)
+                {
+                    _retiredInputReleases[slot]++;
+                }
+            }
+
             if (e.HasSourceVersion && (!_hasVersion || e.SourceVersion > _version))
             {
                 RetireGeneration();
@@ -33,13 +65,14 @@ public sealed class LiveNoteProvenance
             return e;
         }
 
+        var isRelease = e.IsNoteOff || e.IsNoteOn && e.Data2 == 0;
         if (!_hasVersion || (!e.IsNoteOn && !e.IsNoteOff) || e.Channel >= 16 || e.Data1 >= 128)
         {
             return e;
         }
 
         var slot = e.NoteSlot;
-        if (e.IsNoteOn)
+        if (e.IsNoteOn && e.Data2 > 0)
         {
             if (_current[slot] < int.MaxValue)
             {
@@ -49,18 +82,39 @@ public sealed class LiveNoteProvenance
             return e with { SourceVersion = _version, HasSourceVersion = true, IsRetiredRelease = false };
         }
 
-        if (_stale[slot] > 0)
+        if (!isRelease)
         {
-            _stale[slot]--;
+            return e;
+        }
+
+        if (e.IsRetiredRelease || _retiredInputReleases[slot] > 0)
+        {
+            if (_retiredInputReleases[slot] > 0)
+            {
+                _retiredInputReleases[slot]--;
+            }
+
+            if (_stale[slot] > 0)
+            {
+                _stale[slot]--;
+            }
+
             return e with { SourceVersion = _version, HasSourceVersion = true, IsRetiredRelease = true };
         }
 
         if (_current[slot] > 0)
         {
             _current[slot]--;
+            return e with { SourceVersion = _version, HasSourceVersion = true, IsRetiredRelease = false };
         }
 
-        return e with { SourceVersion = _version, HasSourceVersion = true };
+        if (_stale[slot] > 0)
+        {
+            _stale[slot]--;
+            return e with { SourceVersion = _version, HasSourceVersion = true, IsRetiredRelease = true };
+        }
+
+        return e with { SourceVersion = _version, HasSourceVersion = true, IsRetiredRelease = false };
     }
 
     /// <summary>Annotates events appended since <paramref name="start"/>. Processing thread only.</summary>
@@ -83,6 +137,10 @@ public sealed class LiveNoteProvenance
     {
         Array.Clear(_current);
         Array.Clear(_stale);
+        Array.Clear(_retiredInputReleases);
+        Array.Clear(_retiredInputTouched);
+        Array.Clear(_retiredInputSlots);
+        _retiredInputSlotCount = 0;
         _version = 0;
         _hasVersion = false;
     }
