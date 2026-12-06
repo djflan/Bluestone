@@ -393,41 +393,71 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
                 _described = (rate, block);
             }
 
-            var snapshot = _playback.CaptureAudioGraphSnapshot();
-            var routing = snapshot.Routing;
-            AudioGraphDescription description;
-            ImmutableArray<string> problems;
-            if (routing is null)
+            var snapshot = _playback.CaptureAudioGraphSnapshot(retainOutputs: true);
+            var submitted = false;
+            string? path = null;
+            try
             {
-                (description, problems) = (AudioGraphDescription.Empty, []);
-            }
-            else
-            {
-                var directory = _session.FilePath is { } file ? Path.GetDirectoryName(Path.GetFullPath(file)) : null;
-                var live = _playback.Live.MonitoredInstruments;
-                _describer.Monitored = _wanted?.LowLatencyMonitoring == true ? live : [];
-                _describer.LivePlayed = live;
-                (description, problems) = _describer.Describe(routing.Project, routing.Graph, routing.Devices, directory);
-            }
+                AudioGraphDescription description;
+                ImmutableArray<string> problems;
+                if (snapshot.Routing is not { } routing)
+                {
+                    (description, problems) = (AudioGraphDescription.Empty, []);
+                }
+                else
+                {
+                    var directory = _session.FilePath is { } file ? Path.GetDirectoryName(Path.GetFullPath(file)) : null;
+                    var live = snapshot.Junctions.MonitoredInstruments;
+                    _describer.Monitored = _wanted?.LowLatencyMonitoring == true ? live : [];
+                    _describer.LivePlayed = live;
+                    (description, problems) = _describer.Describe(routing.Project, routing.Graph, routing.Devices, directory);
+                }
 
-            Watch(description);
-            Directory.CreateDirectory(_graphDirectory);
-            var id = Interlocked.Increment(ref _nextGraph);
-            var path = Path.Combine(_graphDirectory, $"graph-{id}.bsgr");
-            File.WriteAllBytes(path, AudioGraphImage.ToArray(description));
-            bool changed;
-            lock (_gate)
-            {
-                _graphFiles.Add((id, path, snapshot.Junctions));
-                changed = !problems.SequenceEqual(_describeProblems);
-                _describeProblems = problems;
-                _graphLink = link;
-                link.Send(new LoadAudioGraph(id, path, rate, block));
-            }
+                Watch(description);
+                Directory.CreateDirectory(_graphDirectory);
+                var id = Interlocked.Increment(ref _nextGraph);
+                path = Path.Combine(_graphDirectory, $"graph-{id}.bsgr");
+                File.WriteAllBytes(path, AudioGraphImage.ToArray(description));
+                string? routesPath = null;
+                if (_playback.Transport is EnginePlayback playback)
+                {
+                    routesPath = path + ".routes";
+                    using var routeFile = File.Create(routesPath);
+                    playback.WriteGraphRoutes(routeFile, snapshot.Junctions, id);
+                }
 
-            if (changed)
+                bool changed;
+                lock (_gate)
+                {
+                    if (!ReferenceEquals(link, _link) || !link.Send(new LoadAudioGraph(id, path, rate, block) { RoutesPath = routesPath }))
+                    {
+                        return;
+                    }
+
+                    submitted = true;
+                    _graphFiles.Add((id, path, snapshot.Junctions));
+                    changed = !problems.SequenceEqual(_describeProblems);
+                    _describeProblems = problems;
+                    _graphLink = link;
+                }
+
+                if (changed)
+                {
+                    Changed?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            finally
             {
-                Changed?.Invoke(this, EventArgs.Empty);
+                if (!submitted)
+                {
+                    if (path is not null)
+                    {
+                        DeleteGraph(path);
+                    }
+
+                    _playback.Live.FinishGraphSubmission(snapshot.Junctions.Version, through: false);
+                    _playback.CloseUnusedGraphOutputs();
+                }
             }
         }
     }
@@ -440,11 +470,13 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             _wanted = null;
             foreach (var (_, path, _) in _graphFiles)
             {
-                TryDelete(path);
+                DeleteGraph(path);
             }
 
             _graphFiles.Clear();
         }
+
+        _playback.Live.FinishGraphSubmission(long.MaxValue);
 
         lock (_rebuild)
         {
@@ -573,6 +605,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     void IEngineClient.Disconnected(IEngineLink link)
     {
         List<TaskCompletionSource<string?>> renders;
+        long releaseOutputsThrough;
         lock (_gate)
         {
             if (!ReferenceEquals(link, _link))
@@ -587,8 +620,11 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             Volatile.Write(ref _meters, Meters.None);
             renders = [.. _renders.Values];
             _renders.Clear();
+            releaseOutputsThrough = _graphFiles.Count == 0 ? 0 : _graphFiles[^1].Junctions.Version;
         }
 
+        _playback.Live.FinishGraphSubmission(releaseOutputsThrough);
+        _playback.CloseUnusedGraphOutputs();
         foreach (var render in renders)
         {
             render.TrySetResult("The engine stopped.");
@@ -657,8 +693,10 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
         List<string> stale;
         bool changed = false;
         LiveJunctionSnapshot? junctions = null;
+        long releaseOutputsThrough;
         lock (_gate)
         {
+            releaseOutputsThrough = _graphFiles.LastOrDefault(g => g.Id <= loaded.GraphId).Junctions?.Version ?? 0;
             stale = [.. _graphFiles.Where(g => g.Id < loaded.GraphId).Select(g => g.Path)];
             _graphFiles.RemoveAll(g => g.Id < loaded.GraphId);
             if (ReferenceEquals(link, _link) && !loaded.Applied && !loaded.Problems.IsEmpty)
@@ -684,14 +722,16 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
 
         foreach (var path in stale)
         {
-            TryDelete(path);
+            DeleteGraph(path);
         }
 
         if (junctions is not null)
         {
-            _playback.Live.ApplyJunctions(junctions);
+            _playback.Live.ApplyJunctions(junctions, loaded.GraphId);
         }
 
+        _playback.Live.FinishGraphSubmission(releaseOutputsThrough);
+        _playback.CloseUnusedGraphOutputs();
         if (changed)
         {
             Changed?.Invoke(this, EventArgs.Empty);
@@ -765,6 +805,12 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             meter.LeftValue,
             meter.RightValue,
             meter.IsReady);
+
+    private static void DeleteGraph(string path)
+    {
+        TryDelete(path);
+        TryDelete(path + ".routes");
+    }
 
     private static void TryDelete(string path)
     {

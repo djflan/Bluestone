@@ -284,6 +284,33 @@ public sealed class EnginePlaybackTests : IAsyncDisposable
     }
 
     [Fact]
+    public void ASourceTailWithoutADestination_RoundTripsAsAnObservationOnlyRoute()
+    {
+        var source = DeviceId.New();
+        var arp = BuiltInDevices.CreateArpeggiator(rate: 2);
+        var plan = new LiveRoutePlan(default, [LiveRouteStage.Run(arp)], LiveTargetKind.None, null, null, source)
+        {
+            Junctions = [new LiveJunction(arp.Id.Value, 1)],
+        };
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        var remote = (ILiveRemote)_playback;
+        Assert.True(remote.CanRun(plan, null));
+        var id = remote.Add(plan, null, Resolution, _ => null);
+        var sent = Assert.Single(link.Sent.OfType<SetRoute>());
+        var body = new byte[EngineLimits.MaxFrameBytes];
+
+        var read = Assert.IsType<SetRoute>(EngineChannel.Decode(body.AsSpan(0, EngineChannel.Encode(sent, body))));
+
+        Assert.Equal(id, read.Route);
+        Assert.Equal(source.Value, read.Source);
+        Assert.Equal(-1, read.Output);
+        Assert.Null(read.Instrument);
+        Assert.Equal(arp.Definition.Id.Value, Assert.Single(read.Stages).Device);
+        Assert.Equal(new RouteJunction(arp.Id.Value, 1), Assert.Single(read.Junctions));
+    }
+
+    [Fact]
     public void APluginEffectWithNoInstance_GoesToTheEngineAsASilentStage_ForEveryClassItHandles_SystemExclusiveIncluded()
     {
         var effect = new DeviceDefinition

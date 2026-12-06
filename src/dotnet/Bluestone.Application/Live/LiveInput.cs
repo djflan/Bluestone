@@ -66,16 +66,19 @@ public sealed class LiveInput : IDisposable
     private readonly Dictionary<TrackId, LiveRunner[]> _runners = [];
     // Every way each run-time source's output is heard (LiveRoutePlan.FindFrom, ADR 0056), in playback and live alike.
     private readonly Dictionary<DeviceId, LiveRunner[]> _sources = [];
-    private LiveNoteTelemetry[] _noteMeters = [];
+    private (LiveNoteTelemetry Meter, ImmutableArray<LiveJunction> Junctions)[] _noteMeters = [];
 
     /// <summary>Actual route events at a junction, combined from independent single-writer meters. Any thread.</summary>
     public bool HasJunctionNotes(Guid key)
     {
-        foreach (var meter in Volatile.Read(ref _noteMeters))
+        foreach (var (meter, junctions) in Volatile.Read(ref _noteMeters))
         {
-            if (meter.HasHeldNotes(key))
+            foreach (var junction in junctions)
             {
-                return true;
+                if (junction.Key == key && meter.HasHeldNotesAtStage(junction.Stage))
+                {
+                    return true;
+                }
             }
         }
 
@@ -99,6 +102,9 @@ public sealed class LiveInput : IDisposable
     private DeviceId? _monitoredInstrument;
     private ImmutableHashSet<DeviceId> _monitoredInstruments = [];
     private long _junctionSnapshotVersion;
+    private LiveJunctionSnapshot? _acceptedGraph;
+    private long _acceptedRemoteGraphId;
+    private readonly Dictionary<long, (ImmutableArray<IMidiOutput> Outputs, ImmutableHashSet<TrackId> InputTracks)> _pendingGraphs = [];
     private long _lastSoftwareInput;
     private Thread? _thread;
     private volatile bool _running;
@@ -108,69 +114,133 @@ public sealed class LiveInput : IDisposable
     {
         lock (_gate)
         {
-            _coordinateJunctionUpdates = true;
+            if (!_coordinateJunctionUpdates)
+            {
+                _coordinateJunctionUpdates = true;
+                Reconcile([], Context(), graph: true);
+                PublishNoteMeters();
+            }
         }
     }
 
-    internal LiveJunctionSnapshot CaptureJunctions()
+    internal LiveJunctionSnapshot CaptureJunctions(bool retainOutputs = false)
     {
         lock (_gate)
         {
             var version = ++_junctionSnapshotVersion;
-            return new LiveJunctionSnapshot(
-                version,
-                [.. _runners.Values.Concat(_sources.Values)
-                    .SelectMany(runners => runners)
-                    .Distinct()
-                    .Select(runner => (runner, runner.Plan.Junctions))]);
+            var context = Context();
+            var tracks = KnownTracks();
+            var routes = context is null ? [] : Plans(context, _coordinateJunctionUpdates ? true : null);
+            if (retainOutputs && context is not null)
+            {
+                var outputs = routes.Where(r => r.UsesAudioGraph && r.Endpoint is not null)
+                    .Select(r => context.Outputs.GetValueOrDefault(r.Endpoint!.Id)).OfType<IMidiOutput>().Distinct().ToImmutableArray();
+                ImmutableHashSet<TrackId> inputTracks = [.. routes.Where(r => r.Source is null && r.Instrument is not null).Select(r => r.Track)];
+                if (!outputs.IsEmpty || !inputTracks.IsEmpty)
+                {
+                    _pendingGraphs.Add(version, (outputs, inputTracks));
+                }
+            }
+
+            return new LiveJunctionSnapshot(version, context, routes, tracks, _monitored);
         }
     }
 
-    internal void ApplyJunctions(LiveJunctionSnapshot snapshot)
+    internal void ApplyJunctions(LiveJunctionSnapshot snapshot, long remoteGraphId = 0)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         lock (_gate)
         {
-            foreach (var (runner, junctions) in snapshot.Routes)
-            {
-                if (!IsCurrent(runner))
-                {
-                    continue;
-                }
+            AcceptGraph(snapshot, remoteGraphId);
+            PublishNoteMeters();
+        }
+    }
 
-                if (runner.ApplyJunctions(junctions, snapshot.Version) && runner.IsRemote && runner.RemoteRoute >= 0)
+    internal void PublishGraph(LiveJunctionSnapshot snapshot, IReadOnlyDictionary<DeviceId, PluginNode> nodes, Func<PluginNode, int> delayToMaster, Action publish)
+    {
+        lock (_gate)
+        {
+            _nodes = nodes;
+            _delayToMaster = delayToMaster;
+            AcceptGraph(snapshot, remoteGraphId: 0);
+            publish();
+            PublishNoteMeters();
+        }
+    }
+
+    private void AcceptGraph(LiveJunctionSnapshot snapshot, long remoteGraphId)
+    {
+        if (_coordinateJunctionUpdates && (_acceptedGraph is null || _acceptedGraph.Version < snapshot.Version))
+        {
+            var newTracks = KnownTracks().Where(t => !snapshot.Tracks.Contains(t)).ToArray();
+            _acceptedGraph = snapshot;
+            _acceptedRemoteGraphId = remoteGraphId;
+            var independentClaims = ActiveRunners.Where(r => !r.Plan.UsesAudioGraph).SelectMany(r => r.Plan.PluginStages).ToHashSet();
+            Reconcile([.. snapshot.Routes.Where(p => !p.PluginStages.Any(independentClaims.Contains))],
+                snapshot.Context, graph: true, graphInstalled: _remote is not null);
+
+            // A track may have been auditioned for the first time while the graph was loading.
+            if (snapshot.Context is { } context)
+            {
+                foreach (var track in newTracks)
                 {
-                    _remote!.UpdateJunctions(runner.RemoteRoute, junctions);
+                    var claimed = ActiveRunners.SelectMany(r => r.Plan.PluginStages).ToHashSet();
+                    var additional = TrackPlans(context, track, true, claimed);
+                    if (!additional.IsEmpty)
+                    {
+                        Replace(track, [.. additional.Select(p => Create(p, context)),
+                            .. (_runners.GetValueOrDefault(track) ?? []).Where(r => r.Plan.Target != LiveTargetKind.None)]);
+                    }
                 }
+            }
+
+            if (Context() is { } latest)
+            {
+                // A MIDI-only route that wanted a shared plugin can claim it as soon as the accepted graph lets it go.
+                Reconcile(Plans(latest, false), latest, graph: false);
             }
         }
     }
 
-    private bool IsCurrent(LiveRunner runner)
+    internal void FinishGraphSubmission(long version, bool through = true)
     {
-        foreach (var runners in _runners.Values)
+        lock (_gate)
         {
-            foreach (var current in runners)
+            if (!through)
             {
-                if (ReferenceEquals(current, runner))
-                {
-                    return true;
-                }
+                _pendingGraphs.Remove(version);
+                return;
+            }
+
+            foreach (var older in _pendingGraphs.Keys.Where(v => v <= version).ToList())
+            {
+                _pendingGraphs.Remove(older);
             }
         }
+    }
 
-        foreach (var runners in _sources.Values)
+    private IEnumerable<LiveRunner> ActiveRunners => _runners.Values.Concat(_sources.Values).SelectMany(r => r);
+
+    private void PublishNoteMeters() =>
+        Volatile.Write(ref _noteMeters, [.. ActiveRunners.Where(r => !r.IsRemote).Select(r => (r.Notes, r.Plan.Junctions))]);
+
+    internal bool HoldsGraphOutput(IMidiOutput output)
+    {
+        lock (_gate)
         {
-            foreach (var current in runners)
-            {
-                if (ReferenceEquals(current, runner))
-                {
-                    return true;
-                }
-            }
+            return ActiveRunners.Any(r => r.Plan.UsesAudioGraph && ReferenceEquals(r.External, output))
+                || _pendingGraphs.Values.Any(g => g.Outputs.Any(o => ReferenceEquals(o, output)));
+        }
+    }
+
+    private LiveRoutingContext? Context()
+    {
+        if (_project is not { } project)
+        {
+            return null;
         }
 
-        return false;
+        return new LiveRoutingContext(project, _devices, _endpoints, _outputs, _instances);
     }
 
     public LiveInput(IPlaybackTransport engine, IMonotonicClock clock)
@@ -255,7 +325,16 @@ public sealed class LiveInput : IDisposable
         {
             _nodes = nodes;
             _delayToMaster = delayToMaster ?? (_ => 0);
-            RebuildLocked();
+            if (_coordinateJunctionUpdates && _acceptedGraph is { } graph)
+            {
+                Reconcile(graph.Routes, graph.Context, graph: true);
+            }
+            else
+            {
+                RebuildLocked();
+            }
+
+            PublishNoteMeters();
         }
     }
 
@@ -312,7 +391,15 @@ public sealed class LiveInput : IDisposable
             // change under _gate, in order with panic and the routes; the UI reads them under _heldGate alone.
             Release(track, message);
             Press(track, message);
-            foreach (var runner in RunnersFor(track) ?? [])
+            var runners = RunnersFor(track) ?? [];
+            if (_coordinateJunctionUpdates && _remote is not null && (source is null || !_remote.IsEngineInput(source))
+                && HasRemoteGraphInput(track, runners))
+            {
+                // The accepting engine may already be running its next graph before its acknowledgement arrives.
+                _remote.PostGraph(track, message, timestamp);
+            }
+
+            foreach (var runner in runners)
             {
                 if (!runner.CanPlay || (source is not null && runner.ExternalEndpoint is { } endpoint && IsFeedback(source, endpoint)))
                 {
@@ -323,7 +410,8 @@ public sealed class LiveInput : IDisposable
                 if (runner.IsRemote)
                 {
                     // The engine already played input from its own inputs on its thru routes; the rest is sent there.
-                    if (runner.RemoteRoute >= 0 && !(source is not null && _remote!.IsEngineInput(source)))
+                    if ((!_coordinateJunctionUpdates || !runner.Plan.UsesAudioGraph)
+                        && runner.RemoteRoute >= 0 && !(source is not null && _remote!.IsEngineInput(source)))
                     {
                         _remote!.Post(runner.RemoteRoute, message, timestamp);
                     }
@@ -359,6 +447,30 @@ public sealed class LiveInput : IDisposable
         }
 
         return true;
+    }
+
+    private bool HasRemoteGraphInput(TrackId track, LiveRunner[] runners)
+    {
+        if (_acceptedRemoteGraphId > 0)
+        {
+            foreach (var runner in runners)
+            {
+                if (runner.IsRemote && runner.Plan.UsesAudioGraph)
+                {
+                    return true;
+                }
+            }
+        }
+
+        foreach (var pending in _pendingGraphs.Values)
+        {
+            if (pending.InputTracks.Contains(track))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Advances the routes the audio engine does not run to now. The live thread calls this every millisecond; tests call it.</summary>
@@ -405,24 +517,26 @@ public sealed class LiveInput : IDisposable
 
             foreach (var track in _runners.Keys.ToList())
             {
-                Replace(track, [.. _runners[track].Select(r => Create(r.Plan))]);
+                Replace(track, [.. _runners[track].Select(r => IsManagedRemotely(r) ? r : Create(r.Plan))]);
             }
 
             foreach (var (source, runners) in _sources.ToList())
             {
-                var next = runners.Select(r => Create(r.Plan)).ToArray();
-                foreach (var runner in runners)
+                var next = runners.Select(r => IsManagedRemotely(r) ? r : Create(r.Plan)).ToArray();
+                foreach (var runner in runners.Where(r => !next.Contains(r)))
                 {
                     Retire(runner);
                 }
 
-                foreach (var runner in next)
+                foreach (var runner in next.Where(r => !runners.Contains(r)))
                 {
                     Attach(runner);
                 }
 
                 _sources[source] = next;
             }
+
+            PublishNoteMeters();
         }
     }
 
@@ -502,6 +616,8 @@ public sealed class LiveInput : IDisposable
 
             _runners.Clear();
             _sources.Clear();
+            _pendingGraphs.Clear();
+            PublishNoteMeters();
         }
 
         _wake.Dispose();
@@ -545,39 +661,46 @@ public sealed class LiveInput : IDisposable
             return runners;
         }
 
-        if (_project?.Sequence.FindTrack(track) is null)
+        var current = Context();
+        var accepted = _coordinateJunctionUpdates ? _acceptedGraph?.Context : current;
+        if (current?.Project.Sequence.FindTrack(track) is null && accepted?.Project.Sequence.FindTrack(track) is null)
         {
             return null;
         }
 
-        runners = [.. PlansFor(_project, track).Select(Create)];
+        var claimed = ActiveRunners.SelectMany(r => r.Plan.PluginStages).ToHashSet();
+        var independent = current is null ? [] : TrackPlans(current, track, _coordinateJunctionUpdates ? false : null, claimed);
+        claimed.UnionWith(independent.SelectMany(p => p.PluginStages));
+        var graph = !_coordinateJunctionUpdates || accepted is null ? [] : TrackPlans(accepted, track, true, claimed);
+        runners = [.. graph.Select(p => Create(p, accepted)), .. independent.Select(p => Create(p, current))];
+        if (runners.Length == 0)
+        {
+            runners = [Create(new LiveRoutePlan(track, [], LiveTargetKind.None, null, null))];
+        }
         foreach (var runner in runners)
         {
             Attach(runner);
         }
 
         _runners[track] = runners;
+        PublishNoteMeters();
         return runners;
     }
 
-    // A track's live routes, leaving out any that would drive a plugin note effect another track's live route already runs
-    // (two tracks into one rack): one instance, one route. The track whose routes were made first keeps it. Under _gate.
-    private ImmutableArray<LiveRoutePlan> PlansFor(Project project, TrackId track, HashSet<DeviceId>? claimed = null)
+    private static ImmutableArray<LiveRoutePlan> TrackPlans(LiveRoutingContext context, TrackId track, bool? graph, HashSet<DeviceId> claimed)
     {
-        var plans = LiveRoutePlan.FindAll(project, track, _devices, _endpoints);
-        var elsewhere = claimed ?? _runners.Where(r => r.Key != track).SelectMany(r => r.Value).Concat(_sources.Values.SelectMany(r => r)).SelectMany(r => r.Plan.PluginStages).ToHashSet();
-        if (elsewhere.Count == 0)
-        {
-            return plans;
-        }
-
-        ImmutableArray<LiveRoutePlan> kept = [.. plans.Where(p => !p.PluginStages.Any(elsewhere.Contains))];
-        return kept.IsEmpty ? [new LiveRoutePlan(track, [], LiveTargetKind.None, null, null)] : kept;
+        return context.Project.Sequence.FindTrack(track) is null ? [] :
+            [.. LiveRoutePlan.FindAll(context.Project, track, context.Devices, context.Endpoints)
+                .Where(p => Selected(p, graph) && !p.PluginStages.Any(claimed.Contains))];
     }
 
-    private LiveRunner Create(LiveRoutePlan plan)
+    private static bool Selected(LiveRoutePlan plan, bool? graph) => graph is null || plan.UsesAudioGraph == graph;
+
+    private LiveRunner Create(LiveRoutePlan plan, LiveRoutingContext? context = null)
     {
-        var runner = LiveRunner.Create(plan, new LiveContext(_project!, _devices, _outputs, id => _instances.GetValueOrDefault(id), _nodes, _engine, _remote), Latency);
+        context ??= (plan.UsesAudioGraph ? _acceptedGraph?.Context : null) ?? Context()!;
+        var runner = LiveRunner.Create(plan, new LiveContext(context.Project, context.Devices, context.Outputs,
+            id => context.Instances.GetValueOrDefault(id), _nodes, _engine, _remote), Latency);
         runner.StoppedTempo = StoppedTempo();
         return runner;
     }
@@ -601,131 +724,103 @@ public sealed class LiveInput : IDisposable
 
         _instances = instances;
 
-        // Deleted tracks go first, so a plugin effect one of them ran is free for the tracks that remain.
-        foreach (var track in _runners.Keys.Where(t => project.Sequence.FindTrack(t) is null).ToList())
-        {
-            foreach (var runner in _runners[track])
-            {
-                Retire(runner);
-            }
+        var context = Context()!;
+        bool? graph = _coordinateJunctionUpdates ? false : null;
+        Reconcile(Plans(context, graph), context, graph);
+        PublishNoteMeters();
+    }
 
-            _runners.Remove(track);
-        }
-
-        // Plugin effects are claimed afresh in this pass: first by routes from run-time sources (they play in playback too),
-        // then in the order the tracks' routes were first made, so an effect a track no longer reaches is free for the next
-        // one at once.
-        var claimed = new HashSet<DeviceId>();
+    // Resolve the graph-owned routes without constructing processors or changing the accepted runners.
+    private ImmutableArray<LiveRoutePlan> Plans(LiveRoutingContext context, bool? graph)
+    {
+        var project = context.Project;
+        var claimed = ActiveRunners.Where(r => !Selected(r.Plan, graph)).SelectMany(r => r.Plan.PluginStages).ToHashSet();
         var problems = new List<string>();
-        var sourceReplacements = new List<(DeviceId Source, LiveRunner[] Next)>();
-        var sources = project.Chains.SelectMany(c => c.Devices).Where(d => LiveRoutePlan.IsRunTimeSource(d, _devices)).Select(d => d.Id).ToList();
-        foreach (var source in _sources.Keys.Where(s => !sources.Contains(s)).ToList())
+        var plans = ImmutableArray.CreateBuilder<LiveRoutePlan>();
+        if (graph != false)
         {
-            sourceReplacements.Add((source, []));
-        }
-
-        foreach (var source in sources)
-        {
-            var current = _sources.GetValueOrDefault(source) ?? [];
-            var plans = new List<LiveRoutePlan>();
-            foreach (var plan in LiveRoutePlan.FindFrom(project, source, _devices, _endpoints, problems))
+            foreach (var source in project.Chains.SelectMany(c => c.Devices).Where(d => LiveRoutePlan.IsRunTimeSource(d, context.Devices)))
             {
-                var shared = plan.PluginStages.Where(claimed.Contains).ToList();
-                if (shared.Count > 0)
+                foreach (var plan in LiveRoutePlan.FindFrom(project, source.Id, context.Devices, context.Endpoints, problems))
                 {
-                    problems.Add(LiveRoutePlan.Unshared(project, plan, shared[0]));
-                }
-                else
-                {
-                    plans.Add(plan);
+                    var shared = plan.PluginStages.Where(claimed.Contains).ToList();
+                    if (shared.Count > 0)
+                    {
+                        problems.Add(LiveRoutePlan.Unshared(project, plan, shared[0]));
+                    }
+                    else
+                    {
+                        plans.Add(plan);
+                        claimed.UnionWith(plan.PluginStages);
+                    }
                 }
             }
 
-            // Only a route that can play claims its plugin effects: one that cannot leaves them to routes that can.
-            LiveRunner[] fresh = [.. plans.Select(Create)];
-            claimed.UnionWith(fresh.Where(r => r.CanPlay).SelectMany(r => r.Plan.PluginStages));
-            var next = Reuse(current, fresh);
-            if (next.Length != current.Length || next.Zip(current).Any(p => !ReferenceEquals(p.First, p.Second)))
-            {
-                sourceReplacements.Add((source, next));
-            }
+            RouteProblems = [.. problems.Distinct()];
         }
 
-        var replacements = new List<(TrackId Track, LiveRunner[] Next)>();
-        foreach (var track in _runners.Keys.ToList())
+        foreach (var track in KnownTracks())
         {
-            var current = _runners[track];
-            var plans = PlansFor(project, track, claimed);
-            claimed.UnionWith(plans.SelectMany(p => p.PluginStages));
-            LiveRunner[] fresh = [.. plans.Select(Create)];
-
-            // A route that is the same as before (same stages, same binding) keeps its runner, with the notes it holds: only
-            // what changed is replaced.
-            var next = Reuse(current, fresh);
-            if (next.Length != current.Length || next.Zip(current).Any(p => !ReferenceEquals(p.First, p.Second)))
-            {
-                replacements.Add((track, next));
-            }
-
-            foreach (var kept in next.Where(current.Contains))
-            {
-                if (kept.Node is { } node)
-                {
-                    kept.DelayToMasterFrames = _delayToMaster(node);
-                }
-            }
+            var tracks = TrackPlans(context, track, graph, claimed);
+            plans.AddRange(tracks);
+            claimed.UnionWith(tracks.SelectMany(p => p.PluginStages));
         }
 
-        // Every route that goes is retired before any new one starts, across all tracks and sources: a plugin effect passing
-        // from one route to another is never driven by both.
-        foreach (var (source, next) in sourceReplacements)
+        return plans.ToImmutable();
+    }
+
+    private ImmutableArray<TrackId> KnownTracks() =>
+        [.. _runners.Keys.Concat(_monitored is { } monitored ? [monitored] : []).Distinct()];
+
+    private void Reconcile(ImmutableArray<LiveRoutePlan> plans, LiveRoutingContext? context, bool? graph, bool graphInstalled = false)
+    {
+        var sources = plans.Where(p => p.Source is not null).ToLookup(p => p.Source!.Value);
+        var tracks = plans.Where(p => p.Source is null).ToLookup(p => p.Track);
+        var nextSources = _sources.Keys.Concat(sources.Select(g => g.Key)).Distinct()
+            .ToDictionary(key => key, key => Next(_sources.GetValueOrDefault(key) ?? [], sources[key]));
+        var nextTracks = _runners.Keys.Concat(tracks.Select(g => g.Key)).Distinct()
+            .ToDictionary(key => key, key => Next(_runners.GetValueOrDefault(key) ?? [], tracks[key]));
+
+        // Retire across all routes before attaching any replacement: a plugin effect has just one driver.
+        var before = ActiveRunners.ToHashSet();
+        var after = nextSources.Values.Concat(nextTracks.Values).SelectMany(r => r).ToHashSet();
+        foreach (var runner in before.Where(r => !after.Contains(r)))
         {
-            foreach (var runner in (_sources.GetValueOrDefault(source) ?? []).Where(r => !next.Contains(r)))
-            {
-                Retire(runner);
-            }
+            Retire(runner);
         }
 
-        foreach (var (track, next) in replacements)
+        foreach (var runner in after.Where(r => !before.Contains(r)))
         {
-            foreach (var runner in _runners[track].Where(r => !next.Contains(r)))
-            {
-                Retire(runner);
-            }
+            Attach(runner, graphInstalled);
         }
 
-        foreach (var (source, next) in sourceReplacements)
+        _sources.Clear();
+        foreach (var (source, next) in nextSources)
         {
-            var old = _sources.GetValueOrDefault(source) ?? [];
-            foreach (var runner in next.Where(r => !old.Contains(r)))
-            {
-                Attach(runner);
-            }
-
-            if (next.Length == 0)
-            {
-                _sources.Remove(source);
-            }
-            else
+            if (next.Length > 0)
             {
                 _sources[source] = next;
             }
         }
 
-        foreach (var (track, next) in replacements)
+        _runners.Clear();
+        foreach (var (track, next) in nextTracks)
         {
-            foreach (var runner in next.Where(r => !_runners[track].Contains(r)))
+            if (next.Length > 0)
             {
-                Attach(runner);
+                _runners[track] = next;
             }
-
-            _runners[track] = next;
+            else if (_project?.Sequence.FindTrack(track) is not null)
+            {
+                _runners[track] = [Create(new LiveRoutePlan(track, [], LiveTargetKind.None, null, null))];
+            }
         }
 
-        RouteProblems = [.. problems.Distinct()];
-        if (_monitored is { } monitored)
+        LiveRunner[] Next(LiveRunner[] current, IEnumerable<LiveRoutePlan> wanted)
         {
-            RunnersFor(monitored);
+            var next = current.Where(r => !Selected(r.Plan, graph)).Concat(Reuse(current, [.. wanted.Select(p => Create(p, context))])).ToArray();
+            return graph is not null && next.Any(r => r.Plan.Source is null && r.Plan.Target != LiveTargetKind.None)
+                ? [.. next.Where(r => r.Plan.Target != LiveTargetKind.None).OrderByDescending(r => r.Plan.UsesAudioGraph)] : next;
         }
     }
 
@@ -745,13 +840,16 @@ public sealed class LiveInput : IDisposable
             var junctionsChanged = !existing.Plan.Junctions.SequenceEqual(candidate.Plan.Junctions);
             if (junctionsChanged)
             {
-                var applyObservations = !_coordinateJunctionUpdates;
-                var version = applyObservations ? ++_junctionSnapshotVersion : 0;
-                existing.RefreshJunctions(candidate.Plan, applyObservations, version);
-                if (!_coordinateJunctionUpdates && existing.IsRemote && existing.RemoteRoute >= 0)
+                existing.RefreshJunctions(candidate.Plan, applyObservations: true, ++_junctionSnapshotVersion);
+                if (existing.IsRemote && existing.RemoteRoute >= 0 && !IsManagedRemotely(existing))
                 {
                     _remote!.UpdateJunctions(existing.RemoteRoute, candidate.Plan.Junctions);
                 }
+            }
+
+            if (existing.Node is { } node)
+            {
+                existing.DelayToMasterFrames = _delayToMaster(node);
             }
 
             next[i] = existing;
@@ -789,12 +887,22 @@ public sealed class LiveInput : IDisposable
     }
 
     // Every runner that plays a node is in the node's live source set, so several tracks can play one instrument.
-    private void Attach(LiveRunner runner)
+    private bool IsManagedRemotely(LiveRunner runner) => _coordinateJunctionUpdates && runner.IsRemote && runner.Plan.UsesAudioGraph;
+
+    private void Attach(LiveRunner runner, bool graphInstalled = false)
     {
-        Volatile.Write(ref _noteMeters, [.. _noteMeters, runner.Notes]);
-        if (runner.IsRemote && runner.RemoteRoute < 0)
+        if (runner.Plan.UsesAudioGraph && _acceptedGraph is { } graph)
         {
-            runner.RemoteRoute = _remote!.Add(runner.Plan, runner.External, new LiveContext(_project!, _devices, _outputs, _ => null, null, _engine).Ppqn, id => _instances.GetValueOrDefault(id), device => _devices.Find(device.Definition.Id)?.Handles ?? EventClass.Transmitted);
+            runner.FirstGraphVersion = graph.Version;
+        }
+
+        if (runner.IsRemote && runner.RemoteRoute < 0 && (!IsManagedRemotely(runner) || !graphInstalled && _acceptedRemoteGraphId > 0))
+        {
+            var graphId = IsManagedRemotely(runner) ? _acceptedRemoteGraphId : 0;
+            var context = (graphId > 0 ? _acceptedGraph?.Context : null) ?? Context()!;
+            runner.RemoteRoute = _remote!.Add(runner.Plan, runner.External,
+                new LiveContext(context.Project, context.Devices, context.Outputs, _ => null, null, _engine).Ppqn,
+                context.Instances.GetValueOrDefault, device => context.Devices.Find(device.Definition.Id)?.Handles ?? EventClass.Transmitted, graphId);
         }
 
         if (runner.Node is { } node)
@@ -819,7 +927,6 @@ public sealed class LiveInput : IDisposable
     // The audio thread releases what a node's runner sounds when it leaves the set; others release here and now.
     private void Retire(LiveRunner runner)
     {
-        Volatile.Write(ref _noteMeters, [.. _noteMeters.Where(m => !ReferenceEquals(m, runner.Notes))]);
         // What the source queued for it is never played; the release that follows ends what it sounds.
         if (runner.SourceListener is { } listener)
         {
@@ -862,7 +969,9 @@ public sealed class LiveInput : IDisposable
         DeviceId? instrument;
         lock (_gate)
         {
-            var software = _monitored is { } track && _runners.TryGetValue(track, out var runners)
+            var software = _monitored is { } track && Context() is { } context && _coordinateJunctionUpdates
+                ? TrackPlans(context, track, true, []).Where(p => p.Instrument is not null).Select(p => p.Instrument!.Value).ToList()
+                : _monitored is { } active && _runners.TryGetValue(active, out var runners)
                 ? runners.Select(r => r.Plan).Where(p => p.Target == LiveTargetKind.Software).Select(p => p.Instrument!.Value).ToList()
                 : [];
             instrument = software.Count > 0 ? software[0] : null;
@@ -886,4 +995,15 @@ public sealed class LiveInput : IDisposable
 
 internal sealed record LiveJunctionSnapshot(
     long Version,
-    ImmutableArray<(LiveRunner Runner, ImmutableArray<LiveJunction> Junctions)> Routes);
+    LiveRoutingContext? Context,
+    ImmutableArray<LiveRoutePlan> Routes,
+    ImmutableArray<TrackId> Tracks,
+    TrackId? Monitored)
+{
+    public ImmutableHashSet<DeviceId> MonitoredInstruments =>
+        [.. Routes.Where(r => r.Track == Monitored && r.Instrument is not null).Select(r => r.Instrument!.Value)];
+}
+
+internal sealed record LiveRoutingContext(Project Project, DeviceCatalog Devices,
+    Func<ExternalInstrumentId, string?, EndpointDescriptor?> Endpoints, IReadOnlyDictionary<EndpointId, IMidiOutput> Outputs,
+    IReadOnlyDictionary<DeviceId, PluginInstance> Instances);

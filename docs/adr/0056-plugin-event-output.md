@@ -90,6 +90,12 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
   Only an explicit bypass passes input on.
 - **Event-only racks.** A chain that holds a run-time source feeding a plugin instrument is built into the audio
   graph even when nothing audible reaches it, so the source has a node to drive its routes.
+- **Graph-owned route snapshots (engine protocol 19).** Each graph submission carries the live route specs that depend
+  on its plugin nodes and junction positions. The engine installs those routes with the accepted graph, before its
+  first render block; while a replacement is pending or rejected, the accepted graph's routes and observations remain
+  active. This prevents a live route from binding new junctions to an older graph. Graph-independent external-MIDI
+  routes still update immediately. A source-only route can observe a built-in transformed tail without a MIDI
+  destination, but an unsunk plugin MIDI effect is not started solely to drive telemetry.
 - **After a run-time source in the plan,** out-of-process stages on that branch are not rendered at plan time on the
   source's output (`Stage.FedAtRunTime`), since the live route already runs them on it. Events brought in after the
   source (a Note Source receiving another track) are still rendered through them at plan time, and only those: the
@@ -112,6 +118,9 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
 - Engine protocol 17: `SetRoute` names its source (a track's input or a device's output), plugin route stages carry the
   classes they handle (the engine hard-codes notes today) and their channel maps, and graph descriptions gain
   `ConnectEvents` with its delay in frames (introduced in graph image version 7).
+- Engine protocol 18 allows source-only observation routes; protocol 19 carries graph-dependent route specs with the
+  graph so route execution and junction membership change only when that graph is accepted. Saved project files and
+  graph image version 8 are unchanged.
 - Junction note lamps follow actual run-time events, including autonomous sources while transport is stopped. Each
   route owns fixed per-channel/key counters at its input and after its stages; plugin outputs own independent counters.
   Note-offs decrement overlapping note-ons, and channel resets and route releases clear state. Readers combine
@@ -123,12 +132,11 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
   counters because controllers can bypass note stages.
   A publisher that stops rendering or processing expires after the
   routes' 250 ms heartbeat; a transport stop alone does not clear a source that still renders.
-  `SetRoute.Junctions` carries junction positions and can be refreshed without replacing a route with unchanged
-  processing stages. Watched `AudioStatus` junction meters carry held-note flags and separately identify whether an
-  audio meter exists, including note-only reports while audio is off. Graph image version 8 carries transparent
-  junctions' note-source mappings with the graph they describe, including a generator's transparent tail with no
-  playable event destination (and hence no live route). Applying a graph or replacing the audio stream invalidates
-  its old note observations; only routes independent of the audio graph report while audio is off.
+  `SetRoute.Junctions` carries junction positions; external-MIDI routes can refresh them without replacing a route
+  whose processing stages are unchanged. Watched `AudioStatus` junction meters carry held-note flags and separately
+  identify whether an audio meter exists, including note-only reports while audio is off. Graph image version 8 carries
+  transparent junctions' note-source mappings with the graph they describe. Applying a graph or replacing the audio
+  stream invalidates its old note observations; only routes independent of the audio graph report while audio is off.
   Ordinary playback still uses valid compiled note ranges;
   track-wide live keys light only the input, never downstream junctions. Offline renders drive source routes from
   the audio context.

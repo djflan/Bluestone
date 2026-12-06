@@ -12,6 +12,7 @@ using Bluestone.Midi.Timing;
 using Bluestone.Plugins.Protocol;
 using Bluestone.Profiles;
 using Bluestone.Signal;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Tests.Unit.Application;
 
@@ -120,10 +121,19 @@ public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
         var instrument = DeviceInstance.Create(definition.ToReference());
         var stage = DeviceInstance.Create(stageDefinition.ToReference());
         var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
-        _session.Execute(DeviceCommands.InsertDevice(track.Id, instrument, devices.Lookup));
         _session.Execute(DeviceCommands.InsertDevice(track.Id, stage, devices.Lookup));
         _session.Execute(DeviceCommands.InsertDevice(track.Id, bypass, devices.Lookup));
+        _session.Execute(DeviceCommands.InsertDevice(track.Id, instrument, devices.Lookup));
         await _playback.RefreshAsync(TestContext.Current.CancellationToken);
+        _playback.SetThruTrack(track.Id);
+        var prepared = _playback.CaptureAudioGraphSnapshot();
+        var preparedProject = prepared.Routing!.Project;
+        Assert.Same(_session.Project, preparedProject);
+        Assert.Same(devices, prepared.Routing.Devices);
+        var expectedJunctions = Assert.Single(prepared.Junctions.Routes).Junctions;
+        Assert.Contains(new LiveJunction(preparedProject.ChainOf(track.Id)!.Id.Value, 0), expectedJunctions);
+        Assert.Contains(new LiveJunction(stage.Id.Value, 1), expectedJunctions);
+        Assert.Contains(new LiveJunction(bypass.Id.Value, 1), expectedJunctions);
         var expectedNoteSources = ProjectAudioGraph.TransparentNoteSources(_session.Project, devices);
         Assert.Contains(bypass.Id.Value, expectedNoteSources.Keys);
         Assert.DoesNotContain(stage.Id.Value, expectedNoteSources.Keys);
@@ -152,6 +162,10 @@ public sealed class AudioPlaybackRecoveryTests : IAsyncDisposable
 
         Assert.True(audio.Start(new AudioSettings(true)));
         Assert.True(changedProjectDuringBuild);
+        var retained = _playback.CaptureAudioGraphSnapshot();
+        Assert.Same(prepared.Routing, retained.Routing);
+        Assert.True(retained.Junctions.Version > prepared.Junctions.Version);
+        Assert.Equal(expectedJunctions, Assert.Single(retained.Junctions.Routes).Junctions);
         var noteSources = (System.Collections.Immutable.ImmutableDictionary<Guid, Guid>)typeof(AudioPlayback)
             .GetField("_noteSources", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(audio)!;

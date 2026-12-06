@@ -100,41 +100,34 @@ public sealed class LiveInputTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task JunctionObservationsFollowAcceptedGraphsAcrossPendingAndRejectedRefreshes()
+    public async Task ExternalOnlyRoutesChangeImmediatelyEvenWhileAnAudioGraphIsPending()
     {
         var arp = BuiltInDevices.CreateArpeggiator(rate: 2);
         var track = await TrackWith(arp);
-        var bypass = BuiltInDevices.CreateTranspose(12) with { IsBypassed = true };
+        var transpose = BuiltInDevices.CreateTranspose(12);
         _controller.Live.CoordinateJunctionUpdatesWithGraph();
         _controller.SetThruTrack(track);
         Play(60);
 
         Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
 
-        _session.Execute(DeviceCommands.InsertDevice(track, bypass, Definitions));
+        _session.Execute(DeviceCommands.InsertDevice(track, transpose, Definitions));
         await _controller.RefreshAsync(Ct);
         var acceptedGraph = _controller.Live.CaptureJunctions();
 
-        // The refresh updates route plans before the corresponding audio graph is accepted.
+        Play(61);
+        Advance(0);
         Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
-        Assert.False(_controller.Live.HasJunctionNotes(bypass.Id.Value));
+        Assert.True(_controller.Live.HasJunctionNotes(transpose.Id.Value));
+        Assert.Equal(1, Count(0x90, 73));
 
-        _session.Execute(DeviceCommands.RemoveDevice(bypass.Id, Definitions));
+        _session.Execute(DeviceCommands.RemoveDevice(transpose.Id, Definitions));
         await _controller.RefreshAsync(Ct);
-        var rejectedGraph = _controller.Live.CaptureJunctions();
-
-        // Graph A is accepted after refresh B changed the reused runner again. If B is rejected, A must still
-        // control the observations instead of being discarded because the runner already has B's plan.
-        _controller.Live.ApplyJunctions(acceptedGraph);
-        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
-        Assert.True(_controller.Live.HasJunctionNotes(bypass.Id.Value));
-
-        // B is accepted, so the late A snapshot cannot put its removed junction back.
-        _controller.Live.ApplyJunctions(rejectedGraph);
-        _controller.Live.ApplyJunctions(acceptedGraph);
-
-        Assert.True(_controller.Live.HasJunctionNotes(arp.Id.Value));
-        Assert.False(_controller.Live.HasJunctionNotes(bypass.Id.Value));
+        _controller.Live.ApplyJunctions(acceptedGraph); // An older audio snapshot cannot undo an independent route edit.
+        Play(62);
+        Advance(0);
+        Assert.Equal(1, Count(0x90, 62));
+        Assert.False(_controller.Live.HasJunctionNotes(transpose.Id.Value));
     }
 
     [Fact]

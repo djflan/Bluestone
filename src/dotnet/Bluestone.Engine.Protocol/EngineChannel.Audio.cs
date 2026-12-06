@@ -47,6 +47,7 @@ public sealed partial class EngineChannel
                 writer.String(load.Path);
                 writer.Int32(load.SampleRate);
                 writer.Int32(load.BlockFrames);
+                WriteOptional(ref writer, load.RoutesPath);
                 break;
             case AudioGraphLoaded loaded:
                 writer.Int64(loaded.GraphId);
@@ -179,7 +180,10 @@ public sealed partial class EngineChannel
                 }
 
             case EngineMessageType.LoadAudioGraph:
-                return new LoadAudioGraph(reader.NonNegative(), Name(ref reader), reader.Int32In(1, EngineLimits.MaxSampleRate), reader.Int32In(1, EngineLimits.MaxBufferFrames));
+                return new LoadAudioGraph(reader.NonNegative(), Name(ref reader), reader.Int32In(1, EngineLimits.MaxSampleRate), reader.Int32In(1, EngineLimits.MaxBufferFrames))
+                {
+                    RoutesPath = ReadOptionalName(ref reader),
+                };
             case EngineMessageType.AudioGraphLoaded:
                 {
                     var id = reader.NonNegative();

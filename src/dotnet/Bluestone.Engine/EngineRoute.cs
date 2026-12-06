@@ -97,11 +97,13 @@ internal sealed class EngineRoute : ILiveEventSource
     private int _resetNotesAfterStreamClose;
     private int _observationsToClearGeneration = -1;
     private long _sourceFailureVersion;
+    private readonly long _firstGraphId;
 
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
     {
         _systemExclusive = systemExclusive;
         _spec = spec;
+        _firstGraphId = spec.GraphId;
         Id = spec.Route;
         Track = spec.Track;
         Instrument = spec.Instrument;
@@ -130,6 +132,8 @@ internal sealed class EngineRoute : ILiveEventSource
     }
 
     public int Id { get; }
+
+    public SetRoute Spec => _spec;
 
     public Guid Track { get; }
 
@@ -318,9 +322,9 @@ internal sealed class EngineRoute : ILiveEventSource
 
     // The source's events of a block (ADR 0056), heard through the tap of binding `generation`. The device callback, before
     // any instrument after it renders the block.
-    private void Receive(int generation, ReadOnlySpan<PluginEvent> events, long sourceVersion, int retiredReleaseCount)
+    private void Receive(long graphId, int generation, ReadOnlySpan<PluginEvent> events, long sourceVersion, int retiredReleaseCount)
     {
-        if (Released || generation != Volatile.Read(ref _generation))
+        if (graphId < _firstGraphId || Released || generation != Volatile.Read(ref _generation))
         {
             return;
         }
@@ -490,6 +494,11 @@ internal sealed class EngineRoute : ILiveEventSource
     /// <summary>The live events for this audio block, into the instrument. The device callback.</summary>
     public int Render(in AudioRenderContext context, Span<PluginEvent> events)
     {
+        if (context.RouteVersion < _firstGraphId)
+        {
+            return 0;
+        }
+
         _systemExclusive.BeginBlock();
         var tempo = context.Playing ? context.Tempo : StoppedTempo;
         foreach (var stage in _plugins)
@@ -568,7 +577,11 @@ internal sealed class EngineRoute : ILiveEventSource
         {
             // Rebound or unbound (what the old binding queued was not taken), not handed a block, or a release was lost.
             _activeGeneration = generation;
-            _releaseOwed |= _ledger.Any || _chain.Notes.Any || lostRelease;
+            _releaseOwed |= _ledger.Any || lostRelease;
+            if (!_releaseOwed && _chain.Notes.Any)
+            {
+                _chain.ClearObservationsFromStage(0);
+            }
         }
 
         var count = _releaseOwed ? Release(events) : 0;
@@ -727,7 +740,14 @@ internal sealed class EngineRoute : ILiveEventSource
 
             if ((_ledger.Any || _chain.Notes.Any) && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastHeard)) > SilentSource)
             {
-                ReleaseExternal(block);
+                if (_ledger.Any)
+                {
+                    ReleaseExternal(block);
+                }
+                else
+                {
+                    _chain.ClearObservationsFromStage(0);
+                }
             }
         }
 
@@ -778,12 +798,15 @@ internal sealed class EngineRoute : ILiveEventSource
     // Sends what the chain put out to the output; a release the ring could not deliver is honored after it.
     private void Send()
     {
-        foreach (var e in _output.Events)
+        if (Output is not null)
         {
-            if (!Stray(e))
+            foreach (var e in _output.Events)
             {
-                _ledger.Track(e);
-                SendExternal(e);
+                if (!Stray(e))
+                {
+                    _ledger.Track(e);
+                    SendExternal(e);
+                }
             }
         }
 
@@ -807,9 +830,9 @@ internal sealed class EngineRoute : ILiveEventSource
     private sealed class SourceTap(EngineRoute route, int generation) : IPluginEventListener
     {
         public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) =>
-            route.Receive(generation, events, route.SourceNode?.EventOutput.FailureVersion ?? 0, 0);
+            route.Receive(context.RouteVersion, generation, events, route.SourceNode?.EventOutput.FailureVersion ?? 0, 0);
 
         public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, long failureVersion, int retiredReleaseCount) =>
-            route.Receive(generation, events, failureVersion, retiredReleaseCount);
+            route.Receive(context.RouteVersion, generation, events, failureVersion, retiredReleaseCount);
     }
 }

@@ -27,6 +27,9 @@ namespace Bluestone.Audio;
 /// <param name="ClickGeneration">Changes when playback starts or seeks, but not on an ordinary loop wrap.</param>
 public readonly record struct AudioRenderContext(int Frames, int SampleRate, bool Playing, long SongFrame, bool Jumped, double Tempo = 120, int WrapOffset = 0, long WrapFrame = 0, long HeardTimestamp = 0, long LoopStart = 0, long LoopEnd = 0, long ClickGeneration = 0)
 {
+    /// <summary>The graph's accepted route version; zero for graphs without coordinated live routes.</summary>
+    public long RouteVersion { get; init; }
+
     /// <summary>The loop wraps inside this block.</summary>
     public bool Wraps => WrapOffset > 0 && WrapOffset < Frames;
 

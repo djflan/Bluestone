@@ -77,6 +77,8 @@ public sealed record AudioDeviceStatus(long Request, AudioDeviceState State, str
 /// </summary>
 public sealed record LoadAudioGraph(long GraphId, string Path, int SampleRate, int BlockFrames) : EngineMessage
 {
+    public string? RoutesPath { get; init; }
+
     public override EngineMessageType Type => EngineMessageType.LoadAudioGraph;
 }
 

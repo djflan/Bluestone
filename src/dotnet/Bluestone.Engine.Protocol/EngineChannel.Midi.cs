@@ -153,6 +153,7 @@ public sealed partial class EngineChannel
                     writer.Int32(junction.Stage);
                 }
 
+                writer.Int64(route.GraphId);
                 break;
             case RemoveRoute remove:
                 writer.Int32(remove.Route);
@@ -163,6 +164,12 @@ public sealed partial class EngineChannel
                 writer.Byte(input.Status);
                 writer.Byte(input.Data1);
                 writer.Byte(input.Data2);
+                writer.Bool(input.GraphTrack is not null);
+                if (input.GraphTrack is { } graphTrack)
+                {
+                    writer.Guid(graphTrack);
+                }
+
                 break;
             case SetThru thru:
                 writer.Bool(thru.Track is not null);
@@ -355,19 +362,23 @@ public sealed partial class EngineChannel
                     }
 
                     Guid? instrument = reader.Bool() ? reader.Guid() : null;
-                    if ((output < 0) != (instrument is not null))
+                    Guid? source = reader.Bool() ? reader.Guid() : null;
+                    if (instrument is not null ? output >= 0 : output < 0 && source is null)
                     {
-                        throw new EngineProtocolException("A route plays to an output or into an instrument: exactly one.");
+                        throw new EngineProtocolException("A route plays to an output or into an instrument, or observes a plugin source without a destination.");
                     }
 
-                    Guid? source = reader.Bool() ? reader.Guid() : null;
                     var junctions = ImmutableArray.CreateBuilder<RouteJunction>(reader.Count(EngineLimits.MaxWatchedJunctions));
                     for (var j = 0; j < junctions.Capacity; j++)
                     {
                         junctions.Add(new RouteJunction(reader.Guid(), reader.Int32In(0, stages.Count)));
                     }
 
-                    return new SetRoute(route, track, output, ppqn, stages.MoveToImmutable(), instrument, source) { Junctions = junctions.MoveToImmutable() };
+                    return new SetRoute(route, track, output, ppqn, stages.MoveToImmutable(), instrument, source)
+                    {
+                        Junctions = junctions.MoveToImmutable(),
+                        GraphId = reader.NonNegative(),
+                    };
                 }
 
             case EngineMessageType.RemoveRoute:
@@ -382,7 +393,10 @@ public sealed partial class EngineChannel
                         throw new EngineProtocolException($"{status:X2} is not a channel message's status.");
                     }
 
-                    return new RouteInput(route, timestamp, status, reader.ByteUpTo(127), reader.ByteUpTo(127));
+                    return new RouteInput(route, timestamp, status, reader.ByteUpTo(127), reader.ByteUpTo(127))
+                    {
+                        GraphTrack = reader.Bool() ? reader.Guid() : null,
+                    };
                 }
 
             case EngineMessageType.SetThru:

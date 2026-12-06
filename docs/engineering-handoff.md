@@ -546,8 +546,12 @@ follow-ups.
       healthy downstream generator was holding; those show again with its next note. Opaque plugins that transform,
       reorder, or delay same-key events can also make source-generation attribution ambiguous; telemetry reports
       observed output notes but cannot identify which upstream note produced each downstream note.
+    - An unsunk built-in transformed tail can be observed without a MIDI destination; an unsunk plugin MIDI effect is
+      not instantiated or run solely for telemetry. It is observed when an active playable route executes it.
     - Right after a graph change or an audio restart, a lamp can show a stale state for up to one status interval
       (about 250 ms at most) before the new observations replace it.
+    - Graph-dependent live route membership changes with its accepted graph; external-MIDI-only routes remain
+      independent and update immediately.
     - While audio is off, the engine sends a junction status about 30 times a second even when no note is held. The
       no-device `EngineAudio.Rebuild` path applies route junctions while holding its control gate; neither affects
       real-time paths.

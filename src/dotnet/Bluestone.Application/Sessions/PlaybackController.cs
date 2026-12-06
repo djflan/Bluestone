@@ -172,11 +172,11 @@ public sealed class PlaybackController : IAsyncDisposable
     /// <summary>The routing as last prepared, including the evaluated signal graph.</summary>
     public PreparedRouting? Routing { get; private set; }
 
-    internal (PreparedRouting? Routing, LiveJunctionSnapshot Junctions) CaptureAudioGraphSnapshot()
+    internal (PreparedRouting? Routing, LiveJunctionSnapshot Junctions) CaptureAudioGraphSnapshot(bool retainOutputs = false)
     {
         lock (_graphSnapshotGate)
         {
-            return (Routing, Live.CaptureJunctions());
+            return (Routing, Live.CaptureJunctions(retainOutputs));
         }
     }
 
@@ -234,13 +234,13 @@ public sealed class PlaybackController : IAsyncDisposable
                     _slots = slots;
                 }
 
-                CloseUnused(slots);
             }
 
-            Volatile.Write(ref _published, _open.ToImmutableDictionary());
             var instruments = prepared.Instruments;
             lock (_graphSnapshotGate)
             {
+                CloseUnused(slots);
+                Volatile.Write(ref _published, _open.ToImmutableDictionary());
                 Live.Update(project, devices, (id, port) => instruments.FirstOrDefault(i => i.Instrument.Id == id)?.FindPort(port) is { Endpoint.IsUsable: true } usable ? usable.Endpoint.Endpoint : null, Volatile.Read(ref _published));
                 Routing = prepared;
             }
@@ -637,14 +637,18 @@ public sealed class PlaybackController : IAsyncDisposable
             _local?.Pump();
         }
 
-        foreach (var output in _open.Values)
+        lock (_graphSnapshotGate)
         {
-            output.Dispose();
+            foreach (var output in _open.Values)
+            {
+                output.Dispose();
+            }
+
+            _open.Clear();
+            _gate.Dispose();
         }
 
-        _open.Clear();
         _local?.Dispose();
-        _gate.Dispose();
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
@@ -740,12 +744,43 @@ public sealed class PlaybackController : IAsyncDisposable
         }
     }
 
+    internal void CloseUnusedGraphOutputs()
+    {
+        lock (_graphSnapshotGate)
+        {
+            try
+            {
+                if (!_gate.Wait(0))
+                {
+                    return; // The in-progress refresh also closes unused outputs.
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            try
+            {
+                CloseUnused(_slots);
+                Volatile.Write(ref _published, _open.ToImmutableDictionary());
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+    }
+
     private void CloseUnused(ImmutableArray<EndpointId> inUse)
     {
         foreach (var id in _open.Keys.Except(inUse).ToList())
         {
-            _open[id].Dispose();
-            _open.Remove(id);
+            if (!Live.HoldsGraphOutput(_open[id]))
+            {
+                _open[id].Dispose();
+                _open.Remove(id);
+            }
         }
     }
 

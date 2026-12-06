@@ -152,11 +152,14 @@ public sealed record RouteStageSpec(string Device, int Channel, ImmutableArray<R
 /// the plugin instrument <paramref name="Instrument"/> of the audio graph, rendered in the device callback. It replaces
 /// the route with the same id, and the track's earlier route for thru. With a <paramref name="Source"/> the route starts
 /// after that plugin device in the audio graph instead (ADR 0056): it plays exactly the events the plugin puts out, block
-/// by block, and takes no input from the track.
+/// by block, and takes no input from the track. With a source, output -1, and no instrument it only observes events.
 /// </summary>
 public sealed record SetRoute(int Route, Guid Track, int Output, int Ppqn, ImmutableArray<RouteStageSpec> Stages, Guid? Instrument = null, Guid? Source = null) : EngineMessage
 {
     public ImmutableArray<RouteJunction> Junctions { get; init; } = [];
+
+    /// <summary>Nonzero for a route first requested after the named graph was submitted; never binds to another graph.</summary>
+    public long GraphId { get; init; }
 
     public override EngineMessageType Type => EngineMessageType.SetRoute;
 }
@@ -173,6 +176,8 @@ public sealed record RemoveRoute(int Route) : EngineMessage
 /// <summary>Bluestone → engine: play a channel message, received by Bluestone at <paramref name="Timestamp"/>, on live route <paramref name="Route"/>.</summary>
 public sealed record RouteInput(int Route, long Timestamp, byte Status, byte Data1, byte Data2) : EngineMessage
 {
+    public Guid? GraphTrack { get; init; }
+
     public override EngineMessageType Type => EngineMessageType.RouteInput;
 }
 

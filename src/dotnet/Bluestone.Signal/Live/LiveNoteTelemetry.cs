@@ -48,6 +48,10 @@ public sealed class LiveNoteTelemetry
         return false;
     }
 
+    /// <summary>Reads a stage from a caller's immutable junction snapshot rather than this meter's current mapping.</summary>
+    public bool HasHeldNotesAtStage(int stage) =>
+        (uint)stage < (uint)_counters.Length && IsCurrent(Stopwatch.GetTimestamp()) && _counters[stage].Held;
+
     /// <summary>Any held note, including a stage's input that its output dropped. Processing thread only.</summary>
     public bool Any
     {
