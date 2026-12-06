@@ -553,8 +553,10 @@ follow-ups.
     - An unsunk built-in transformed tail can be observed without a MIDI destination; an unsunk plugin MIDI effect is
       not instantiated or run solely for telemetry. It is observed when an active playable route executes it.
     - An engine route used only for observation reports at most its first 64 stages. This does not truncate playable
-      routes. First audition during a pending graph change can wait for the engine's reply; if more than 512 input
-      events queue on that track, the unsounded batch is discarded rather than risking a stuck note.
+      routes. Eligible instrument routes without plugin MIDI effects are ready for input as soon as the graph is
+      published. Routes that need a shared plugin MIDI effect remain lazy: app audition can wait for the engine's
+      reply, and engine-owned MIDI can miss input before a newly monitored route is installed. A tap entirely within
+      the app's wait is not replayed; if more than 512 events queue on one track, its unsounded batch is discarded.
     - Right after a graph change or an audio restart, a lamp can show a stale state for up to one status interval
       (about 250 ms at most) before the new observations replace it.
     - Graph-dependent live route membership changes with its accepted graph; external-MIDI-only routes remain

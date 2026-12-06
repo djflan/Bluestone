@@ -73,14 +73,14 @@ public sealed class AudioGraphRealizerEventDelayTests
         AudioGraphDescription Description(bool connected)
         {
             var builder = new AudioGraphDescriptionBuilder();
-            var source = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, sourceKey, "Chords"));
             var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, instrumentKey, "Synth"));
             if (connected)
             {
+                var source = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, sourceKey, "Chords"));
                 builder.ConnectEvents(source, instrument);
+                builder.ConnectToMaster(source);
             }
 
-            builder.ConnectToMaster(source);
             builder.ConnectToMaster(instrument);
             return builder.Build(0, [sourceKey, instrumentKey]);
         }
@@ -94,7 +94,7 @@ public sealed class AudioGraphRealizerEventDelayTests
         sourceNode.EventOutput.Add(listener);
         var context = new AudioRenderContext(Block, Rate, false, 0, false);
         sourceNode.EventOutput.Publish(context, [PluginEvent.NoteOn(0, 0, 69, 100)]);
-        sourceNode.EventOutput.Publish(context, [PluginEvent.NoteOff(0, 0, 69)]);
+        sourceNode.EventOutput.Publish(context, [PluginEvent.NoteOff(0, 0, 69), PluginEvent.NoteOn(0, 0, 70, 100)]);
         Assert.True(sourceNode.EventOutput.NotesHeld);
 
         realizer.Realize(Description(connected: false));
@@ -103,6 +103,7 @@ public sealed class AudioGraphRealizerEventDelayTests
 
         Assert.False(sourceNode.EventOutput.NotesHeld);
         Assert.Contains(listener.Events, e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 69);
+        Assert.DoesNotContain(listener.Events, e => e.Kind == PluginEventKind.NoteOn && e.Data1 == 70);
     }
 
     [Fact]

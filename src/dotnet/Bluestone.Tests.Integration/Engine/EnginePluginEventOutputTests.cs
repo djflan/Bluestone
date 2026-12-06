@@ -277,8 +277,7 @@ public sealed class EnginePluginEventOutputTests
             await WaitUntilAsync(() => rig.Audio.PlayingGraph >= described, Patience, $"the engine to play graph {described}");
             Assert.Empty(rig.Audio.GraphProblems);
             rig.Audio.WatchJunctions([.. rig.Session.Project.ChainOf(rig.Lead)!.Devices.Select(d => d.Id.Value)]);
-            rig.Controller.Live.Prepare(rig.Lead);
-            Assert.True(rig.Controller.Live.RunnerOf(rig.Lead)!.IsRemote);
+            // TestRender injects directly into the engine. The accepted graph must already have the lead's route.
             return rig;
         }
 
@@ -291,7 +290,6 @@ public sealed class EnginePluginEventOutputTests
             Audio.Rebuild();
             var described = Audio.DescribedGraph;
             await WaitUntilAsync(() => Audio.PlayingGraph >= described, Patience, $"the engine to play graph {described}");
-            Controller.Live.Prepare(Lead);
         }
 
         public string File() => Path.Combine(_files, $"render-{Interlocked.Increment(ref _renders)}.f32");

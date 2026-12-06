@@ -120,6 +120,19 @@ public sealed class PluginEventOutput
             Array.Clear(_staleNotes);
             _noteCount = 0;
             Volatile.Write(ref _notesHeld, 0);
+
+            // Pending note-ons belong to the old activation; releases still need to reach listeners.
+            var kept = _heldRetiredReleaseCount;
+            for (var i = kept; i < _heldCount; i++)
+            {
+                var e = _held[i];
+                if (e.Kind != PluginEventKind.NoteOn || e.Data2 == 0)
+                {
+                    _held[kept++] = e;
+                }
+            }
+
+            _heldCount = kept;
         }
 
         if (available)

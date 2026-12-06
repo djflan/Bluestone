@@ -43,7 +43,7 @@ internal sealed class MidiEngine : IDisposable
     private readonly bool _restarted;
     private readonly SystemMonotonicClock _clock = SystemMonotonicClock.Instance;
     private readonly PlaybackThread? _thread;
-    // Control and graph-building threads only: keep resolved outputs open through graph realization and publication.
+    // Control and graph-building threads only: protect output pins, never held during realization or disposal.
     private readonly Lock _outputChanges = new();
     private readonly ConcurrentDictionary<int, OutputEntry> _outputs = new();
     private readonly Dictionary<int, InputEntry> _inputs = [];
@@ -404,14 +404,32 @@ internal sealed class MidiEngine : IDisposable
     internal bool PublishGraph(long graphId, Func<IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>> realize,
         ImmutableArray<SetRoute>? specs, Action publish, List<EngineProblem> problems)
     {
+        List<(SetRoute Spec, IMidiOutput? Output)>? resolved = null;
+        List<OutputEntry> pins = [];
         lock (_outputChanges)
         {
-            List<(SetRoute Spec, IMidiOutput? Output)>? resolved = null;
-            if (specs is { } next && graphId != _routeGraphId && (resolved = ResolveGraphOutputs(next, problems)) is null)
+            if (specs is { } next && graphId != _routeGraphId)
             {
-                return false;
-            }
+                resolved = ResolveGraphOutputs(next, problems);
+                if (resolved is null)
+                {
+                    return false;
+                }
 
+                foreach (var (spec, output) in resolved)
+                {
+                    if (output is not null)
+                    {
+                        var entry = _outputs[spec.Output];
+                        entry.Pins++;
+                        pins.Add(entry);
+                    }
+                }
+            }
+        }
+
+        try
+        {
             // Realization mutates shared nodes and meters. Do it only once route outputs are known to be usable,
             // and don't hold the lock used by live MIDI input and pumping while building the audio graph.
             var instruments = realize();
@@ -428,6 +446,22 @@ internal sealed class MidiEngine : IDisposable
             }
 
             return true;
+        }
+        finally
+        {
+            foreach (var entry in pins)
+            {
+                bool dispose;
+                lock (_outputChanges)
+                {
+                    dispose = --entry.Pins == 0 && entry.Closed;
+                }
+
+                if (dispose)
+                {
+                    entry.Output.Dispose();
+                }
+            }
         }
     }
 
@@ -730,13 +764,24 @@ internal sealed class MidiEngine : IDisposable
 
     private void CloseOutput(int handle)
     {
-        OutputEntry? closing;
+        IMidiOutput output;
         lock (_outputChanges)
         {
-            _outputs.TryRemove(handle, out closing);
+            if (!_outputs.TryRemove(handle, out var closing))
+            {
+                return;
+            }
+
+            if (closing.Pins > 0)
+            {
+                closing.Closed = true;
+                return;
+            }
+
+            output = closing.Output;
         }
 
-        closing?.Output.Dispose();
+        output.Dispose();
     }
 
     // All Notes Off before anything else: hardware does not release notes when a port closes (ADR 0044).
@@ -1045,7 +1090,12 @@ internal sealed class MidiEngine : IDisposable
         }
     }
 
-    private sealed record OutputEntry(IMidiOutput Output);
+    private sealed class OutputEntry(IMidiOutput output)
+    {
+        public IMidiOutput Output { get; } = output;
+        public int Pins { get; set; }
+        public bool Closed { get; set; }
+    }
 
     /// <summary>An open input, and for each channel and note the route its held note went to.</summary>
     internal sealed class InputEntry(int handle, IMidiInput? input, string provider, string name)
