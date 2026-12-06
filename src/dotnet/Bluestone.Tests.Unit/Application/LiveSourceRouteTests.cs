@@ -3,6 +3,8 @@ using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Projects;
+using Bluestone.Domain.Routing;
+using Bluestone.Domain.Sequencing;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
@@ -21,6 +23,153 @@ namespace Bluestone.Tests.Unit.Application;
 public sealed class LiveSourceRouteTests
 {
     private const int Block = 64;
+
+    [Fact]
+    public void ARejectedStageChange_LeavesTheAcceptedSourceRoutePlayingUntilTheReplacementApplies()
+    {
+        using var playback = new PlaybackFixture();
+        using var live = new LiveInput(playback.Engine, playback.Clock);
+        live.CoordinateJunctionUpdatesWithGraph();
+        var generator = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.generator"),
+            Name = "Generator",
+            Origin = DeviceOrigin.Plugin,
+            Produces = SignalKinds.Audio | SignalKinds.Events,
+        };
+        var synth = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.synth"),
+            Name = "Synth",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Audio,
+            Handles = EventClass.Notes,
+        };
+        var catalog = DeviceCatalog.BuiltIn.With(generator).With(synth);
+        var sourceDevice = DeviceInstance.Create(generator.ToReference());
+        var instrument = DeviceInstance.Create(synth.ToReference());
+        var a = BuiltInDevices.CreateTranspose(12);
+        var b = BuiltInDevices.CreateTranspose(-12);
+        var track = Track.Create("Generator");
+        var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id));
+        var project = Project.CreateNew();
+        project = project with { Sequence = project.Sequence.WithTrack(track) };
+        var emitter = new Emitter();
+        var sink = new Sink(64);
+        var source = new PluginNode(emitter, "Generator", Block);
+        var target = new PluginNode(sink, "Instrument", Block);
+        live.UseInstruments(new Dictionary<DeviceId, PluginNode> { [sourceDevice.Id] = source, [instrument.Id] = target });
+        var outputs = new Dictionary<EndpointId, IMidiOutput>();
+
+        live.Update(project.WithChain(chain with { Devices = [sourceDevice, a, instrument] }), catalog, (_, _) => null, outputs);
+        var accepted = live.CaptureJunctions();
+        live.ApplyJunctions(accepted);
+        var graphVersion = accepted.Version;
+        Assert.Equal(72, Assert.Single(Render(60, 0), e => e.Kind == PluginEventKind.NoteOn).Data1);
+        Assert.True(live.HasJunctionNotes(a.Id.Value));
+
+        live.Update(project.WithChain(chain with { Devices = [sourceDevice, b, instrument] }), catalog, (_, _) => null, outputs);
+        _ = live.CaptureJunctions(); // Submitted, then rejected: the snapshot is never applied.
+        Assert.Equal(73, Assert.Single(Render(61, 1), e => e.Kind == PluginEventKind.NoteOn).Data1);
+        Assert.True(live.HasJunctionNotes(a.Id.Value));
+        Assert.False(live.HasJunctionNotes(b.Id.Value));
+
+        var replacement = live.CaptureJunctions();
+        live.ApplyJunctions(replacement);
+        // A callback already rendering A cannot feed the newly installed B route.
+        Assert.DoesNotContain(Render(63, 2), e => e.Kind == PluginEventKind.NoteOn);
+        graphVersion = replacement.Version;
+        Assert.Equal(50, Assert.Single(Render(62, 3), e => e.Kind == PluginEventKind.NoteOn).Data1);
+        Assert.False(live.HasJunctionNotes(a.Id.Value));
+        Assert.True(live.HasJunctionNotes(b.Id.Value));
+
+        List<PluginEvent> Render(int key, int block)
+        {
+            emitter.Next = [PluginEvent.NoteOn(0, 0, key, 100)];
+            var context = Rig.Context(48_000, 120, false, block * Block, false) with { RouteVersion = graphVersion };
+            source.Render(context, Rig.Silence(), Rig.Silence());
+            target.Render(context, Rig.Silence(), Rig.Silence());
+            return sink.Blocks[^1];
+        }
+    }
+
+    [Fact]
+    public void TransformedTerminalTail_ReportsGateAndReleaseWithoutAnInstrument()
+    {
+        using var playback = new PlaybackFixture();
+        using var live = new LiveInput(playback.Engine, playback.Clock);
+        var generator = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.terminal-generator"),
+            Name = "Generator",
+            Origin = DeviceOrigin.Plugin,
+            Produces = SignalKinds.Audio | SignalKinds.Events,
+        };
+        var sourceDevice = DeviceInstance.Create(generator.ToReference());
+        var arp = BuiltInDevices.CreateArpeggiator(rate: 2, gate: 0.25);
+        var project = Project.CreateNew();
+        var track = Track.Create("Generator");
+        var chain = DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [sourceDevice, arp] };
+        project = (project with
+        {
+            Sequence = project.Sequence.WithTrack(track),
+            Connections = [SignalConnection.Create(SignalKind.Audio, SignalNode.Track(track.Id), SignalNode.Master)],
+        }).WithChain(chain);
+        var catalog = DeviceCatalog.BuiltIn.With(generator);
+        var plan = Assert.Single(LiveRoutePlan.FindFrom(project, sourceDevice.Id, catalog, (_, _) => null));
+        Assert.Equal(LiveTargetKind.None, plan.Target);
+        Assert.Null(plan.Instrument);
+        Assert.Null(plan.Endpoint);
+        var emitter = new Emitter();
+        var source = new PluginNode(emitter, "Generator", Block);
+        live.UseInstruments(new Dictionary<DeviceId, PluginNode> { [sourceDevice.Id] = source });
+        live.Update(project, catalog, (_, _) => null, new Dictionary<EndpointId, IMidiOutput>());
+
+        var input = Rig.Silence();
+        var output = Rig.Silence();
+        emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        RenderSource(source, 0, input, output);
+        live.Pump();
+        Assert.True(source.NotesHeld);
+        Assert.False(live.HasJunctionNotes(chain.Id.Value));
+        Assert.True(live.HasJunctionNotes(arp.Id.Value));
+
+        playback.Clock.Advance(TimeSpan.FromMilliseconds(40));
+        live.Pump();
+        Assert.True(source.NotesHeld);
+        Assert.False(live.HasJunctionNotes(arp.Id.Value));
+
+        playback.Clock.Advance(TimeSpan.FromMilliseconds(90));
+        live.Pump();
+        Assert.True(live.HasJunctionNotes(arp.Id.Value));
+        emitter.Next = [PluginEvent.NoteOff(0, 0, 60)];
+        RenderSource(source, 1, input, output);
+        playback.Clock.Advance(TimeSpan.FromMilliseconds(30));
+        live.Pump();
+        Assert.False(source.NotesHeld);
+        Assert.False(live.HasJunctionNotes(arp.Id.Value));
+    }
+
+    [Fact]
+    public void ASourceBlockMissWhileTheArpeggiatorGateIsClosed_DoesNotReleaseItsHeldKey()
+    {
+        var rig = new Rig(stage: BuiltInDevices.CreateArpeggiator(rate: 2, gate: 0.25));
+        rig.Emitter.Next = [PluginEvent.NoteOn(0, 0, 60, 100)];
+        Assert.Contains(rig.Play(sampleRate: 3_200), e => e.Kind == PluginEventKind.NoteOn);
+        rig.Emitter.Next = [];
+        Assert.Contains(rig.Play(sampleRate: 3_200), e => e.Kind == PluginEventKind.NoteOff);
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.SourceId.Value));
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+
+        Assert.Empty(rig.Play(sampleRate: 3_200, renderSource: false));
+        Assert.False(rig.Runner.Notes.HasHeldNotes(rig.SourceId.Value));
+        Assert.Empty(rig.Play(sampleRate: 3_200));
+        Assert.Empty(rig.Play(sampleRate: 3_200));
+        Assert.Empty(rig.Play(sampleRate: 3_200));
+        Assert.Contains(rig.Play(sampleRate: 3_200), e => e.Kind == PluginEventKind.NoteOn);
+        Assert.True(rig.Runner.Notes.HasHeldNotes(rig.TargetId.Value));
+    }
 
     [Fact]
     public void AutonomousOutput_LightsSourceAndDownstream_WithoutLightingTrackInput()

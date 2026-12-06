@@ -155,7 +155,7 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
 
     private void RenderBlock(AudioGraph graph, long heard)
     {
-        var context = Transport.Next(BlockFrames, SampleRate) with { HeardTimestamp = heard };
+        var context = Transport.Next(BlockFrames, SampleRate) with { HeardTimestamp = heard, RouteVersion = graph.RouteVersion };
         var master = StereoBuffer.Of(_master, BlockFrames, BlockFrames);
         var share = Volatile.Read(ref _collectShare);
         if (share > 0)

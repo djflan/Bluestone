@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
@@ -42,7 +43,7 @@ internal sealed class MidiEngine : IDisposable
     private readonly bool _restarted;
     private readonly SystemMonotonicClock _clock = SystemMonotonicClock.Instance;
     private readonly PlaybackThread? _thread;
-    private readonly Dictionary<int, OutputEntry> _outputs = [];
+    private readonly ConcurrentDictionary<int, OutputEntry> _outputs = new();
     private readonly Dictionary<int, InputEntry> _inputs = [];
     private IMidiEndpointProvider? _provider;
     private bool _providerTried;
@@ -50,6 +51,8 @@ internal sealed class MidiEngine : IDisposable
     // Live routes: the input callbacks, the live thread, and the control thread, under _routes.
     private readonly Lock _routes = new();
     private readonly Dictionary<int, EngineRoute> _routeById = [];
+    private readonly HashSet<int> _graphRoutes = [];
+    private long _routeGraphId;
     private EngineRoute[] _noteRoutes = [];
 
     internal bool HasJunctionNotes(Guid key, bool audioRunning)
@@ -149,7 +152,7 @@ internal sealed class MidiEngine : IDisposable
                     Open(open, problems);
                     break;
                 case CloseOutput close:
-                    if (_outputs.Remove(close.Handle, out var closing))
+                    if (_outputs.TryRemove(close.Handle, out var closing))
                     {
                         closing.Output.Dispose();
                     }
@@ -182,6 +185,14 @@ internal sealed class MidiEngine : IDisposable
                     Playback.SetMetronome(metronome.Click is { } k ? Click(k) : null, metronome.Enabled, metronome.AudioClick);
                     break;
                 case Panic:
+                    lock (_routes)
+                    {
+                        if (ReplaceGraphRoutes([.. _graphRoutes.Select(id => _routeById[id].Spec)], problems, reset: true))
+                        {
+                            UseInstruments(_instruments);
+                        }
+                    }
+
                     Playback.Panic();
                     break;
                 case Nudge nudge:
@@ -198,6 +209,7 @@ internal sealed class MidiEngine : IDisposable
                     {
                         if (_routeById.Remove(remove.Route, out var removed))
                         {
+                            _graphRoutes.Remove(remove.Route);
                             Retire(removed);
                             Index(removed.Track);
                         }
@@ -211,7 +223,20 @@ internal sealed class MidiEngine : IDisposable
                     {
                         lock (_routes)
                         {
-                            if (_routeById.TryGetValue(input.Route, out var target))
+                            if (input.GraphTrack is { } track)
+                            {
+                                if (_routeByTrack.TryGetValue(track, out var routes))
+                                {
+                                    foreach (var route in routes)
+                                    {
+                                        if (_graphRoutes.Contains(route.Id))
+                                        {
+                                            Play(route, e, TimeSpan.FromTicks(input.Timestamp));
+                                        }
+                                    }
+                                }
+                            }
+                            else if (_routeById.TryGetValue(input.Route, out var target))
                             {
                                 Play(target, e, TimeSpan.FromTicks(input.Timestamp));
                             }
@@ -375,6 +400,88 @@ internal sealed class MidiEngine : IDisposable
                 Bind(route);
             }
         }
+    }
+
+    internal bool PublishGraph(long graphId, IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> instruments,
+        ImmutableArray<SetRoute>? specs, Action publish, List<EngineProblem> problems)
+    {
+        lock (_routes)
+        {
+            if (specs is { } next && graphId != _routeGraphId)
+            {
+                if (!ReplaceGraphRoutes(next, problems))
+                {
+                    return false;
+                }
+
+                _routeGraphId = graphId;
+            }
+
+            UseInstruments(instruments);
+            publish();
+            return true;
+        }
+    }
+
+    internal bool CheckGraphRoutes(ImmutableArray<SetRoute> specs, List<EngineProblem> problems) =>
+        specs.All(spec => TryOutput(spec, problems, out _));
+
+    // Build every replacement before retiring anything: a failed route attachment must not partially commit a graph.
+    private bool ReplaceGraphRoutes(ImmutableArray<SetRoute> specs, List<EngineProblem> problems, bool reset = false)
+    {
+        var old = _graphRoutes.Select(id => _routeById[id]).ToArray();
+        var kept = new Dictionary<EngineRoute, SetRoute>();
+        var added = new List<EngineRoute>();
+        var independentPlugins = _routeById.Values.Where(r => !_graphRoutes.Contains(r.Id)).SelectMany(r => r.PluginDevices).ToHashSet();
+        foreach (var spec in specs)
+        {
+            if (!TryOutput(spec, problems, out var output))
+            {
+                return false;
+            }
+
+            if (spec.Stages.Any(s => s.Plugin is { } plugin && independentPlugins.Contains(plugin.Device)))
+            {
+                continue; // An immediate route may have claimed the plugin after the snapshot was prepared.
+            }
+
+            var existing = reset ? null : old.FirstOrDefault(r => !kept.ContainsKey(r) && r.CanRefreshJunctions(spec with { Route = r.Id }, output));
+            if (existing is not null)
+            {
+                kept.Add(existing, spec with { Route = existing.Id });
+            }
+            else
+            {
+                added.Add(CreateRoute(spec, output, problems));
+            }
+        }
+
+        foreach (var route in old.Where(r => !kept.ContainsKey(r)))
+        {
+            _routeById.Remove(route.Id);
+            _graphRoutes.Remove(route.Id);
+            Retire(route);
+        }
+
+        foreach (var (route, spec) in kept)
+        {
+            route.RefreshJunctions(spec);
+        }
+
+        foreach (var route in added)
+        {
+            _routeById.Add(route.Id, route);
+            _graphRoutes.Add(route.Id);
+            Volatile.Write(ref _noteRoutes, [.. _noteRoutes, route]);
+        }
+
+        foreach (var track in old.Concat(added).Select(r => r.Track).Distinct())
+        {
+            Index(track);
+        }
+
+        UseRoutePlugins();
+        return true;
     }
 
     /// <summary>
@@ -573,7 +680,7 @@ internal sealed class MidiEngine : IDisposable
 
     private void Open(OpenOutput open, List<EngineProblem> problems)
     {
-        if (_outputs.Remove(open.Handle, out var replaced))
+        if (_outputs.TryRemove(open.Handle, out var replaced))
         {
             replaced.Output.Dispose();
         }
@@ -664,43 +771,72 @@ internal sealed class MidiEngine : IDisposable
 
     private void SetRoute(SetRoute spec, List<EngineProblem> problems)
     {
-        IMidiOutput? output = null;
-        if (spec.Instrument is null)
+        lock (_routes)
         {
-            if (!_outputs.TryGetValue(spec.Output, out var entry))
+            if (spec.GraphId != 0 && spec.GraphId != _routeGraphId || !TryOutput(spec, problems, out var output))
             {
-                problems.Add(new EngineProblem(-1, "A live route's output is not open in the engine."));
                 return;
             }
 
-            output = entry.Output;
-        }
+            if (spec.Stages.Any(s => s.Plugin is { } plugin && _routeById.Values.Any(route => route.Id != spec.Route
+                && (spec.GraphId != 0 || _graphRoutes.Contains(route.Id)) && route.PluginDevices.Contains(plugin.Device))))
+            {
+                return;
+            }
 
-        lock (_routes)
-        {
             if (_routeById.TryGetValue(spec.Route, out var current) && current.CanRefreshJunctions(spec, output))
             {
                 current.RefreshJunctions(spec);
                 return;
             }
 
-            var route = EngineRoute.Create(spec, output, Playback, Meter, effect => Effect(effect, problems), out var unknown);
+            var route = CreateRoute(spec, output, problems);
             if (_routeById.Remove(spec.Route, out var previous))
             {
                 Retire(previous);
             }
 
             _routeById[spec.Route] = route;
+            if (spec.GraphId != 0)
+            {
+                _graphRoutes.Add(spec.Route);
+            }
+
             Volatile.Write(ref _noteRoutes, [.. _noteRoutes, route]);
             Index(spec.Track);
-            route.StoppedTempo = StoppedTempo();
             Bind(route);
             UseRoutePlugins();
-            if (unknown is not null)
-            {
-                problems.Add(new EngineProblem(-1, $"The engine has no live processor for {unknown}; it passes events through."));
-            }
         }
+    }
+
+    private bool TryOutput(SetRoute spec, List<EngineProblem> problems, out IMidiOutput? output)
+    {
+        output = null;
+        if (spec.Instrument is not null || spec.Source is not null && spec.Output == -1)
+        {
+            return true;
+        }
+
+        if (_outputs.TryGetValue(spec.Output, out var entry))
+        {
+            output = entry.Output;
+            return true;
+        }
+
+        problems.Add(new EngineProblem(-1, "A live route's output is not open in the engine."));
+        return false;
+    }
+
+    private EngineRoute CreateRoute(SetRoute spec, IMidiOutput? output, List<EngineProblem> problems)
+    {
+        var route = EngineRoute.Create(spec, output, Playback, Meter, effect => Effect(effect, problems), out var unknown);
+        route.StoppedTempo = StoppedTempo();
+        if (unknown is not null)
+        {
+            problems.Add(new EngineProblem(-1, $"The engine has no live processor for {unknown}; it passes events through."));
+        }
+
+        return route;
     }
 
     // Under _routes, on the control thread: the track's routes, in the order Bluestone added them (nearest first).

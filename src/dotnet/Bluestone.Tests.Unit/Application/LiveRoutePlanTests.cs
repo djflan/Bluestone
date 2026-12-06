@@ -345,6 +345,39 @@ public sealed class LiveRoutePlanTests
     };
 
     [Fact]
+    public void FromARunTimeSource_OwnerCycleDoesNotExposeAnUpstreamTap()
+    {
+        var source = Of(Chords);
+        var (project, track) = TrackWith(source);
+        var chain = project.Chains[0];
+        var rack = DeviceChain.Create(ChainOwner.Rack, "Rack B");
+        var hardware = ExternalInstrument.Create("Hardware", new EndpointReference("loopback", "hw", "Hardware"));
+        project = project.WithChain(rack) with
+        {
+            Instruments = [hardware],
+            Connections =
+            [
+                SignalConnection.Create(SignalKind.Events, SignalNode.Track(track.Id), SignalNode.Rack(rack.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Rack(rack.Id), SignalNode.Track(track.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.Device(source.Id), SignalNode.Rack(rack.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.ChainInput(rack.Id), SignalNode.Track(track.Id)),
+                SignalConnection.Create(SignalKind.Events, SignalNode.ChainInput(chain.Id), SignalNode.ExternalPart(hardware.Id)),
+            ],
+        };
+        var catalog = Catalog.With(Chords);
+        var rejected = SignalRoutingValidator.Errors(SignalRoutingValidator.Validate(project, catalog.Lookup))
+            .SelectMany(issue => issue.Connections)
+            .ToHashSet();
+
+        Assert.Contains(project.Connections[0].Id, rejected);
+        Assert.Contains(project.Connections[1].Id, rejected);
+        Assert.DoesNotContain(project.Connections[2].Id, rejected);
+        Assert.DoesNotContain(project.Connections[3].Id, rejected);
+        Assert.DoesNotContain(LiveRoutePlan.FindFrom(project, source.Id, catalog, (_, _) => Hardware),
+            plan => plan.Target == LiveTargetKind.External);
+    }
+
+    [Fact]
     public void FromARunTimeSource_RoutesStartAfterIt_ThroughBuiltIns_ToTheNextInstrument_AndAlongConnections()
     {
         // ADR 0056: [Synth A, Chords, Transpose, Synth B]; Chords' output, not the track's input, reaches Transpose and Synth B.

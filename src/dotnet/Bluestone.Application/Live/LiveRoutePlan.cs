@@ -64,6 +64,8 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
 {
     public ImmutableArray<LiveJunction> Junctions { get; init; } = [];
 
+    internal bool UsesAudioGraph => Source is not null || Target == LiveTargetKind.Software;
+
     /// <summary>The same stages (devices with the same settings) from the same source to the same target.</summary>
     public bool IsSameAs(LiveRoutePlan? other) =>
         other is not null
@@ -100,7 +102,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
     /// Every way the events a run-time source (ADR 0056: a plugin that makes audio and events) puts out are heard, nearest
     /// first: from the junction after it, through the rest of its chain and along every event connection from there on,
     /// as <see cref="FindAll"/> finds them from a track's input. Empty when the device is not a run-time source (missing,
-    /// bypassed, or without an event output) or nothing playable is reached.
+    /// bypassed, or without an event output). A transformed tail with no playable target can still report its notes.
     /// </summary>
     /// <param name="project">The project.</param>
     /// <param name="source">The run-time source.</param>
@@ -138,6 +140,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
     private static List<LiveRoutePlan> Walk(Project project, TrackId track, DeviceId? source, SignalNode start, int startJunction, DeviceCatalog devices, Func<ExternalInstrumentId, string?, EndpointDescriptor?> endpoints)
     {
         var plans = new List<LiveRoutePlan>();
+        var tails = new List<RoutePath>();
         var played = new HashSet<DeviceId>();
         var queue = new Queue<(SignalNode Node, RoutePath Path, int From)>();
         var paths = new Dictionary<SignalNode, RoutePath>
@@ -229,6 +232,11 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                 at[i + 1] = current;
             }
 
+            if (source is not null && at.LastOrDefault(p => p is not null) is { Stages.IsEmpty: false } terminal)
+            {
+                tails.Add(terminal);
+            }
+
             foreach (var connection in project.Connections.Where(c => c.Kind == SignalKind.Events && !rejected.Contains(c.Id)))
             {
                 var from = connection.Source == node ? at[^1]
@@ -257,10 +265,32 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
             }
         }
 
+        // Prefer observing on a route that already executes this prefix. A standalone tail must not claim a
+        // plugin instance that a playable route (including one prepared later) could need.
+        foreach (var tail in tails.OrderByDescending(t => t.Stages.Length))
+        {
+            var index = plans.FindIndex(p => p.Stages.AsSpan().StartsWith(tail.Stages.AsSpan()));
+            var plan = new LiveRoutePlan(track, tail.Stages, LiveTargetKind.None, null, null, source) { Junctions = tail.Junctions };
+            if (index >= 0)
+            {
+                MergeObservations(plans, index, plan);
+            }
+            else if (tail.Stages.All(s => s.Device is not { } device || devices.HasLiveProcessor(device.Definition.Id)))
+            {
+                plans.Add(plan);
+            }
+        }
+
         return plans;
 
         void Enqueue(SignalNode destination, RoutePath next)
         {
+            // A run-time source starts inside its owner, never at its upstream input.
+            if (startJunction > 0 && destination == start)
+            {
+                return;
+            }
+
             if (!paths.TryGetValue(destination, out var known))
             {
                 paths[destination] = next;

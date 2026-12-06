@@ -72,7 +72,7 @@ internal sealed class AudioHost : IDisposable
     private readonly Lock _watchGate = new();
     private Guid[] _watched = [];
     private ImmutableDictionary<Guid, Guid> _noteSources = ImmutableDictionary<Guid, Guid>.Empty;
-    private (LoadAudioGraph Load, AudioGraphDescription Description)? _lastGraph;
+    private (LoadAudioGraph Load, AudioGraphDescription Description, ImmutableArray<SetRoute>? Routes)? _lastGraph;
     private string? _problem;
     private string? _waitingReason;
     private string? _wantedName;
@@ -116,6 +116,10 @@ internal sealed class AudioHost : IDisposable
     /// become their live sources.
     /// </summary>
     public Action<IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>>? InstrumentsChanged { get; set; }
+
+    public Func<ImmutableArray<SetRoute>, List<EngineProblem>, bool>? CheckGraphRoutes { get; set; }
+
+    public Func<long, IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>, ImmutableArray<SetRoute>?, Action, List<EngineProblem>, bool>? PublishGraph { get; set; }
 
     /// <summary>For tests: posts a channel message on a track's live route, as input received at the given time.</summary>
     public Func<Guid, byte, byte, byte, TimeSpan, bool>? PostLive { get; set; }
@@ -467,7 +471,7 @@ internal sealed class AudioHost : IDisposable
         // The graph Bluestone described last plays again if it was described for this stream.
         if (_lastGraph is { } last)
         {
-            Realize(last.Load, last.Description, acknowledge: false);
+            Realize(last.Load, last.Description, last.Routes, acknowledge: false);
         }
 
         return true;
@@ -567,6 +571,7 @@ internal sealed class AudioHost : IDisposable
     private void Load(LoadAudioGraph load)
     {
         AudioGraphDescription? description = null;
+        ImmutableArray<SetRoute>? routes = null;
         string? unreadable = null;
         lock (_queues)
         {
@@ -581,9 +586,19 @@ internal sealed class AudioHost : IDisposable
         try
         {
             description = AudioGraphImage.Read(File.ReadAllBytes(load.Path));
+            if (load.RoutesPath is { } path)
+            {
+                using var stream = File.OpenRead(path);
+                routes = GraphRouteImage.Read(stream);
+                if (routes.Value.Any(r => r.GraphId != load.GraphId))
+                {
+                    throw new InvalidDataException("The live routes belong to another audio graph.");
+                }
+            }
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or EngineProtocolException)
         {
+            description = null;
             unreadable = $"The engine could not read the audio graph: {ex.Message}";
         }
 
@@ -595,13 +610,15 @@ internal sealed class AudioHost : IDisposable
                 return;
             }
 
-            _lastGraph = (load, description);
-            Realize(load, description, acknowledge: true);
+            if (Realize(load, description, routes, acknowledge: true))
+            {
+                _lastGraph = (load, description, routes);
+            }
         }
     }
 
     // Under _gate.
-    private void Realize(LoadAudioGraph load, AudioGraphDescription description, bool acknowledge)
+    private bool Realize(LoadAudioGraph load, AudioGraphDescription description, ImmutableArray<SetRoute>? routes, bool acknowledge)
     {
         if (_engine is not { } engine || _realizer is not { } realizer || engine.SampleRate != load.SampleRate || engine.BlockFrames != load.BlockFrames)
         {
@@ -610,11 +627,19 @@ internal sealed class AudioHost : IDisposable
                 Post(new AudioGraphLoaded(load.GraphId, false, 0, []));
             }
 
-            return;
+            return false;
+        }
+
+        var routeProblems = new List<EngineProblem>();
+        if (routes is { } routeSpecs && CheckGraphRoutes?.Invoke(routeSpecs, routeProblems) == false)
+        {
+            RejectRoutes();
+            return false;
         }
 
         _attachProblems.Clear();
         var realized = realizer.Realize(description);
+        realized.Graph.RouteVersion = load.GraphId;
 
         // Routes bind to the new graph's nodes before it renders, so its first block already plays them (and listens to
         // its sources). Every plugin node takes part, whether or not its audio reaches the master: a run-time source's
@@ -625,18 +650,42 @@ internal sealed class AudioHost : IDisposable
             instruments[key] = (node, realized.Graph.DelayToMasterOf(node) ?? 0);
         }
 
-        InstrumentsChanged?.Invoke(instruments);
-        engine.Publish(realized.Graph);
+        if (PublishGraph is { } publish)
+        {
+            if (!publish(load.GraphId, instruments, routes, () => engine.Publish(realized.Graph), routeProblems))
+            {
+                RejectRoutes();
+                return false;
+            }
+        }
+        else
+        {
+            InstrumentsChanged?.Invoke(instruments);
+            engine.Publish(realized.Graph);
+        }
+
         _noteSources = description.NoteSources;
         _plugins.Use(graph: true, realizer.PluginNodes.Keys);
         if (acknowledge)
         {
-            var problems = realized.Problems.Concat(_attachProblems).Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
+            var problems = realized.Problems.Concat(_attachProblems).Concat(routeProblems.Select(p => p.Message))
+                .Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
             var loaded = new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]);
             lock (_queues)
             {
                 _meters = null;
                 _outbox.Enqueue(loaded);
+            }
+        }
+
+        return true;
+
+        void RejectRoutes()
+        {
+            if (acknowledge)
+            {
+                Post(new AudioGraphLoaded(load.GraphId, false, 0,
+                    [.. routeProblems.Select(p => Shorten(p.Message)).Take(EngineLimits.MaxGraphProblems)]));
             }
         }
     }
@@ -659,7 +708,7 @@ internal sealed class AudioHost : IDisposable
 
         if (_engine is { } engine && engine.Graph.IsLatencyStale && _lastGraph is { } last)
         {
-            Realize(last.Load, last.Description, acknowledge: false);
+            Realize(last.Load, last.Description, last.Routes, acknowledge: false);
         }
     }
 

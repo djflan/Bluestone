@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Bluestone.Application.Sessions;
 using Bluestone.Audio;
 using Bluestone.Audio.Devices;
+using Bluestone.Audio.Plugins;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Mixing;
 using Bluestone.Domain.Sequencing;
@@ -363,28 +364,41 @@ public sealed class AudioPlayback : IAudioPlayback
                 return;
             }
 
-            var snapshot = _playback.CaptureAudioGraphSnapshot();
-            if (snapshot.Routing is not { } routing)
+            var snapshot = _playback.CaptureAudioGraphSnapshot(retainOutputs: true);
+            try
             {
-                engine.Publish(AudioGraph.Silent(engine.BlockFrames));
-                Volatile.Write(ref _noteSources, ImmutableDictionary<Guid, Guid>.Empty);
-                _playback.Live.ApplyJunctions(snapshot.Junctions);
-                return;
-            }
+                if (snapshot.Routing is not { } routing)
+                {
+                    _playback.Live.PublishGraph(snapshot.Junctions, ImmutableDictionary<DeviceId, PluginNode>.Empty, _ => 0, () =>
+                    {
+                        engine.Publish(AudioGraph.Silent(engine.BlockFrames));
+                        Volatile.Write(ref _noteSources, ImmutableDictionary<Guid, Guid>.Empty);
+                    });
+                    return;
+                }
 
-            var directory = _session.FilePath is { } path ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;
-            graph.Monitored = _wanted?.LowLatencyMonitoring == true ? _playback.Live.MonitoredInstruments : [];
-            var result = graph.Build(routing.Project, routing.Graph, routing.Devices, directory);
-            Volatile.Write(ref _noteSources, ProjectAudioGraph.TransparentNoteSources(routing.Project, routing.Devices));
-            // Live routes bind to the new graph's nodes before it renders, so its first block already plays them.
-            _playback.Live.UseInstruments(graph.PluginNodes, node => result.Graph.DelayToMasterOf(node) ?? 0);
-            engine.Publish(result.Graph);
-            _playback.Live.ApplyJunctions(snapshot.Junctions);
-            var changed = !result.Problems.SequenceEqual(GraphProblems);
-            GraphProblems = result.Problems;
-            if (changed)
+                var directory = _session.FilePath is { } path ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;
+                graph.Monitored = _wanted?.LowLatencyMonitoring == true ? snapshot.Junctions.MonitoredInstruments : [];
+                var result = graph.Build(routing.Project, routing.Graph, routing.Devices, directory);
+                result.Graph.RouteVersion = snapshot.Junctions.Version;
+                var noteSources = ProjectAudioGraph.TransparentNoteSources(routing.Project, routing.Devices);
+                // Live routes bind to the new graph's nodes before it renders, so its first block already plays them.
+                _playback.Live.PublishGraph(snapshot.Junctions, graph.PluginNodes, node => result.Graph.DelayToMasterOf(node) ?? 0, () =>
+                {
+                    engine.Publish(result.Graph);
+                    Volatile.Write(ref _noteSources, noteSources);
+                });
+                var changed = !result.Problems.SequenceEqual(GraphProblems);
+                GraphProblems = result.Problems;
+                if (changed)
+                {
+                    Changed?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            finally
             {
-                Changed?.Invoke(this, EventArgs.Empty);
+                _playback.Live.FinishGraphSubmission(snapshot.Junctions.Version);
+                _playback.CloseUnusedGraphOutputs();
             }
         }
     }

@@ -253,17 +253,28 @@ public sealed class EngineAudioTests : IAsyncDisposable
         _audio.WatchJunctions([junction]);
         Client.Received(link, new AudioDeviceStatus(1, AudioDeviceState.Running, null, 48_000, 2, 256, 0, null));
         _audio.Rebuild();
-        var graph = _audio.DescribedGraph;
+        var graphA = _audio.DescribedGraph;
+        Client.Received(link, new AudioGraphLoaded(graphA, true, 17, []));
+        Assert.Equal(graphA, _audio.PlayingGraph);
         Client.Received(link, new AudioStatus(default, [], default)
         {
             Junctions = [new StripMeter(junction, new MeterSpec(0, 0, 0, 0) { NotesHeld = true })],
         });
-        Client.Received(link, new AudioGraphLoaded(graph, false, 0, ["Graph rejected."]));
+
+        _audio.Rebuild();
+        var graphB = _audio.DescribedGraph;
+        Assert.True(graphB > graphA);
+        Assert.Equal(graphA, _audio.PlayingGraph);
+        Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
+        Client.Received(link, new AudioGraphLoaded(graphB, false, 0, ["Graph rejected."]));
+        Assert.Equal(graphA, _audio.PlayingGraph);
         Assert.True(_audio.JunctionMeterOf(junction)?.NotesHeld);
 
         _audio.Rebuild();
-        Client.Received(link, new AudioGraphLoaded(_audio.DescribedGraph, true, 0, []));
+        var replacement = _audio.DescribedGraph;
+        Client.Received(link, new AudioGraphLoaded(replacement, true, 0, []));
 
+        Assert.Equal(replacement, _audio.PlayingGraph);
         Assert.True(_audio.JunctionMeterOf(junction) is { NotesHeld: false, AudioAvailable: true });
     }
 
