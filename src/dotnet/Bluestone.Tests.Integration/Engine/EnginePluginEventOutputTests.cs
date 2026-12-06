@@ -90,8 +90,13 @@ public sealed class EnginePluginEventOutputTests
             [new TestNote(rig.Lead.Value, 0, 0, 0x80, 69, 64)]);
         await WaitForNotesAsync(rig, () => keys.All(key => rig.Audio.JunctionMeterOf(key) is { NotesHeld: false }),
             "every junction's release from the engine");
+
+        await rig.Audio.RenderForTestAsync(rig.File(), 12 * Block, Block, Ct, [new TestNote(rig.Lead.Value, KeyFrame, 0, 0x90, 69, 127)]);
+        await WaitForNotesAsync(rig, () => keys.All(key => rig.Audio.JunctionMeterOf(key)?.NotesHeld == true),
+            "the new note before the audio stream closes");
         rig.Audio.Stop();
-        await WaitUntilAsync(() => !rig.Audio.IsRunning, Patience, "the engine to close the audio device");
+        var offMeter = await rig.ClosedAudioMeter.WaitAsync(Patience, Ct);
+        Assert.Empty(offMeter.Junctions);
         Assert.All(keys, key => Assert.Null(rig.Audio.JunctionMeterOf(key)));
     }
 
@@ -195,6 +200,7 @@ public sealed class EnginePluginEventOutputTests
         private readonly LoopbackMidiProvider _provider = new(SystemMonotonicClock.Instance);
         private readonly EndpointDirectory _endpoints;
         private readonly EnginePlayback _playback;
+        private readonly AudioOffObserver _audioOff = new();
         private long _renders;
 
         private Rig(PluginTestHost host, PluginIdentity echo, bool transparentTailOnly, DeviceInstance? between)
@@ -220,6 +226,7 @@ public sealed class EnginePluginEventOutputTests
             Devices = new PluginDeviceHost(host.Manager, Session, [echo, Sine], Rate, Block);
             Controller.Live.UsePlugins(Devices.InstanceOf);
             Audio = new EngineAudio(Supervisor, Controller, Session, Devices.InstanceOf, options: new EngineAudioOptions { GraphDirectory = Path.Combine(_files, "graphs"), MaxBlockFrames = Block });
+            Supervisor.Attach(_audioOff);
         }
 
         public ProjectSession Session { get; } = new();
@@ -229,6 +236,8 @@ public sealed class EnginePluginEventOutputTests
         public PlaybackController Controller { get; }
 
         public EngineAudio Audio { get; }
+
+        public Task<AudioStatus> ClosedAudioMeter => _audioOff.ClosedMeter.Task;
 
         public PluginDeviceHost Devices { get; }
 
@@ -293,5 +302,30 @@ public sealed class EnginePluginEventOutputTests
             _endpoints.Dispose();
             _provider.Dispose();
         }
+    }
+
+    private sealed class AudioOffObserver : IEngineClient
+    {
+        private bool _wasOpen;
+        private bool _nowOff;
+
+        public TaskCompletionSource<AudioStatus> ClosedMeter { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Connected(IEngineLink link, bool restarted) { }
+
+        public void Received(IEngineLink link, EngineMessage message)
+        {
+            if (message is AudioDeviceStatus status)
+            {
+                _wasOpen |= status.State is AudioDeviceState.Running or AudioDeviceState.Fallback;
+                _nowOff = _wasOpen && status.State == AudioDeviceState.Off;
+            }
+            else if (_nowOff && message is AudioStatus meters)
+            {
+                ClosedMeter.TrySetResult(meters);
+            }
+        }
+
+        public void Disconnected(IEngineLink link) { }
     }
 }

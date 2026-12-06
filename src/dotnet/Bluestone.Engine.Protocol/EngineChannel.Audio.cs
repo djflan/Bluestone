@@ -40,6 +40,7 @@ public sealed partial class EngineChannel
                 writer.Int32(status.QueuedFrames);
                 WriteOptional(ref writer, status.RenderThreadPolicy);
                 writer.Int32(status.DeviceBufferFrames);
+                writer.Int64(status.StreamGeneration);
                 break;
             case LoadAudioGraph load:
                 writer.Int64(load.GraphId);
@@ -171,7 +172,10 @@ public sealed partial class EngineChannel
                         reader.Int32In(0, EngineLimits.MaxBufferFrames),
                         reader.Int32In(0, EngineLimits.MaxQueuedFrames),
                         ReadOptionalName(ref reader),
-                        reader.Int32In(0, EngineLimits.MaxDeviceBufferFrames));
+                        reader.Int32In(0, EngineLimits.MaxDeviceBufferFrames))
+                    {
+                        StreamGeneration = reader.NonNegative(),
+                    };
                 }
 
             case EngineMessageType.LoadAudioGraph:

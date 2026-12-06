@@ -122,7 +122,9 @@ make no audio, are not in the graph, and are rendered at plan time by a fresh co
   processing stages. Watched `AudioStatus` junction meters carry held-note flags and separately identify whether an
   audio meter exists, including note-only reports while audio is off. Graph image version 8 carries transparent
   junctions' note-source mappings with the graph they describe, including a generator's transparent tail with no
-  playable event destination (and hence no live route). Ordinary playback still uses valid compiled note ranges;
+  playable event destination (and hence no live route). Applying a graph or replacing the audio stream invalidates
+  its old note observations; only routes independent of the audio graph report while audio is off.
+  Ordinary playback still uses valid compiled note ranges;
   track-wide live keys light only the input, never downstream junctions. Offline renders drive source routes from
   the audio context.
 - A plugin's first instantiation can change its definition and the routes after it once.
