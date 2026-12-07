@@ -55,8 +55,7 @@ internal sealed class MidiEngine : IDisposable
     private readonly Dictionary<int, EngineRoute> _routeById = [];
     private readonly HashSet<int> _graphRoutes = [];
     private long _routeGraphId;
-    private long _outputGeneration;
-    private long _routeOutputGeneration;
+    private bool _graphRoutesDirty;
     private EngineRoute[] _noteRoutes = [];
 
     internal bool HasJunctionNotes(Guid key, bool audioRunning)
@@ -427,40 +426,34 @@ internal sealed class MidiEngine : IDisposable
             // and don't hold the lock used by live MIDI input and pumping while building the audio graph.
             var instruments = realize();
             List<(SetRoute Spec, IMidiOutput? Output)>? latest = null;
-            long outputGeneration = 0;
+            var outputsResolved = true;
             if (specs is { } next)
             {
                 lock (_outputChanges)
                 {
-                    latest = ResolveGraphOutputs(next, problems);
-                    if (latest is null)
-                    {
-                        return false;
-                    }
-
+                    latest = ResolveAvailableGraphOutputs(next, problems, out outputsResolved);
                     PinGraphOutputs(latest, pins);
-                    outputGeneration = _outputGeneration;
                 }
             }
 
             lock (_routes)
             {
-                if (latest is not null)
+                if (specs is { } routeSpecs && latest is not null)
                 {
                     lock (_outputChanges)
                     {
-                        if (_outputGeneration != outputGeneration)
+                        if (!GraphOutputsCurrent(routeSpecs, latest))
                         {
-                            problems.Add(new EngineProblem(-1, "A MIDI output changed while graph routes were being published."));
-                            return false;
+                            latest = ResolveAvailableGraphOutputs(routeSpecs, problems, out outputsResolved);
+                            PinGraphOutputs(latest, pins);
                         }
                     }
 
-                    if (graphId != _routeGraphId || outputGeneration != _routeOutputGeneration)
+                    if (graphId != _routeGraphId || _graphRoutesDirty || !outputsResolved)
                     {
                         ReplaceGraphRoutes(latest, problems);
                         _routeGraphId = graphId;
-                        _routeOutputGeneration = outputGeneration;
+                        _graphRoutesDirty = !outputsResolved;
                     }
                 }
 
@@ -524,6 +517,61 @@ internal sealed class MidiEngine : IDisposable
         }
 
         return resolved;
+    }
+
+    // Under _outputChanges. A route whose output closed during realization is omitted; the audio graph may still publish.
+    private List<(SetRoute Spec, IMidiOutput? Output)> ResolveAvailableGraphOutputs(ImmutableArray<SetRoute> specs,
+        List<EngineProblem> problems, out bool complete)
+    {
+        var resolved = new List<(SetRoute, IMidiOutput?)>(specs.Length);
+        complete = true;
+        foreach (var spec in specs)
+        {
+            if (TryOutput(spec, problems, out var output))
+            {
+                resolved.Add((spec, output));
+            }
+            else
+            {
+                complete = false;
+            }
+        }
+
+        return resolved;
+    }
+
+    // Under _outputChanges. Specs and the resolved list preserve the same route order.
+    private bool GraphOutputsCurrent(ImmutableArray<SetRoute> specs, List<(SetRoute Spec, IMidiOutput? Output)> resolved)
+    {
+        var index = 0;
+        foreach (var spec in specs)
+        {
+            var hasResolved = index < resolved.Count && resolved[index].Spec.Route == spec.Route;
+            if (spec.Instrument is not null || spec.Source is not null && spec.Output == -1)
+            {
+                if (hasResolved)
+                {
+                    index++;
+                }
+
+                continue;
+            }
+
+            if (hasResolved)
+            {
+                var output = resolved[index++].Output;
+                if (output is null || !_outputs.TryGetValue(spec.Output, out var current) || !ReferenceEquals(current.Output, output))
+                {
+                    return false;
+                }
+            }
+            else if (_outputs.ContainsKey(spec.Output))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // Under _routes. Build every replacement before retiring anything.
@@ -847,33 +895,33 @@ internal sealed class MidiEngine : IDisposable
             Sweep(output);
         }
 
-        lock (_outputChanges)
+        lock (_routes)
         {
-            _outputs[open.Handle] = new OutputEntry(output);
-            _outputGeneration++;
+            lock (_outputChanges)
+            {
+                _outputs[open.Handle] = new OutputEntry(output);
+            }
         }
     }
 
     private void CloseOutput(int handle)
     {
-        OutputEntry closing;
-        lock (_outputChanges)
-        {
-            if (!_outputs.TryRemove(handle, out var removed) || removed is null)
-            {
-                return;
-            }
-
-            closing = removed;
-            closing.Pins++;
-            closing.Closed = true;
-            _outputGeneration++;
-        }
-
+        OutputEntry? closing = null;
         try
         {
             lock (_routes)
             {
+                lock (_outputChanges)
+                {
+                    if (!_outputs.TryRemove(handle, out closing) || closing is null)
+                    {
+                        return;
+                    }
+
+                    closing.Pins++;
+                    closing.Closed = true;
+                }
+
                 var affected = _routeById.Values.Where(route => ReferenceEquals(route.Output, closing.Output)).ToArray();
                 foreach (var route in affected)
                 {
@@ -884,6 +932,7 @@ internal sealed class MidiEngine : IDisposable
                 if (affected.Length > 0)
                 {
                     RetireMany(affected);
+                    _graphRoutesDirty = true;
                     foreach (var track in affected.Select(route => route.Track).Distinct())
                     {
                         Index(track);
@@ -893,7 +942,10 @@ internal sealed class MidiEngine : IDisposable
         }
         finally
         {
-            ReleaseOutputPin(closing);
+            if (closing is not null)
+            {
+                ReleaseOutputPin(closing);
+            }
         }
     }
 

@@ -312,7 +312,7 @@ public sealed class EngineRouteSourceBindingTests
     }
 
     [Fact]
-    public async Task ClosingAnOutputDuringGraphRealizationDoesNotPublishAStaleRoute()
+    public async Task ClosingAnOutputDuringGraphRealizationPublishesAudioWithoutAStaleRoute()
     {
         using var midi = new MidiEngine(restarted: false, startThreads: false);
         Assert.Empty(midi.Apply(new OpenOutput(1, "loopback", "out", "Forwarded", Forwarded: true, Scheduled: false)));
@@ -340,8 +340,8 @@ public sealed class EngineRouteSourceBindingTests
             resume.Set();
         }
 
-        Assert.False(await publishing.WaitAsync(timeout, ct));
-        Assert.False(published);
+        Assert.True(await publishing.WaitAsync(timeout, ct));
+        Assert.True(published);
         Assert.NotEmpty(problems);
         Assert.False(midi.PostLive(route.Track, 0x90, 60, 100, TimeSpan.Zero));
     }
