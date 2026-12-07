@@ -3,6 +3,15 @@
 - Status: Accepted
 - Date: 2026-10-04
 
+## Proposed scope amendment (2026-12-06)
+
+[ADR 0057](0057-single-engine-graph.md), pending owner review, limits the canonical-order guarantee to the
+source stream and canonical arrangement merges for the migrated engine. It does not require an immutable
+preprocessed output stream or a globally phase-sorted final MIDI byte stream. Live arrival order and runtime
+plugin emission order are inputs to a stable merge, not reconstructed arrangement order; a plugin's state may
+change with live input or seek. This supersedes the dependent playback reproducibility claim below at P2e,
+not `EventPhase`, paired-note duration, source tie breaks, or SMF semantics. The frozen host is unchanged.
+
 ## Context
 
 Many MIDI events share a tick: a bank select, program change, volume, and the first note of a part;

@@ -4,6 +4,11 @@
   output replaces the chain's events; plugin instruments get a sidechain)
 - Date: 2026-10-11
 
+> **Proposed runtime mapping (2026-12-06):** [ADR 0057](0057-single-engine-graph.md) realizes the existing
+> junction bundle as typed wires and connections/receivers/sidechains as taps. Engine note activity moves to
+> observed wire events (P2d), not compiled note ranges or track-wide held keys. There is no project-format or
+> UI change in the proposal.
+
 ## Context
 
 ADR 0022 runs a chain's events device by device: each device gets the event classes its definition handles, and

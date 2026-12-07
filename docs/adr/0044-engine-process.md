@@ -6,6 +6,11 @@
   (engine protocol 15, graph image version 7)
 - Date: 2026-11-03
 
+> **Proposed migration (2026-12-06):** [ADR 0057](0057-single-engine-graph.md) defines the successor to the
+> split engine audio graph, live route tables and playback plan. The engine process and isolation boundary
+> stay; resource leases and prepare/commit/reclaim move to the unified snapshot. The wire contracts and
+> default-host history below still describe the pre-cutover implementation.
+
 ## Context
 
 ADR 0043 measured Bluestone's real-time paths against its timing targets. The C# code itself is fast: the audio render
@@ -101,9 +106,8 @@ The accepted first-session audio build changes the metronome from MIDI output to
 ([ADR 0017](0017-recording-and-note-editing.md)). The playback metronome command carries the
 audio-click state, and the engine control protocol became **version 13**. Both sides must use the same
 version: the handshake rejects mismatched binaries, so a version-12 peer does not decode the changed
-version-13 frame layout. Protocol 12 is incompatible. The current protocol is version 14, which adds the meter
-clip-event time described below. The plugin protocol, plan image, graph image,
-and project format do not need a version change for this decision.
+version-13 frame layout. Later protocol versions (described below) retain the audio-click command.
+The plugin protocol, plan image, graph image, and project format did not need a version change for this decision.
 
 The application sends the effective metronome state through the playback control path, in playback
 command order before a subsequent Play or Record start. Playback publishes timing and click state as

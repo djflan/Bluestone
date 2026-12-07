@@ -178,6 +178,11 @@ says so.
       designing.
     - **Recording preferences** (input, thru, metronome, count-in, take mode) are app-wide settings that persist
       across launches, unless a compelling per-project case appears.
+36. **One engine graph (owner, 2026-12-06; [proposed ADR 0057](adr/0057-single-engine-graph.md)).** At the P2e
+    engine cutover this reverses decisions 6 and 13 for arrangement playback: clip sources feed raw events and
+    chase through the same runtime device instances as live input; export renders that graph with isolated
+    instances. Plan preparation still owns source data, ordering, topology and validation. The current
+    implementation and the frozen in-process path retain decisions 6 and 13 until their respective cutovers.
 
 ## 5. Regression net
 
@@ -541,3 +546,12 @@ follow-ups.
     - Not verified: real third-party plugins with an event output; Windows and Linux (not run or measured there for
       this change);
       real device callbacks and heavy-DSP plugins (timing measured with reference plugins in worker processes, macOS).
+22. **Single engine graph ([proposed ADR 0057](adr/0057-single-engine-graph.md)), deferred or unverified:**
+    - Implementation is tracked in [#208](https://github.com/djflan/Bluestone/issues/208); P0 changes no runtime code.
+    - Cutover evidence still needs graph swap timing (#207), engine live latency distributions (#213), engine
+      MIDI arrival/thru (#214), and measured callback counts, render tails and audio-loopback model agreement
+      (#219). The current engine probe did not open BlackHole on the P0 host and cannot report model error.
+    - Native Windows engine timing remains for #216/#217. No physical loopback was run in P0; Tier 2 Linux
+      timing and hardware behavior remain unverified per G3. The
+      [P0 baseline record](https://github.com/djflan/Bluestone/issues/209#issuecomment-7469949915)
+      records the measured macOS paths, misses and probe limitations.

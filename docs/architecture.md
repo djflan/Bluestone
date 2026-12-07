@@ -505,8 +505,9 @@ Bluestone describes the graph (`ProjectAudioGraph.Describe`) for the stream the 
 over as an `AudioGraphImage` file, with each plugin instance's block exchange; the engine realizes it off
 the real-time thread and attaches to the exchanges of workers that Bluestone still supervises
 (`AttachedPluginInstance`). `EngineAudio` mirrors the device's state, meters, and figures. The Audio
-window and the mixer read either through `IAudioPlayback`. The engine control channel is protocol 13;
-protocol-12 Engine binaries are incompatible, and the version handshake rejects a mismatched Engine.
+window and the mixer read either through `IAudioPlayback`. The engine control channel is protocol 15,
+paired with graph image version 7 for plugin event-source routes ([ADR 0056](adr/0056-plugin-event-output.md)).
+The version handshake rejects a mismatched Engine binary.
 
 **Implemented first-session behavior:** the default metronome click is rendered as audio on the Master
 in both local and engine-hosted modes, without a MIDI endpoint
@@ -521,9 +522,8 @@ the budget is derived per block rather than capped at a fixed count. A warmed ca
 zero managed allocations. MIDI-click options are deferred.
 
 The application sends effective click state in playback-command order; the engine replays it after a
-restart while leaving transport stopped. The protocol-13 command carries the audio-click state, and
-the handshake rejects mismatched versions ([ADR 0044](adr/0044-engine-process.md)). This requires no
-project-format or plugin-protocol change.
+restart while leaving transport stopped. The audio-click command was introduced in protocol 13
+([ADR 0044](adr/0044-engine-process.md)), with no project-format or plugin-protocol change.
 
 On a clean install the system-default output starts and audio is enabled. Explicitly saved audio
 on/off, device, and host choices remain authoritative. On Windows ASIO remains selectable but is not

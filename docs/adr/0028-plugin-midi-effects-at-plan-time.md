@@ -4,6 +4,16 @@
   [0056](0056-plugin-event-output.md) (every event class; a failed MIDI effect goes silent)
 - Date: 2026-10-10
 
+## Proposed scope amendment (2026-12-06)
+
+[ADR 0057](0057-single-engine-graph.md), pending owner review, reverses the separate plan-time `RenderEvents`
+pass for migrated engine playback at P2e. A plugin MIDI effect processes arrangement and live input together in
+one runtime instance in its worker. Arrangement clocks, automation and chase are source/control inputs; the host
+does not pair plugin output with historical input ticks/IDs or reconstruct the plugin's state on seek. Offline
+export runs the same graph with isolated instances, not a compilation pass over individual effects. Worker isolation,
+explicit bypass and [0056](0056-plugin-event-output.md)'s fail-silent handled-event semantics remain. The legacy
+render contract stays where the frozen in-process host still needs it until P3c. The original decision follows.
+
 ## Context
 
 Playback plays an immutable plan compiled ahead of time (ADR 0006), and built-in devices run when it is compiled
