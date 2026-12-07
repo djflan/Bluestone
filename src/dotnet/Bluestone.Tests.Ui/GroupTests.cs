@@ -8,6 +8,7 @@ using Avalonia.LogicalTree;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Sessions;
 using Bluestone.Desktop.Controls;
+using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
 using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
@@ -79,6 +80,7 @@ public sealed class GroupTests
         app.Settle();
 
         Assert.Equal(["Group 1", "Bass", "Keys"], app.ViewModel.Tracks.Select(t => t.Name));
+        AssertRowsMatchTracks(app);
         var band = session.Project.Sequence.Tracks[0];
         Assert.Equal(TrackRole.Group, band.Role);
         Assert.All(session.Project.Sequence.Tracks.Skip(1), t => Assert.Equal(band.Id, t.Group));
@@ -120,5 +122,68 @@ public sealed class GroupTests
         Assert.Equal("Group 1", choice.Header);
         Assert.NotNull(choice.Command);
         menu.Close();
+    });
+
+    /// <summary>Every realized row shows the track at its own index, and no track has two rows.</summary>
+    private static void AssertRowsMatchTracks(AppUnderTest app)
+    {
+        var list = app.Find<ListBox>("TrackList");
+        var rows = list.GetRealizedContainers().OfType<ListBoxItem>().Where(r => r.IsVisible).ToList();
+        Assert.NotEmpty(rows);
+        foreach (var row in rows)
+        {
+            var track = app.ViewModel.Tracks[list.IndexFromContainer(row)];
+            Assert.Same(track, row.DataContext);
+            Assert.Equal(track.Name, AppUnderTest.Within<TextBox>(row, t => AutomationProperties.GetName(t) == "Track name").Text);
+        }
+
+        Assert.Equal(rows.Count, rows.Select(r => r.DataContext).Distinct().Count());
+    }
+
+    /// <summary>
+    /// Guards against the Avalonia 12.2.0 regression (AvaloniaUI/Avalonia#23038): scrolling to the selected item while
+    /// the track list changed bound rows to the wrong tracks, so grouping showed "Group 1" twice and renames hit the
+    /// wrong track. Covers a selection near the top and one far down a long list.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(29)]
+    public Task InsertingAndRemovingRowsAroundTheSelection_KeepsEveryRowBoundToItsTrack(int selectedIndex) => HeadlessApp.RunAsync(async () =>
+    {
+        var session = new ProjectSession();
+        for (var i = 1; i <= 30; i++)
+        {
+            session.Execute(ProjectCommands.AddTrack(Track.FromEvents(TrackId.New(), $"Track {i}", [])));
+        }
+
+        await using var app = await AppUnderTest.OpenAsync(session);
+        var selected = app.ViewModel.Tracks[selectedIndex];
+        var selectedId = selected.Id;
+        app.ViewModel.Select(selected);
+        app.Settle();
+        AssertRowsMatchTracks(app);
+
+        // A group row is inserted directly above the selected track.
+        session.Execute(GroupCommands.CreateGroup(TrackId.New(), "Group 1", [selectedId], BuiltInDevices.Find));
+        app.Settle();
+        Assert.Single(app.ViewModel.Tracks, t => t.Name == "Group 1");
+        AssertRowsMatchTracks(app);
+
+        // The first row is removed.
+        var removedId = app.ViewModel.Tracks[0].Id;
+        session.Execute(ProjectCommands.RemoveTrack(removedId));
+        app.Settle();
+        Assert.DoesNotContain(app.ViewModel.Tracks, track => track.Id == removedId);
+        AssertRowsMatchTracks(app);
+
+        var name = Button<TextBox>(RowOf(app, selected.Name), "Track name");
+        app.Click(name);
+        name.SelectAll();
+        app.Type("Renamed");
+        app.Press(Key.Tab);
+        Assert.False(name.IsFocused);
+        Assert.Equal("Renamed", session.Project.Sequence.FindTrack(selectedId)!.Name);
+        Assert.Equal(selectedId, Assert.Single(app.ViewModel.Tracks, t => t.Name == "Renamed").Id);
+        AssertRowsMatchTracks(app);
     });
 }
