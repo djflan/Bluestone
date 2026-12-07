@@ -3,6 +3,11 @@
 - Status: Accepted; loop-wrap chase superseded by 0020
 - Date: 2026-10-04
 
+> [ADR 0057](0057-single-engine-graph.md) replaces the prepared device output plan and
+> seek behavior for engine playback at P2e. Source notes spanning a seek or loop target
+> are chased through runtime devices. The frozen in-process path keeps its existing
+> semantics until retirement.
+
 ## Context
 
 Playback must be precise, never leave notes hanging, tolerate edits while playing, and be testable

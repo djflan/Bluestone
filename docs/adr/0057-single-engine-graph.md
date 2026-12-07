@@ -25,7 +25,14 @@ below is from `bd242c8a826496ca8264d9ceecad3bfa64e60e1c` (engine protocol 15).
   ordering, plugin process isolation, or [0056](0056-plugin-event-output.md)'s output semantics.
 - **G2 — Thru is event-driven.** An event executor wakes on each arrival (wake signals may
   coalesce) and on scheduled deadlines. Each node has exactly one execution owner; cross-owner
-  traffic uses bounded queues. The ≤2 ms added thru target does not scale with audio buffer size.
+  traffic uses bounded queues. All live-thru event processing, including an effect whose output
+  fans out to both hardware MIDI and an audio instrument, is driven without waiting for the
+  next audio callback. Block-shaped MIDI effects on that path run as bounded event microblocks
+  on the same node owner; the hardware sink receives their due-time output independently of
+  when the audio graph consumes its copy. A path whose event generation genuinely depends on
+  audio samples is a distinct audio-dependent route and must not be reported as meeting the
+  pure-thru target. The ≤2 ms added thru target does not scale with audio buffer size; a route
+  that cannot meet it is not silently treated as compliant.
 - **G3 — One engine everywhere is part of 1.0.** P3a/P3b/P3c are release work, not P0.
   Windows and macOS remain Tier 1. Linux remains Tier 2: no Linux testing is planned, run, or
   required by these phases; Linux switches at P3c and its timing and hardware behavior remain
@@ -76,12 +83,13 @@ C# NativeAOT engine ([0026](0026-native-technology-policy.md)).
   (including event → instrument → audio/sidechain → source), reporting what path is silent.
   A missing resource is not permission to reroute or lose saved intent.
 - **Ownership assignment**: the event executor owns input merge, event-only processors with
-  no block requirement and MIDI sink scheduling. A block executor owns audio and plugins
-  driven by it, including event-only plugins in their block dependency path. Its audio
+  no block requirement, live-thru effects, and MIDI sink scheduling. A block executor owns
+  audio and plugins driven by it, including event-only plugins on block-only paths. Its audio
   callback and no-audio timer are mutually exclusive drivers of that executor, not separate
-  owners of node state. Block-dependent MIDI effects on an external-only path may be driven
-  by deadline microblocks on the event executor, within the same thru target; never by two
-  executors. Assign by capability/dependency at prepare time, not by whether the next input
+  owners of node state. A live-thru MIDI effect that needs block-shaped calls uses G2's
+  event microblocks, even if it also feeds the audio graph. If the instance cannot run
+  in that schedule, report the capability limitation; do not clone it or wait a hidden
+  block. Assign by capability/dependency at prepare time, not by whether the next input
   is live or played. Co-locate chains where needed for in-block dependencies; reject a
   schedule that cannot meet a required same-block dependency, rather than blocking on another
   executor or inserting a hidden block of delay. Independent event-only thru branches must not
@@ -112,13 +120,18 @@ C# NativeAOT engine ([0026](0026-native-technology-policy.md)).
    as a replacement. Invalid, incompatible or superseded candidates are aborted off-path;
    an unavailable resource with a defined missing-device policy may publish a diagnosed
    silent node. Neither case partially edits the active snapshot.
-2. **Commit once at a block boundary.** Publish a single generation and transfer candidate
-   leases to it. The coordinator serializes publications; executor work units pin a generation
-   and acknowledge completion. Use an audio boundary, or a virtual boundary when no device
-   drives blocks. No waiting for another thread at the boundary: pre-stage handoffs and defer
-   activation if a changed owner is not quiescent. The old owner acknowledges at a bounded
-   work-unit boundary, not when its ingress happens to be empty; keep unrelated work runnable
-   and abort a handoff that cannot activate safely. No new owner may touch a retained node
+2. **Commit once at a block boundary.** Immediately before activation, compare the candidate's
+   base generation with the currently published generation as part of the serialized publish
+   transaction and check that the request has not been superseded. Abort stale or superseded
+   candidates and reclaim their leases off-path; re-prepare only if the request is still
+   wanted. Never publish an older candidate merely because activation was deferred.
+   Publish a single generation and transfer candidate leases to it. Executor
+   work units pin a generation and acknowledge completion. Use an audio boundary, or a virtual
+   boundary when no device drives blocks. No waiting for another thread at the boundary:
+   pre-stage handoffs and defer activation if a changed owner is not quiescent. The old owner
+   acknowledges at a bounded work-unit boundary, not when its ingress happens to be empty;
+   keep unrelated work runnable and abort a handoff that cannot activate safely.
+   No new owner may touch a retained node
    until its old owner has completed; unrelated old work may drain, but may not deliver into
    the new generation. Carry compatible state by stable identity; removed/rebound paths
    stop taking new starts, cancel stale queued work and release outstanding notes and pedals
@@ -132,8 +145,10 @@ C# NativeAOT engine ([0026](0026-native-technology-policy.md)).
    payload credits reclaimed. A queued or scheduled send keeps its endpoint lease until it
    is safe to close; close/reopen/unplug retires a generation, never disposes one still in
    use. Don't substitute a fixed grace period for a completion fence. Final disposal,
-   unmapping, diagnostics, and worker recovery are control-side. Panic uses the same
-   release path, then sweeps channels in order; it does not mutate graph topology.
+   unmapping, diagnostics, and worker recovery are control-side. Panic fences outstanding
+   starts, uses the same release path and sweeps channels in order. It does not mutate
+   topology, stop transport, or replay held live inputs; fresh input and subsequent
+   arrangement events can sound again.
 
 During the transition P1a/P1b introduce this lifecycle while the legacy owners still exist:
 their access is by lease and not a second right to drive any plugin exchange. P2c removes the
@@ -252,8 +267,12 @@ arranged note by source and occurrence as well as content ID so repeats cannot c
 another occurrence's ledger entry. In particular, never restore a tail clipped at a clip-pass boundary
 ([0039](0039-arranger-and-clip-loops.md)). Compute/index this from arranged source intervals
 off-path; do not scan from song start on a live thread. Split a block's source work at the
-actual wrap offset: never quantize the boundary or its chase to the next block. Validate
-the worst admitted boundary workload and use the bounded release path if the admitted
+actual wrap offset: never quantize the boundary or its chase to the next block. A worker
+exchange with one transport state per submission uses sub-blocks at the wrap; a future
+offset-aware exchange may carry the transition within a submission. All such work shares
+the parent callback's collect budget. Test that a tempo-aware worker sees old transport
+before an in-block wrap and relocated position and tempo with the chased events after it.
+Validate the worst admitted boundary workload and use the bounded release path if the admitted
 budget is exceeded at runtime. Chase passes through the runtime chain, not directly to
 eventual destinations. This deliberately changes legacy mid-note
 seek/transport-wrap behavior for notes spanning the target; capture it in separate
@@ -277,10 +296,12 @@ playback inputs and the transport change; live inputs still held stay held. The 
 not sweep the plugin's output or retrigger held live notes, so live playing continues
 uninterrupted through a well-behaved plugin. A plugin that keeps sounding a released input
 can leave a stuck note; Panic clears it. The host still tracks the notes each stage actually
-emitted, and forced cleanup of a stage's output (release everything it sounded, then
-restore still-held live inputs) applies only when that stage fails (crash, timeout or
-event overflow), is removed or replaced, or on Panic, never as routine seek handling. Test
-that a live note held through a seek or loop wrap continues without retrigger, that the old
+emitted. Forced cleanup of a stage's output applies only when that stage fails (crash,
+timeout or event overflow), is removed or replaced, or on Panic, never as routine seek
+handling. Recovery may restore still-held live inputs only after the stage is ready
+and only if Panic has not invalidated those inputs. Test Panic with a held key and queued
+output: neither may restart the sound. Also test that a live note held through a seek or
+loop wrap continues without retrigger, that the old
 playback notes are released at the plugin input, and that the failure path leaves no stuck
 notes.
 
@@ -343,7 +364,7 @@ translation, not a proposal to retain the old message forever.
 | Wire field / implicit state | Replacement in the graph |
 | --- | --- |
 | `Route` | Transient nonnegative handle for replacement/removal and `RouteInput`; transition lookup only. A fragment derives stable IDs from actual stage instances, junction and connection IDs, not handle or ordinal. Apply removal by snapshot replacement and generation-scoped retirement. |
-| `Track` | Track input wire/source subscription and thru selection/grouping; not device identity. Source routes may carry `Guid.Empty`; exclude them from track ingress. The pinned receiver indexes all non-`Source` routes for a track in ascending route-handle order, not just one route as the message summary suggests. Preserve nearest-first selection, first path to the same instrument and stable tie ordering during migration. |
+| `Track` | Track input wire/source subscription and thru selection/grouping; not device identity. Source routes carry the owning track; exclude them from track ingress by `Source` presence. The pinned receiver indexes all non-`Source` routes for a track in ascending route-handle order. Preserve nearest-first selection, first path to the same instrument and stable tie ordering during migration. |
 | `Output` | `>=0` is an open-output handle to resolve to a leased MIDI sink (including forwarded/scheduled capabilities from `OpenOutput`), `-1` is the instrument sentinel; no separate owner per route. Unbound targets are diagnosed, not silently sent elsewhere. |
 | `Instrument` | Presence bit plus device GUID when `Output=-1`, mutually exclusive with an output handle. Tap the target's event input port on its existing plugin node, never a second plugin instance. |
 | `Source` | Presence bit plus producer device GUID, independent of target. If present, tap the event junction immediately after that plugin (even if its audio is unheard), not the track input; processor stages are downstream of that tap. Missing producer is silent and releases prior delivery. |
@@ -510,12 +531,13 @@ stop at that gate and re-estimate, not broaden the PR.
   [baseline record](https://github.com/djflan/Bluestone/issues/209#issuecomment-7469949915)
   has the machine, commands, granted buffer and measured misses. Engine audio loopback
   did not open BlackHole and lacks the model-error metric; graph swap time is not
-  instrumented. Before cutover evidence is
-  used: P2b-3 needs engine MIDI loopback/due-time and audio on/off evidence
-  (`--midi-loopback` has no `--engine` at base); P2b-2 needs p99.9 for native engine live
-  measurements (`--live --engine` lacks it); P3a/P3b need native Windows engine dispatch
-  evidence (`--jitter --engine` is forwarded off macOS). Recheck these for dense playback
-  in P2e. P1a needs independent prepare, commit and reclaim timing, not allocation
+  instrumented. Before cutover, P2b-2 needs engine live median/p99.9 with both input paths
+  and engine audio loopback; P2b-3 needs engine MIDI loopback/due-time and audio on/off
+  evidence (`--midi-loopback` has no `--engine` at base). P3a needs native Windows live tails
+  with physical MIDI and audio loopback; P3b repeats those and requires native engine audio,
+  MIDI handoff, arrival and thru evidence (`--jitter --engine` is forwarded off macOS).
+  Recheck applicable gates for dense playback in P2e. P1a needs independent prepare,
+  commit and reclaim timing, not allocation
   checks as a proxy. P2e needs the engine loopback metric and measured render tails
   and callback counts. Physical hardware/loopback and Windows are not verified in this
   proposal, and Tier 2 remains unverified by decision.

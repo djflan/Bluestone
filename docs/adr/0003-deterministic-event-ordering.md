@@ -1,6 +1,6 @@
 # 0003. Deterministic ordering of simultaneous events
 
-- Status: Accepted
+- Status: Accepted; amended by 0057
 - Date: 2026-10-04
 
 ## Scope amendment (accepted by ADR 0057, 2026-12-06)

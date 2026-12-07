@@ -551,6 +551,8 @@ follow-ups.
     - Cutover evidence still needs graph swap timing (#207), engine live latency distributions (#213), engine
       MIDI arrival/thru (#214), and measured callback counts, render tails and audio-loopback model agreement
       (#219). The current engine probe did not open BlackHole on the P0 host and cannot report model error.
+    - The in-process MIDI `edit` repetition was cut for the P0 probe budget; #214 owns the repeated
+      `edit` loopback evidence and reconciliation of the dispatch and receipt counts before cutover.
     - Native Windows engine timing remains for #216/#217. No physical loopback was run in P0; Tier 2 Linux
       timing and hardware behavior remain unverified per G3. The
       [P0 baseline record](https://github.com/djflan/Bluestone/issues/209#issuecomment-7469949915)

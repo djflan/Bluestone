@@ -1,7 +1,8 @@
 # 0028. Plugin MIDI effects run in their worker when the plan is compiled
 
 - Status: Accepted; amends 0022 and 0025; amended by 0035 (live input) and
-  [0056](0056-plugin-event-output.md) (every event class; a failed MIDI effect goes silent)
+  [0056](0056-plugin-event-output.md) (every event class; a failed MIDI effect goes silent);
+  amended by 0057 for engine playback at P2e
 - Date: 2026-10-10
 
 ## Scope amendment (accepted by ADR 0057, 2026-12-06)
