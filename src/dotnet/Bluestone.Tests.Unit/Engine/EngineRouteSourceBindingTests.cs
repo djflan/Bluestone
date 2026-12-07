@@ -298,6 +298,7 @@ public sealed class EngineRouteSourceBindingTests
         Assert.Equal(new byte[] { 0x90, 60, 100 }, output.Bytes.ToArray());
 
         Assert.Empty(midi.Apply(new CloseOutput(1)));
+        Assert.False(midi.PostLive(route.Track, 0x90, 61, 100, TimeSpan.Zero));
         Assert.Empty(midi.Apply(new OpenOutput(1, "loopback", "reopened", "Forwarded", Forwarded: true, Scheduled: false)));
         Assert.True(midi.PublishGraph(1, () => new Dictionary<Guid, (PluginNode, int)>(), [route], () => { }, problems));
         Assert.Empty(problems);

@@ -426,23 +426,34 @@ internal sealed class MidiEngine : IDisposable
             // Realization mutates shared nodes and meters. Do it only once route outputs are known to be usable,
             // and don't hold the lock used by live MIDI input and pumping while building the audio graph.
             var instruments = realize();
+            List<(SetRoute Spec, IMidiOutput? Output)>? latest = null;
+            long outputGeneration = 0;
+            if (specs is { } next)
+            {
+                lock (_outputChanges)
+                {
+                    latest = ResolveGraphOutputs(next, problems);
+                    if (latest is null)
+                    {
+                        return false;
+                    }
+
+                    PinGraphOutputs(latest, pins);
+                    outputGeneration = _outputGeneration;
+                }
+            }
+
             lock (_routes)
             {
-                if (specs is { } next)
+                if (latest is not null)
                 {
-                    List<(SetRoute Spec, IMidiOutput? Output)> latest;
-                    long outputGeneration;
                     lock (_outputChanges)
                     {
-                        var current = ResolveGraphOutputs(next, problems);
-                        if (current is null)
+                        if (_outputGeneration != outputGeneration)
                         {
+                            problems.Add(new EngineProblem(-1, "A MIDI output changed while graph routes were being published."));
                             return false;
                         }
-
-                        latest = current;
-                        PinGraphOutputs(latest, pins);
-                        outputGeneration = _outputGeneration;
                     }
 
                     if (graphId != _routeGraphId || outputGeneration != _routeOutputGeneration)
@@ -776,12 +787,29 @@ internal sealed class MidiEngine : IDisposable
     private void Retire(EngineRoute route)
     {
         Volatile.Write(ref _noteRoutes, [.. _noteRoutes.Where(r => !ReferenceEquals(r, route))]);
+        RetireRoute(route, _clock.Now + RetireGrace);
+    }
+
+    // Under _routes. Remove the note-route set once when retiring several routes together.
+    private void RetireMany(EngineRoute[] routes)
+    {
+        var retiring = routes.ToHashSet();
+        Volatile.Write(ref _noteRoutes, [.. _noteRoutes.Where(route => !retiring.Contains(route))]);
+        var until = _clock.Now + RetireGrace;
+        foreach (var route in routes)
+        {
+            RetireRoute(route, until);
+        }
+    }
+
+    private void RetireRoute(EngineRoute route, TimeSpan until)
+    {
         route.ReleaseNow();
         route.BindSource(null);
         route.Unbind(_players);
         if (route.PluginDevices.Count > 0)
         {
-            _retiredRoutes.Add((route.PluginDevices, _clock.Now + RetireGrace));
+            _retiredRoutes.Add((route.PluginDevices, until));
         }
     }
 
@@ -851,13 +879,15 @@ internal sealed class MidiEngine : IDisposable
                 {
                     _routeById.Remove(route.Id);
                     _graphRoutes.Remove(route.Id);
-                    Retire(route);
-                    Index(route.Track);
                 }
 
                 if (affected.Length > 0)
                 {
-                    UseRoutePlugins();
+                    RetireMany(affected);
+                    foreach (var track in affected.Select(route => route.Track).Distinct())
+                    {
+                        Index(track);
+                    }
                 }
             }
         }
