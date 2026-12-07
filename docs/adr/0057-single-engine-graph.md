@@ -269,14 +269,20 @@ CsCheck equivalence tests until the plan-time copies go. No offline prefix repla
 reload, or second copy of a plugin MIDI effect to simulate its past. Keep the live worker
 instance, give it the relocated transport and ordered releases/chased inputs at the
 boundary, and invalidate pending old-epoch work. Its phase, randomized output and internal
-history need not match a linear render: the host cannot reconstruct or rewind them. Track
-the notes actually emitted, not only those the plugin received. Preserve unrelated live
-notes and node tails where separable. At a shared opaque stage where generated output or
-sustain cannot be attributed to one source, fence that stage's affected outputs, release
-them, then restore still-held live inputs alongside chased playback inputs (on stop restore
-only live input). This may audibly restart live notes through that stage, but must not
-leave stuck notes or sweep unrelated routes. Test collisions, pre-jump worker output and
-recovery; never rely on a plugin honoring a seek to clean up the host's ledger.
+history need not match a linear render: the host cannot reconstruct or rewind them.
+
+**Trust the plugin on seek (owner decision, 2026-12-06).** At a plugin stage that merges live
+and playback input, a seek, loop wrap or stop sends that stage releases for its old-epoch
+playback inputs and the transport change; live inputs still held stay held. The host does
+not sweep the plugin's output or retrigger held live notes, so live playing continues
+uninterrupted through a well-behaved plugin. A plugin that keeps sounding a released input
+can leave a stuck note; Panic clears it. The host still tracks the notes each stage actually
+emitted, and forced cleanup of a stage's output (release everything it sounded, then
+restore still-held live inputs) applies only when that stage fails (crash, timeout or
+event overflow), is removed or replaced, or on Panic, never as routine seek handling. Test
+that a live note held through a seek or loop wrap continues without retrigger, that the old
+playback notes are released at the plugin input, and that the failure path leaves no stuck
+notes.
 
 **Export.** Realize the same graph, source/chase rules, automation and compensation against
 a frozen project/parameter/state snapshot, with independent node state, worker instances,
@@ -513,8 +519,9 @@ stop at that gate and re-estimate, not broaden the PR.
   checks as a proxy. P2e needs the engine loopback metric and measured render tails
   and callback counts. Physical hardware/loopback and Windows are not verified in this
   proposal, and Tier 2 remains unverified by decision.
-- **Owner review risks:** audible source-note chase and shared opaque plugin releases on
-  seek/loop; sizing and proving bounded release and deadline delivery including already
+- **Accepted and open risks:** the owner accepted that a misbehaving plugin may leave a stuck
+  note after a seek until Panic (trust the plugin, above). Still open: audible source-note
+  chase on seek/loop; sizing and proving bounded release and deadline delivery including already
   timestamped sends; safe clock/owner handoff and same-block collect at dense fan-out;
   where compensation stops being independently expressible after a mix; hardware capture
   and real-time export limitations. These require evidence or an explicit future policy,
