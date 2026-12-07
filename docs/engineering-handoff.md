@@ -555,3 +555,7 @@ follow-ups.
       timing and hardware behavior remain unverified per G3. The
       [P0 baseline record](https://github.com/djflan/Bluestone/issues/209#issuecomment-7469949915)
       records the measured macOS paths, misses and probe limitations.
+    - The owner accepts that a misbehaving plugin may leave a note sounding after a seek until Panic; routine
+      seek handling trusts the plugin rather than retriggering held live notes.
+    - Offline export cannot synthesize a physical instrument's return. The P2e export/capture boundary must be
+      explicit; hardware return and capture behavior is tracked in [#177](https://github.com/djflan/Bluestone/issues/177).
