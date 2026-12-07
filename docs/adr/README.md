@@ -62,7 +62,7 @@ Dated amendments retain the original decision text as history; read the affected
 | [0054](0054-f7-brand-identity.md) | F7 brand identity | Accepted |
 | [0055](0055-out-mini-strip-pre-post-fader-boundary.md) | The Device View Out marks the pre-/post-fader boundary | Accepted |
 | [0056](0056-plugin-event-output.md) | A plugin with an event output replaces the chain's events | Accepted; amends 0028, 0035, 0037, and 0044 |
-| [0057](0057-single-engine-graph.md) | One engine graph for audio and events | Proposed (pending owner review); scoped amendments to 0003 and 0028; migration pointers in 0035, 0037, 0044, and 0056 |
+| [0057](0057-single-engine-graph.md) | One engine graph for audio and events | Accepted; amends 0003 and 0028; migration pointers in 0035, 0037, 0044, and 0056 |
 
 ## Template
 

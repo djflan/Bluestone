@@ -3,7 +3,7 @@
 - Status: Accepted; amends 0028, 0035, 0037, and 0044
 - Date: 2026-12-05
 
-> **Proposed engine migration (2026-12-06):** [ADR 0057](0057-single-engine-graph.md) keeps replacement,
+> **Accepted engine migration decision (2026-12-06; implementation phased):** [ADR 0057](0057-single-engine-graph.md) keeps replacement,
 > pass-through classes and fail-silent behavior, but moves plugin event-source delivery to typed graph wires
 > and replaces the separate plan-time/live MIDI-effect paths in phases. It retains same-block dependencies
 > with bounded collect and removes the migrated engine's code-only `DelayEventsOneBlock` switch rather than

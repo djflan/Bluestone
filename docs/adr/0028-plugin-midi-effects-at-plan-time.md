@@ -4,9 +4,9 @@
   [0056](0056-plugin-event-output.md) (every event class; a failed MIDI effect goes silent)
 - Date: 2026-10-10
 
-## Proposed scope amendment (2026-12-06)
+## Scope amendment (accepted by ADR 0057, 2026-12-06)
 
-[ADR 0057](0057-single-engine-graph.md), pending owner review, reverses the separate plan-time `RenderEvents`
+[ADR 0057](0057-single-engine-graph.md) reverses the separate plan-time `RenderEvents`
 pass for migrated engine playback at P2e. A plugin MIDI effect processes arrangement and live input together in
 one runtime instance in its worker. Arrangement clocks, automation and chase are source/control inputs; the host
 does not pair plugin output with historical input ticks/IDs or reconstruct the plugin's state on seek. Offline

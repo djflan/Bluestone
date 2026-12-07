@@ -1,6 +1,6 @@
 # 0057. One engine graph for audio and events
 
-- Status: Proposed (pending owner review)
+- Status: Accepted
 - Date: 2026-12-06
 
 ## Context
@@ -451,7 +451,7 @@ engine peers/images at the version boundary, not with a speculative second schem
 
 | Phase | Exit condition before dependent work |
 | --- | --- |
-| P0 #209 | Owner review and acceptance of this ADR; record native macOS software baselines and explicit coverage gaps. P0 evidence feeds Slice 0, not a cutover claim. |
+| P0 #209 | Accepted ADR and recorded native macOS software baselines with explicit coverage gaps. P0 evidence feeds Slice 0, not a cutover claim. |
 | P1a #207 → P1b #210 | Plugin then output leases; race-test prepare/abort/supersession, concurrent cleanup, old generation release and Panic. Salvage #198's output-lifetime tests/intent only; do not merge or cherry-pick its branch. |
 | P2a #211 | Freeze current-engine frame/tick goldens on stabilized code: arrangement, live built-ins, thru, plugin source via MIDI effect, receiver, held-note route change, Panic. Check audio at plugin inputs/outputs as applicable and count releases. |
 | P2b-1 #212 | Lower plugin-source routes to graph wires with exact in-block offsets, cycle rejection and release/capacity behavior; extend 0056's serial source → instrument probe with zero steady-state misses and a **shared** 60%-of-period collect bound, including a stalled worker. **G4** unblocks Slice 2 audio-input ports only after this phase and its predecessors. |

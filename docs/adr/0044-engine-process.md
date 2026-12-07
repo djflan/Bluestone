@@ -6,7 +6,7 @@
   (engine protocol 15, graph image version 7)
 - Date: 2026-11-03
 
-> **Proposed migration (2026-12-06):** [ADR 0057](0057-single-engine-graph.md) defines the successor to the
+> **Accepted migration decision (2026-12-06; implementation phased):** [ADR 0057](0057-single-engine-graph.md) defines the successor to the
 > split engine audio graph, live route tables and playback plan. The engine process and isolation boundary
 > stay; resource leases and prepare/commit/reclaim move to the unified snapshot. The wire contracts and
 > default-host history below still describe the pre-cutover implementation.

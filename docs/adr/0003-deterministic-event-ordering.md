@@ -3,9 +3,9 @@
 - Status: Accepted
 - Date: 2026-10-04
 
-## Proposed scope amendment (2026-12-06)
+## Scope amendment (accepted by ADR 0057, 2026-12-06)
 
-[ADR 0057](0057-single-engine-graph.md), pending owner review, limits the canonical-order guarantee to the
+[ADR 0057](0057-single-engine-graph.md) limits the canonical-order guarantee to the
 source stream and canonical arrangement merges for the migrated engine. It does not require an immutable
 preprocessed output stream or a globally phase-sorted final MIDI byte stream. Live arrival order and runtime
 plugin emission order are inputs to a stable merge, not reconstructed arrangement order; a plugin's state may
