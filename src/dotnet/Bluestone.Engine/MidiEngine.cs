@@ -55,6 +55,8 @@ internal sealed class MidiEngine : IDisposable
     private readonly Dictionary<int, EngineRoute> _routeById = [];
     private readonly HashSet<int> _graphRoutes = [];
     private long _routeGraphId;
+    private long _outputGeneration;
+    private long _routeOutputGeneration;
     private EngineRoute[] _noteRoutes = [];
 
     internal bool HasJunctionNotes(Guid key, bool audioRunning)
@@ -404,27 +406,18 @@ internal sealed class MidiEngine : IDisposable
     internal bool PublishGraph(long graphId, Func<IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>> realize,
         ImmutableArray<SetRoute>? specs, Action publish, List<EngineProblem> problems)
     {
-        List<(SetRoute Spec, IMidiOutput? Output)>? resolved = null;
         List<OutputEntry> pins = [];
         lock (_outputChanges)
         {
-            if (specs is { } next && graphId != _routeGraphId)
+            if (specs is { } next)
             {
-                resolved = ResolveGraphOutputs(next, problems);
+                var resolved = ResolveGraphOutputs(next, problems);
                 if (resolved is null)
                 {
                     return false;
                 }
 
-                foreach (var (spec, output) in resolved)
-                {
-                    if (output is not null)
-                    {
-                        var entry = _outputs[spec.Output];
-                        entry.Pins++;
-                        pins.Add(entry);
-                    }
-                }
+                PinGraphOutputs(resolved, pins);
             }
         }
 
@@ -435,10 +428,29 @@ internal sealed class MidiEngine : IDisposable
             var instruments = realize();
             lock (_routes)
             {
-                if (resolved is not null)
+                if (specs is { } next)
                 {
-                    ReplaceGraphRoutes(resolved, problems);
-                    _routeGraphId = graphId;
+                    List<(SetRoute Spec, IMidiOutput? Output)> latest;
+                    long outputGeneration;
+                    lock (_outputChanges)
+                    {
+                        var current = ResolveGraphOutputs(next, problems);
+                        if (current is null)
+                        {
+                            return false;
+                        }
+
+                        latest = current;
+                        PinGraphOutputs(latest, pins);
+                        outputGeneration = _outputGeneration;
+                    }
+
+                    if (graphId != _routeGraphId || outputGeneration != _routeOutputGeneration)
+                    {
+                        ReplaceGraphRoutes(latest, problems);
+                        _routeGraphId = graphId;
+                        _routeOutputGeneration = outputGeneration;
+                    }
                 }
 
                 UseInstruments(instruments);
@@ -451,17 +463,36 @@ internal sealed class MidiEngine : IDisposable
         {
             foreach (var entry in pins)
             {
-                bool dispose;
-                lock (_outputChanges)
-                {
-                    dispose = --entry.Pins == 0 && entry.Closed;
-                }
-
-                if (dispose)
-                {
-                    entry.Output.Dispose();
-                }
+                ReleaseOutputPin(entry);
             }
+        }
+    }
+
+    // Under _outputChanges.
+    private void PinGraphOutputs(List<(SetRoute Spec, IMidiOutput? Output)> resolved, List<OutputEntry> pins)
+    {
+        foreach (var (spec, output) in resolved)
+        {
+            if (output is not null)
+            {
+                var entry = _outputs[spec.Output];
+                entry.Pins++;
+                pins.Add(entry);
+            }
+        }
+    }
+
+    private void ReleaseOutputPin(OutputEntry entry)
+    {
+        bool dispose;
+        lock (_outputChanges)
+        {
+            dispose = --entry.Pins == 0 && entry.Closed;
+        }
+
+        if (dispose)
+        {
+            entry.Output.Dispose();
         }
     }
 
@@ -791,29 +822,49 @@ internal sealed class MidiEngine : IDisposable
         lock (_outputChanges)
         {
             _outputs[open.Handle] = new OutputEntry(output);
+            _outputGeneration++;
         }
     }
 
     private void CloseOutput(int handle)
     {
-        IMidiOutput output;
+        OutputEntry closing;
         lock (_outputChanges)
         {
-            if (!_outputs.TryRemove(handle, out var closing))
+            if (!_outputs.TryRemove(handle, out var removed) || removed is null)
             {
                 return;
             }
 
-            if (closing.Pins > 0)
-            {
-                closing.Closed = true;
-                return;
-            }
-
-            output = closing.Output;
+            closing = removed;
+            closing.Pins++;
+            closing.Closed = true;
+            _outputGeneration++;
         }
 
-        output.Dispose();
+        try
+        {
+            lock (_routes)
+            {
+                var affected = _routeById.Values.Where(route => ReferenceEquals(route.Output, closing.Output)).ToArray();
+                foreach (var route in affected)
+                {
+                    _routeById.Remove(route.Id);
+                    _graphRoutes.Remove(route.Id);
+                    Retire(route);
+                    Index(route.Track);
+                }
+
+                if (affected.Length > 0)
+                {
+                    UseRoutePlugins();
+                }
+            }
+        }
+        finally
+        {
+            ReleaseOutputPin(closing);
+        }
     }
 
     // All Notes Off before anything else: hardware does not release notes when a port closes (ADR 0044).

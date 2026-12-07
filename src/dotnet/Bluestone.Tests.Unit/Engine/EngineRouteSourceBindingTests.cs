@@ -262,7 +262,7 @@ public sealed class EngineRouteSourceBindingTests
     {
         using var midi = new MidiEngine(restarted: false, startThreads: false);
         Assert.Empty(midi.Apply(new OpenOutput(1, "loopback", "out", "Forwarded", Forwarded: true, Scheduled: false)));
-        var route = new SetRoute(1, Guid.NewGuid(), 1, 960, [], Source: Guid.NewGuid()) { GraphId = 1 };
+        var route = new SetRoute(1, Guid.NewGuid(), 1, 960, []) { GraphId = 1 };
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var resume = new ManualResetEventSlim();
         var timeout = TimeSpan.FromSeconds(5);
@@ -280,6 +280,7 @@ public sealed class EngineRouteSourceBindingTests
             await entered.Task.WaitAsync(timeout, ct);
             Assert.Empty(await Task.Run(() => midi.Apply(new CloseOutput(1)), ct).WaitAsync(timeout, ct));
             Assert.False(midi.CheckGraphRoutes([route], []));
+            Assert.Empty(await Task.Run(() => midi.Apply(new OpenOutput(1, "loopback", "replacement", "Forwarded", Forwarded: true, Scheduled: false)), ct).WaitAsync(timeout, ct));
         }
         finally
         {
@@ -288,6 +289,60 @@ public sealed class EngineRouteSourceBindingTests
         }
 
         Assert.Empty(problems);
+        Assert.True(midi.PostLive(route.Track, 0x90, 60, 100, TimeSpan.Zero));
+        midi.Playback.Pump();
+        var batch = Assert.IsType<MidiBatch>(midi.Outbound.Drain());
+        var output = Assert.Single(batch.Events);
+        Assert.Equal(MidiEventKind.Output, output.Kind);
+        Assert.Equal(1, output.Handle);
+        Assert.Equal(new byte[] { 0x90, 60, 100 }, output.Bytes.ToArray());
+
+        Assert.Empty(midi.Apply(new CloseOutput(1)));
+        Assert.Empty(midi.Apply(new OpenOutput(1, "loopback", "reopened", "Forwarded", Forwarded: true, Scheduled: false)));
+        Assert.True(midi.PublishGraph(1, () => new Dictionary<Guid, (PluginNode, int)>(), [route], () => { }, problems));
+        Assert.Empty(problems);
+        Assert.True(midi.PostLive(route.Track, 0x90, 61, 100, TimeSpan.Zero));
+        midi.Playback.Pump();
+        var reopenedBatch = Assert.IsType<MidiBatch>(midi.Outbound.Drain());
+        var reopenedOutput = Assert.Single(reopenedBatch.Events);
+        Assert.Equal(MidiEventKind.Output, reopenedOutput.Kind);
+        Assert.Equal(1, reopenedOutput.Handle);
+        Assert.Equal(new byte[] { 0x90, 61, 100 }, reopenedOutput.Bytes.ToArray());
+    }
+
+    [Fact]
+    public async Task ClosingAnOutputDuringGraphRealizationDoesNotPublishAStaleRoute()
+    {
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        Assert.Empty(midi.Apply(new OpenOutput(1, "loopback", "out", "Forwarded", Forwarded: true, Scheduled: false)));
+        var route = new SetRoute(1, Guid.NewGuid(), 1, 960, []) { GraphId = 1 };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var timeout = TimeSpan.FromSeconds(5);
+        var ct = TestContext.Current.CancellationToken;
+        var problems = new List<EngineProblem>();
+        var published = false;
+        var publishing = Task.Run(() => midi.PublishGraph(1, () =>
+        {
+            entered.SetResult();
+            Assert.True(resume.Wait(timeout + timeout));
+            return new Dictionary<Guid, (PluginNode, int)>();
+        }, [route], () => published = true, problems));
+
+        try
+        {
+            await entered.Task.WaitAsync(timeout, ct);
+            Assert.Empty(await Task.Run(() => midi.Apply(new CloseOutput(1)), ct).WaitAsync(timeout, ct));
+        }
+        finally
+        {
+            resume.Set();
+        }
+
+        Assert.False(await publishing.WaitAsync(timeout, ct));
+        Assert.False(published);
+        Assert.NotEmpty(problems);
+        Assert.False(midi.PostLive(route.Track, 0x90, 60, 100, TimeSpan.Zero));
     }
 
     [Theory]
