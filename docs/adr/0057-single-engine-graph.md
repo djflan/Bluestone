@@ -86,8 +86,13 @@ C# NativeAOT engine ([0026](0026-native-technology-policy.md)).
   no block requirement, live-thru effects, and MIDI sink scheduling. A block executor owns
   audio and plugins driven by it, including event-only plugins on block-only paths. Its audio
   callback and no-audio timer are mutually exclusive drivers of that executor, not separate
-  owners of node state. A live-thru MIDI effect that needs block-shaped calls uses G2's
-  event microblocks, even if it also feeds the audio graph. If the instance cannot run
+  owners of node state. For ownership, a live-thru effect has a live path to a MIDI-out sink
+  in the prepared graph; an effect feeding only block-owned consumers stays block-owned,
+  even when selected for live input. A live-thru MIDI effect that needs block-shaped calls
+  uses G2's event microblocks, even if it also feeds the audio graph. For mixed fan-out,
+  schedule known arrangement input early enough to enqueue results by the instrument's
+  render deadline. Report a missed handoff rather than waiting in the audio callback.
+  If the instance cannot run
   in that schedule, report the capability limitation; do not clone it or wait a hidden
   block. Assign by capability/dependency at prepare time, not by whether the next input
   is live or played. Co-locate chains where needed for in-block dependencies; reject a
@@ -269,8 +274,10 @@ another occurrence's ledger entry. In particular, never restore a tail clipped a
 off-path; do not scan from song start on a live thread. Split a block's source work at the
 actual wrap offset: never quantize the boundary or its chase to the next block. A worker
 exchange with one transport state per submission uses sub-blocks at the wrap; a future
-offset-aware exchange may carry the transition within a submission. All such work shares
-the parent callback's collect budget. Test that a tempo-aware worker sees old transport
+offset-aware exchange may carry the transition within a submission. Sub-blocks share the
+owning executor's existing bounded budget: the parent callback's collect budget for
+block-owned work, or the event executor's deadline budget for event-owned work.
+Test that a tempo-aware worker sees old transport
 before an in-block wrap and relocated position and tempo with the chased events after it.
 Validate the worst admitted boundary workload and use the bounded release path if the admitted
 budget is exceeded at runtime. Chase passes through the runtime chain, not directly to
