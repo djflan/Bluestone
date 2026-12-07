@@ -173,9 +173,12 @@ public sealed class GroupTests
         app.Settle();
         AssertRowsMatchTracks(app);
 
-        // Renaming the selected track changes that track and its own row.
-        session.Execute(ProjectCommands.RenameTrack(selectedId, "Renamed"));
-        app.Settle();
+        var name = Button<TextBox>(RowOf(app, selected.Name), "Track name");
+        app.Click(name);
+        name.SelectAll();
+        app.Type("Renamed");
+        app.Press(Key.Tab);
+        Assert.False(name.IsFocused);
         Assert.Equal("Renamed", session.Project.Sequence.FindTrack(selectedId)!.Name);
         Assert.Equal(selectedId, Assert.Single(app.ViewModel.Tracks, t => t.Name == "Renamed").Id);
         AssertRowsMatchTracks(app);
