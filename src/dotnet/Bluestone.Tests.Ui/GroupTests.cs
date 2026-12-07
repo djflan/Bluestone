@@ -80,6 +80,7 @@ public sealed class GroupTests
         app.Settle();
 
         Assert.Equal(["Group 1", "Bass", "Keys"], app.ViewModel.Tracks.Select(t => t.Name));
+        AssertRowsMatchTracks(app);
         var band = session.Project.Sequence.Tracks[0];
         Assert.Equal(TrackRole.Group, band.Role);
         Assert.All(session.Project.Sequence.Tracks.Skip(1), t => Assert.Equal(band.Id, t.Group));
@@ -169,8 +170,10 @@ public sealed class GroupTests
         AssertRowsMatchTracks(app);
 
         // The first row is removed.
-        session.Execute(ProjectCommands.RemoveTrack(app.ViewModel.Tracks[0].Id));
+        var removedId = app.ViewModel.Tracks[0].Id;
+        session.Execute(ProjectCommands.RemoveTrack(removedId));
         app.Settle();
+        Assert.DoesNotContain(app.ViewModel.Tracks, track => track.Id == removedId);
         AssertRowsMatchTracks(app);
 
         var name = Button<TextBox>(RowOf(app, selected.Name), "Track name");
