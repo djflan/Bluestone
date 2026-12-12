@@ -54,6 +54,8 @@ internal sealed class EnginePluginStage : ILiveProcessor
 
     public bool ReleasePending => Volatile.Read(ref _releaseStarted) && !Volatile.Read(ref _releaseComplete);
 
+    public bool ReleaseComplete => Volatile.Read(ref _releaseStarted) && Volatile.Read(ref _releaseComplete);
+
     /// <summary>
     /// The transport the next block is played at, set by the route before it runs (ADR 0056): the song position, tempo, and
     /// whether the transport plays. While the route does not know it, the live clock's own position at 120 BPM, stopped.
@@ -66,9 +68,29 @@ internal sealed class EnginePluginStage : ILiveProcessor
 
     public void BeginRetirement() => Volatile.Write(ref _retiring, true);
 
+    public void ResumeAfterRetirement()
+    {
+        _releaseCount = 0;
+        _releaseOwed = false;
+        _releaseSubmitted = -1;
+        Volatile.Write(ref _releaseComplete, false);
+        Volatile.Write(ref _releaseStarted, false);
+        Volatile.Write(ref _retiring, false);
+    }
+
     public void Process(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
     {
         ArgumentNullException.ThrowIfNull(output);
+        if (Volatile.Read(ref _releaseStarted))
+        {
+            if (!Volatile.Read(ref _releaseComplete) || Volatile.Read(ref _retiring))
+            {
+                return;
+            }
+
+            ResumeAfterRetirement();
+        }
+
         if (_instance is AttachedPluginInstance attached)
         {
             attached.BeginBinding(this);

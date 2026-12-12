@@ -965,6 +965,166 @@ public sealed class PluginLeaseTests
         }
     }
 
+    [Fact]
+    public void PublishingARetainedNode_PreservesItsDepthTwoReplyBinding()
+    {
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2, parameterChangeCapacity: 2);
+        var path = Path.Combine(folder.Path, "retained-binding.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        using var lease = registry.Acquire(Guid.NewGuid(), default, "Source",
+            new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, 0, new PluginDataPlane(path, 1, shape)), []);
+        using var engine = new AudioEngine(48_000, 64, streamFromDisk: false);
+        var listener = new NoteListener();
+        var node = new PluginNode(lease.Instance, "Retained source", 64);
+        node.EventOutput.Add(listener);
+        var driver = new OfflineAudioDriver(engine);
+        engine.Publish(Graph(node));
+
+        driver.Render(new float[128], 64);
+        Assert.True(worker.TryBeginBlock(out var pending));
+        Assert.Equal(0, pending.BlockIndex);
+        Assert.True(pending.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 60, 100)));
+        worker.CompleteBlock(ref pending, BlockStatus.Ok);
+
+        Assert.True(lease.Instance.QueueParameterChange(7, 0.75, 3));
+        engine.Publish(Graph(node));
+        driver.Render(new float[128], 64);
+        Assert.True(worker.TryBeginBlock(out var next));
+        Assert.Equal(1, next.BlockIndex);
+        Assert.True(next.TryReadParameterChange(0, out var change));
+        Assert.Equal(new ParameterChange(7, 3, 0.75), change);
+        worker.CompleteBlock(ref next, BlockStatus.Ok);
+
+        Assert.Equal([60], listener.Notes);
+
+        static AudioGraph Graph(PluginNode source)
+        {
+            var builder = new AudioGraphBuilder();
+            builder.ConnectToMaster(builder.AddNode(source));
+            return builder.Build(64, new MixerStripState());
+        }
+    }
+
+    [Fact]
+    public void WorkerReplies_KeepSubmissionEraListenersAcrossARouteSwap()
+    {
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2);
+        var path = Path.Combine(folder.Path, "listener-era.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        using var lease = registry.Acquire(Guid.NewGuid(), default, "Source",
+            new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, 0, new PluginDataPlane(path, 1, shape)), []);
+        var old = new NoteListener();
+        var retained = new NoteListener();
+        var added = new NoteListener();
+        var node = new PluginNode(lease.Instance, "Source", 64);
+        node.EventOutput.Add(old);
+        node.EventOutput.Add(retained);
+
+        Render(node, 0);
+        Assert.True(worker.TryBeginBlock(out var pending));
+        Assert.Equal(0, pending.BlockIndex);
+        Assert.True(pending.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 61, 100)));
+        worker.CompleteBlock(ref pending, BlockStatus.Ok);
+
+        node.EventOutput.Remove(old);
+        node.EventOutput.Add(added);
+        Render(node, 64);
+
+        Assert.Equal([61], old.Notes);
+        Assert.Equal([61], retained.Notes);
+        Assert.Empty(added.Notes);
+
+        Assert.True(worker.TryBeginBlock(out var ending));
+        Assert.Equal(1, ending.BlockIndex);
+        Assert.True(ending.TryWriteOutputEvent(PluginEvent.NoteOff(0, 0, 61)));
+        worker.CompleteBlock(ref ending, BlockStatus.Ok);
+        Render(node, 128);
+
+        Assert.Equal([(PluginEventKind.NoteOn, 61)], old.Events);
+        Assert.Equal([(PluginEventKind.NoteOn, 61), (PluginEventKind.NoteOff, 61)], retained.Events);
+        Assert.Equal([(PluginEventKind.NoteOff, 61)], added.Events);
+
+        static void Render(PluginNode node, long frame)
+        {
+            var input = new StereoBuffer(new float[64], new float[64]);
+            var output = new StereoBuffer(new float[64], new float[64]);
+            node.Render(new AudioRenderContext(64, 48_000, true, frame, frame == 0), input, output);
+        }
+    }
+
+    [Fact]
+    public void RetiringAGraphBinding_WaitsForEffectReleaseBeforeTheRetainedRouteResumes()
+    {
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
+        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2, eventCapacity: 8, parameterChangeCapacity: 0);
+        var path = Path.Combine(folder.Path, "binding-retirement.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        var link = new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, 0, new PluginDataPlane(path, 1, shape));
+        var device = Guid.NewGuid();
+        using var lease = registry.Acquire(device, new PluginRegistry.Driver(1, Guid.NewGuid()), "Effect", link, []);
+        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
+            shape.ParameterChangeCapacity, 2, link.CollectWait.Ticks, 0, path, 1, false);
+        var instrument = Guid.NewGuid();
+        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), -1, 960,
+            [new RouteStageSpec("Effect", -1, [], effect)], Instrument: instrument), null, midi.Playback, midi.Meter, _ => lease.Instance, out _);
+        route.Leases.Add(lease);
+        var firstTarget = new PluginNode(new EventProcessor(), "Instrument", 64);
+        var first = route.PrepareGraphBinding(null, firstTarget, 0, null);
+        var input = new PluginEvent[16];
+        var context = new AudioRenderContext(64, 48_000, true, 0, true);
+
+        route.Post(LiveEvent.NoteOn(0, 0, 60, 100), TimeSpan.Zero);
+        Assert.Equal(0, first.Render(context, input));
+        Assert.True(worker.TryBeginBlock(out var original));
+        Assert.Equal((0, PluginEventKind.NoteOn, 60), (original.BlockIndex, ReadEvent(original).Kind, (int)ReadEvent(original).Data1));
+        worker.CompleteBlock(ref original, BlockStatus.Ok);
+
+        Assert.Equal(0, first.Render(context with { SongFrame = 64, Jumped = false }, input));
+        Assert.True(worker.TryBeginBlock(out var next));
+        worker.CompleteBlock(ref next, BlockStatus.Ok);
+
+        first.Release(input);
+        Assert.True(first.ReleasePending);
+        var successor = route.PrepareGraphBinding(first, new PluginNode(new EventProcessor(), "Instrument", 64), 0, null);
+        route.Post(LiveEvent.NoteOn(0, 0, 62, 100), TimeSpan.Zero);
+        Assert.Equal(0, successor.Render(context with { SongFrame = 128, Jumped = false }, input));
+
+        Assert.True(worker.TryBeginBlock(out var release));
+        Assert.Equal(1, release.InputEventCount);
+        Assert.Equal((PluginEventKind.NoteOff, 60), (ReadEvent(release).Kind, (int)ReadEvent(release).Data1));
+        worker.CompleteBlock(ref release, BlockStatus.Ok);
+        Assert.False(worker.TryBeginBlock(out _));
+
+        successor.Render(context with { SongFrame = 192, Jumped = false }, input);
+        Assert.True(worker.TryBeginBlock(out var resumed));
+        Assert.Contains(ReadEvents(resumed), e => e.Kind == PluginEventKind.NoteOn && e.Data1 == 62);
+        worker.CompleteBlock(ref resumed, BlockStatus.Ok);
+
+        static PluginEvent ReadEvent(WorkerBlock block)
+        {
+            var e = default(PluginEvent);
+            Assert.True(block.TryReadInputEvent(0, ref e));
+            return e;
+        }
+
+        static PluginEvent[] ReadEvents(WorkerBlock block)
+        {
+            var events = new PluginEvent[block.InputEventCount];
+            for (var i = 0; i < events.Length; i++)
+            {
+                Assert.True(block.TryReadInputEvent(i, ref events[i]));
+            }
+
+            return events;
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1076,10 +1236,13 @@ public sealed class PluginLeaseTests
     {
         public List<int> Notes { get; } = [];
 
+        public List<(PluginEventKind Kind, int Note)> Events { get; } = [];
+
         public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events)
         {
             foreach (var e in events)
             {
+                Events.Add((e.Kind, e.Data1));
                 if (e.Kind == PluginEventKind.NoteOn)
                 {
                     Notes.Add(e.Data1);

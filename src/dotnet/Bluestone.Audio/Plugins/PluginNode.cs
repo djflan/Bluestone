@@ -30,6 +30,8 @@ public sealed class PluginNode : AudioNode
     private readonly float[] _output;
     private readonly PluginEvent[] _events;
     private readonly PluginEvent[] _outputEvents;
+    private readonly PluginEventOutput.Selection?[] _listenerHistory;
+    private readonly long[] _listenerHistoryBlocks;
     private readonly bool[] _sounding = new bool[NoteSlots];
     private readonly byte[] _emitted = new byte[NoteSlots];
     private readonly bool[] _pedals = new bool[16];
@@ -69,6 +71,10 @@ public sealed class PluginNode : AudioNode
         _output = new float[instance.OutputChannels * instance.MaxBlockFrames];
         _events = new PluginEvent[instance.EventCapacity];
         _outputEvents = new PluginEvent[instance.EventCapacity];
+        var historyLength = instance is AttachedPluginInstance attached ? Math.Max(1, attached.Shape.SlotCount) : 1;
+        _listenerHistory = new PluginEventOutput.Selection?[historyLength];
+        _listenerHistoryBlocks = new long[historyLength];
+        Array.Fill(_listenerHistoryBlocks, -1);
 
         // Owed releases (at most a block's capacity) go out ahead of a recovered block's own events.
         _published = new PluginEvent[2 * instance.EventCapacity];
@@ -216,7 +222,31 @@ public sealed class PluginNode : AudioNode
             Deinterleave(sidechain, sidechainAudio, sidechainChannels, frames);
         }
 
-        var outcome = _instance.ProcessBlock(frames, inputAudio, outputAudio, _events.AsSpan(0, count), _outputEvents, new TransportState(context.SongFrame, context.Tempo, context.Playing), sidechainAudio);
+        var listeners = routing?.Listeners ?? EventOutput.CurrentSelection;
+        var outputListeners = listeners;
+        BlockOutcome outcome;
+        if (_instance is AttachedPluginInstance attachedInstance)
+        {
+            outcome = attachedInstance.ProcessBlockTracked(frames, inputAudio, outputAudio, _events.AsSpan(0, count), _outputEvents,
+                new TransportState(context.SongFrame, context.Tempo, context.Playing), sidechainAudio, out var submittedBlock, out var collectedBlock);
+            var slot = (int)(submittedBlock % _listenerHistory.Length);
+            _listenerHistoryBlocks[slot] = submittedBlock;
+            _listenerHistory[slot] = listeners;
+            if (collectedBlock >= 0)
+            {
+                var collectedSlot = (int)(collectedBlock % _listenerHistory.Length);
+                if (_listenerHistoryBlocks[collectedSlot] == collectedBlock)
+                {
+                    outputListeners = _listenerHistory[collectedSlot] ?? listeners;
+                }
+            }
+        }
+        else
+        {
+            outcome = _instance.ProcessBlock(frames, inputAudio, outputAudio, _events.AsSpan(0, count), _outputEvents,
+                new TransportState(context.SongFrame, context.Tempo, context.Playing), sidechainAudio);
+        }
+
         Interlocked.Increment(ref _blocks);
         var delivered = outcome.Outcome is ProcessOutcome.Processed or ProcessOutcome.Priming && !outcome.Bypassed;
         if (outcome.Outcome is not (ProcessOutcome.Processed or ProcessOutcome.Priming))
@@ -224,7 +254,7 @@ public sealed class PluginNode : AudioNode
             Interlocked.Increment(ref _failedBlocks);
         }
 
-        PublishEvents(context, delivered, outcome.OutputEventCount, configuration?.EventDelayBlocks ?? EventOutput.DelayBlocks, routing?.Listeners);
+        PublishEvents(context, delivered, outcome.OutputEventCount, configuration?.EventDelayBlocks ?? EventOutput.DelayBlocks, outputListeners);
 
         if (outputChannels >= 2)
         {

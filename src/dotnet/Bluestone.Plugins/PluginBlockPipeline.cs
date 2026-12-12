@@ -103,8 +103,23 @@ public sealed class PluginBlockPipeline
         in TransportState transport,
         ReadOnlySpan<float> sidechain = default,
         long exchangeBlockOffset = 0)
+        => Process(exchange, frames, input, audio, inputEvents, outputEvents, transport, sidechain, exchangeBlockOffset, out _, out _);
+
+    internal BlockOutcome Process(
+        HostBlockExchange? exchange,
+        int frames,
+        ReadOnlySpan<float> input,
+        Span<float> audio,
+        ReadOnlySpan<PluginEvent> inputEvents,
+        Span<PluginEvent> outputEvents,
+        in TransportState transport,
+        ReadOnlySpan<float> sidechain,
+        long exchangeBlockOffset,
+        out long submittedBlock,
+        out long collectedBlock)
     {
         var block = _nextBlock++;
+        submittedBlock = block;
         _depth = Volatile.Read(ref _requestedDepth);
         if (_bypass)
         {
@@ -112,6 +127,7 @@ public sealed class PluginBlockPipeline
         }
 
         var collectIndex = block - (_depth - 1);
+        collectedBlock = collectIndex >= _firstBindingBlock ? collectIndex : -1;
         if (exchange is null)
         {
             _pendingCount = 0;
@@ -129,6 +145,7 @@ public sealed class PluginBlockPipeline
         {
             // Filling, or deeper than before: this block's output was delivered already.
             audio.Clear();
+            collectedBlock = -1;
             return new BlockOutcome(ProcessOutcome.Priming, 0, false);
         }
 

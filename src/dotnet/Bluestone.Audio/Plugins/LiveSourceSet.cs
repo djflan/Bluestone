@@ -103,7 +103,7 @@ public sealed class LiveSourceSet : ILiveEventSource
                 if (source is IReleaseProgress { ReleasePending: true })
                 {
                     _releaseIndex = i;
-                    return count;
+                    return RenderRetained(selection, context, events, count);
                 }
 
                 _releaseIndex = i + 1;
@@ -117,11 +117,32 @@ public sealed class LiveSourceSet : ILiveEventSource
             {
                 return count;
             }
+
         }
 
         foreach (var source in selection.Sources)
         {
             count += source.Render(context, events[count..]);
+        }
+
+        return count;
+    }
+
+    private int RenderRetained(Selection selection, in AudioRenderContext context, Span<PluginEvent> events, int count)
+    {
+        if (count == events.Length)
+        {
+            return count;
+        }
+
+        for (var i = 0; i < _active.Sources.Length && count < events.Length; i++)
+        {
+            var identity = (_active.Identities ?? _active.Sources)[i];
+            var retained = selection.Membership?.Contains(identity) ?? Array.IndexOf(selection.Sources, identity) >= 0;
+            if (retained)
+            {
+                count += _active.Sources[i].Render(context, events[count..]);
+            }
         }
 
         return count;

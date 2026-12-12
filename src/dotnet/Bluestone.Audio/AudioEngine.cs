@@ -188,7 +188,11 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
     }
 
     /// <summary>Publishes a prepared graph. A renderer already in a block keeps its old graph.</summary>
-    public void CommitPublication(AudioGraph graph) => Volatile.Write(ref _graph, graph);
+    public void CommitPublication(AudioGraph graph)
+    {
+        graph.PreservePluginBindingsFrom(Volatile.Read(ref _graph));
+        Volatile.Write(ref _graph, graph);
+    }
 
     /// <summary>Notifies the optional disk reader after publication, outside the publishing transaction.</summary>
     public void WakeDiskReader() => _streamer?.Wake();

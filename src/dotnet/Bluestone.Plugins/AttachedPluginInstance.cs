@@ -241,6 +241,11 @@ public sealed class AttachedPluginInstance : IPluginProcessor, IDisposable
     }
 
     public BlockOutcome ProcessBlock(int frames, ReadOnlySpan<float> input, Span<float> output, ReadOnlySpan<PluginEvent> inputEvents, Span<PluginEvent> outputEvents, in TransportState transport, ReadOnlySpan<float> sidechain = default)
+        => ProcessBlockTracked(frames, input, output, inputEvents, outputEvents, transport, sidechain, out _, out _);
+
+    /// <summary>Processes a block and reports which submitted block owns the output returned by this call.</summary>
+    public BlockOutcome ProcessBlockTracked(int frames, ReadOnlySpan<float> input, Span<float> output, ReadOnlySpan<PluginEvent> inputEvents,
+        Span<PluginEvent> outputEvents, in TransportState transport, ReadOnlySpan<float> sidechain, out long submittedBlock, out long collectedBlock)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(frames, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(frames, Shape.MaxFrames);
@@ -267,7 +272,8 @@ public sealed class AttachedPluginInstance : IPluginProcessor, IDisposable
         var live = _pipeline.PipelineDepth == 1;
 
         var exchange = Volatile.Read(ref _exchange);
-        var outcome = _pipeline.Process(exchange, frames, input, output[..(Shape.OutputChannels * frames)], inputEvents, outputEvents, transport, sidechain, exchange?.FirstUnusedBlockIndex ?? 0);
+        var outcome = _pipeline.Process(exchange, frames, input, output[..(Shape.OutputChannels * frames)], inputEvents, outputEvents, transport,
+            sidechain, exchange?.FirstUnusedBlockIndex ?? 0, out submittedBlock, out collectedBlock);
         var block = _blocks++;
         if (live && outcome.Outcome == ProcessOutcome.Late)
         {

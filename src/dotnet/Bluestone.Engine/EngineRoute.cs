@@ -95,6 +95,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private int _delayToMaster;
     private double _stoppedTempo = 120;
     private bool _configurationActive;
+    private bool _bindingReleasePending;
     private readonly List<(PluginNode Node, LiveSourceSet.Retirement Fence)> _releaseFences = [];
     private (PluginNode? Node, LiveSourceSet.Retirement Fence) _finalRelease;
     private AudioEngine.RenderFence _routeReaders;
@@ -629,7 +630,7 @@ internal sealed class EngineRoute : ILiveEventSource
 
     private int RenderBound(in AudioRenderContext context, Span<PluginEvent> events, PluginNode? node, int delay, PluginNode? source, int generation)
     {
-        if (Released || WaitingForPredecessor())
+        if (Released || WaitingForPredecessor() || !ResumeAfterBindingRelease())
         {
             return 0;
         }
@@ -756,6 +757,15 @@ internal sealed class EngineRoute : ILiveEventSource
 
     private int Release(Span<PluginEvent> events, PluginNode? target)
     {
+        if (!Released)
+        {
+            _bindingReleasePending = true;
+            foreach (var plugin in _plugins)
+            {
+                plugin.BeginRetirement();
+            }
+        }
+
         var block = new LiveBlock((long)_tick, (long)_tick, target?.Processor.MaxBlockFrames ?? 0);
         _output.Clear();
         _chain.Release(block, _output);
@@ -777,6 +787,38 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         return count;
+    }
+
+    private bool ResumeAfterBindingRelease()
+    {
+        if (!_bindingReleasePending)
+        {
+            return true;
+        }
+
+        var complete = true;
+        foreach (var plugin in _plugins)
+        {
+            if (!plugin.ReleaseComplete)
+            {
+                plugin.AdvanceRetirementRelease();
+            }
+
+            complete &= plugin.ReleaseComplete;
+        }
+
+        if (!complete)
+        {
+            return false;
+        }
+
+        foreach (var plugin in _plugins)
+        {
+            plugin.ResumeAfterRetirement();
+        }
+
+        _bindingReleasePending = false;
+        return true;
     }
 
     private static uint? Find(RouteStageSpec stage, uint id)

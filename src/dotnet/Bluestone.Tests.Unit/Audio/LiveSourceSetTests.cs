@@ -73,6 +73,32 @@ public sealed class LiveSourceSetTests
     }
 
     [Fact]
+    public void PendingRemoval_DoesNotPauseAnUnchangedSource()
+    {
+        var set = new LiveSourceSet();
+        var retiring = new AcknowledgedReleaseSource(60);
+        var retained = new FakeSource(64);
+        var events = new PluginEvent[4];
+        set.Add(retiring);
+        set.Add(retained);
+        set.Render(Context, events);
+
+        var fence = set.RemoveAndTrack(retiring);
+        var count = set.Render(Context, events);
+
+        Assert.False(fence.IsComplete);
+        Assert.Equal(2, retained.Renders);
+        Assert.Equal((PluginEventKind.NoteOn, 64), (events[count - 1].Kind, (int)events[count - 1].Data1));
+
+        retiring.Acknowledge();
+        count = set.Render(Context, events);
+
+        Assert.True(fence.IsComplete);
+        Assert.Equal(3, retained.Renders);
+        Assert.Contains(events[..count], e => e.Kind == PluginEventKind.NoteOff && e.Data1 == 60);
+    }
+
+    [Fact]
     public void Rendering_AllocatesNothing()
     {
         var set = new LiveSourceSet();
@@ -138,5 +164,33 @@ public sealed class LiveSourceSetTests
             events[0] = PluginEvent.NoteOff(0, 0, note);
             return 1;
         }
+    }
+
+    private sealed class AcknowledgedReleaseSource(int note) : ILiveEventSource, LiveSourceSet.IReleaseProgress
+    {
+        private bool _acknowledged;
+
+        public bool ReleasePending { get; private set; }
+
+        public int Render(in AudioRenderContext context, Span<PluginEvent> events)
+        {
+            events[0] = PluginEvent.NoteOn(0, 0, note, 100);
+            return 1;
+        }
+
+        public int Release(Span<PluginEvent> events)
+        {
+            if (!_acknowledged)
+            {
+                ReleasePending = true;
+                return 0;
+            }
+
+            ReleasePending = false;
+            events[0] = PluginEvent.NoteOff(0, 0, note);
+            return 1;
+        }
+
+        public void Acknowledge() => _acknowledged = true;
     }
 }

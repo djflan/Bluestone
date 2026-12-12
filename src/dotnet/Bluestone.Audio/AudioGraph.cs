@@ -59,6 +59,14 @@ public sealed class AudioGraph
     {
         BlockFrames = blockFrames;
         _nodes = nodes;
+        foreach (var node in _nodes)
+        {
+            if (node.Node is PluginNode)
+            {
+                node.BindingIdentity = new object();
+            }
+        }
+
         _strips = strips;
         _renderOrder = renderOrder;
         _meterPoints = meterPoints ?? [];
@@ -138,6 +146,26 @@ public sealed class AudioGraph
     public IEnumerable<AudioNode> Nodes => _renderOrder.Where(stage => !stage.IsStrip).Select(stage => _nodes[stage.Index].Node);
 
     internal IReadOnlyList<IStreamedSource> Streams { get; }
+
+    internal void PreservePluginBindingsFrom(AudioGraph previous)
+    {
+        foreach (var node in _nodes)
+        {
+            if (node.Node is not PluginNode)
+            {
+                continue;
+            }
+
+            foreach (var old in previous._nodes)
+            {
+                if (ReferenceEquals(node.Node, old.Node))
+                {
+                    node.BindingIdentity = old.BindingIdentity;
+                    break;
+                }
+            }
+        }
+    }
 
     public static AudioGraph Silent(int blockFrames) => new AudioGraphBuilder().Build(blockFrames, new MixerStripState());
 
@@ -225,7 +253,7 @@ public sealed class AudioGraph
                 }
                 else if (entry.Node is PluginNode plugin)
                 {
-                    plugin.Render(context, input, sidechain, rendered, entry.Plugin, routing?.GetValueOrDefault(plugin), this);
+                    plugin.Render(context, input, sidechain, rendered, entry.Plugin, routing?.GetValueOrDefault(plugin), entry.BindingIdentity);
                 }
                 else if (entry.ClipEnvelopes is { } envelopes)
                 {
@@ -350,6 +378,8 @@ public sealed class AudioGraph
         AudioClipEnvelope[]? ClipEnvelopes)
     {
         public PluginNode.Retirement? ReleaseBarrier { get; set; }
+
+        public object? BindingIdentity { get; set; }
     }
 
     internal sealed record StripEntry(
