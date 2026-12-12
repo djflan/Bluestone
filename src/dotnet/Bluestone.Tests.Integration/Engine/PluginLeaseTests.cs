@@ -485,6 +485,232 @@ public sealed class PluginLeaseTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReopenRestoresAcceptedGraphAfterRejection_AndPendingValidLoadCanStillWin(bool pending)
+    {
+        using var folder = new ScratchFolder();
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        using var host = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: true, startThread: false);
+        var audio = new SetAudio(1, true, null, 48_000, 64, 0, 64, false);
+        var first = Image(1, 0.25f);
+        host.Apply(audio);
+        host.Apply(first);
+        host.RunPending();
+        Assert.Single(Assert.IsType<AudioEngine>(host.Engine).Graph.Nodes);
+        host.Apply(new LoadAudioGraph(2, Path.Combine(folder.Path, "unreadable.bsgr"), 48_000, 64));
+        host.RunPending();
+        var reports = new List<EngineMessage>();
+        host.Report(reports.Add);
+        Assert.Contains(reports.OfType<AudioGraphLoaded>(), result => result.GraphId == 2 && !result.Applied);
+
+        host.Apply(audio with { Enabled = false });
+        host.Apply(audio);
+        if (pending)
+        {
+            host.Apply(Image(3, 0.5f));
+        }
+
+        host.RunPending();
+        var gain = Assert.IsType<GainNode>(Assert.Single(Assert.IsType<AudioEngine>(host.Engine).Graph.Nodes));
+        // The gain is graph-local and applied by its first render.
+        new OfflineAudioDriver(host.Engine!).Render(new float[128], 64);
+        Assert.Equal(pending ? 0.5f : 0.25f, gain.Gain);
+
+        LoadAudioGraph Image(long id, float gain)
+        {
+            var builder = new AudioGraphDescriptionBuilder();
+            var key = Guid.NewGuid();
+            builder.ConnectToMaster(builder.AddNode(new DescribedNode(DescribedNodeKind.Gain, key, "Gain") { Gain = gain }));
+            var path = Path.Combine(folder.Path, $"{id}.bsgr");
+            File.WriteAllBytes(path, AudioGraphImage.ToArray(builder.Build(0, [key])));
+            return new LoadAudioGraph(id, path, 48_000, 64);
+        }
+    }
+
+    [Fact]
+    public async Task ReaddedBindingOnTheSameMappedProcessor_DoesNotDeliverAnOldDepthTwoReply()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var entered = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var engine = new AudioEngine(48_000, 64, streamFromDisk: false, trackRetirements: true);
+        var path = Path.Combine(folder.Path, "binding.bsx");
+        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2);
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        var link = new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, 64, new PluginDataPlane(path, 1, shape));
+        var id = Guid.NewGuid();
+        using var oldReader = registry.Acquire(id, default, "Source", link, []);
+        var old = new PluginNode(oldReader.Instance, "Old binding", 64);
+        var listener = new NoteListener();
+        var driver = new OfflineAudioDriver(engine);
+        Publish(old, new BarrierNode(entered, resume, ct));
+        var rendering = Task.Run(Render, ct);
+        PluginRegistry.Lease? readded = null;
+        try
+        {
+            Assert.True(entered.Wait(Limit, ct));
+            Assert.True(worker.TryBeginBlock(out var held));
+            Assert.Equal(0, held.BlockIndex);
+
+            engine.Publish(new AudioGraphBuilder().Build(64, new MixerStripState()));
+            Assert.False(engine.RetireReaders().IsComplete);
+            readded = registry.Acquire(id, default, "Source", link, []);
+            Assert.Same(oldReader.Instance, readded.Instance);
+            var next = new PluginNode(readded.Instance, "New binding", 64);
+            next.EventOutput.Add(listener);
+            Publish(next);
+            Assert.True(held.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 60, 100)));
+            worker.CompleteBlock(ref held, BlockStatus.Ok);
+        }
+        finally
+        {
+            resume.Set();
+            await rendering.WaitAsync(Limit, ct);
+        }
+
+        using (readded)
+        {
+            Render();
+            Assert.Empty(listener.Notes);
+
+            Assert.True(worker.TryBeginBlock(out var fresh));
+            Assert.True(fresh.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 61, 100)));
+            worker.CompleteBlock(ref fresh, BlockStatus.Ok);
+            Render();
+            Assert.Equal([61], listener.Notes);
+        }
+
+        void Render() => driver.Render(new float[128], 64);
+
+        void Publish(PluginNode source, AudioNode? tail = null)
+        {
+            var builder = new AudioGraphBuilder();
+            var index = builder.AddNode(source);
+            if (tail is not null)
+            {
+                var end = builder.AddNode(tail);
+                builder.Connect(index, end);
+                index = end;
+            }
+
+            builder.ConnectToMaster(index);
+            engine.Publish(builder.Build(64, new MixerStripState()));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReplacingDestination_WaitsForReleaseAcknowledgmentOrAnExplicitWorkerFailure(bool workerDied)
+    {
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
+        using var host = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: true, startThread: false, plugins: registry)
+        {
+            RouteOwner = midi,
+            InstrumentsRetired = midi.InstrumentsRetired,
+        };
+        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2);
+        var firstPath = Path.Combine(folder.Path, "first.bsx");
+        var nextPath = Path.Combine(folder.Path, "next.bsx");
+        using var first = WorkerBlockExchange.Create(firstPath, shape, 1);
+        using var next = WorkerBlockExchange.Create(nextPath, shape, 1);
+        var track = Guid.NewGuid();
+        var device = Guid.NewGuid();
+        Assert.Empty(midi.Apply(new SetRoute(1, track, -1, 960, [], device)));
+        host.Apply(new SetAudio(1, true, null, 48_000, 64, 0, 64, false));
+        Load(1, firstPath);
+        var engine = Assert.IsType<AudioEngine>(host.Engine);
+        var oldProcessor = Assert.IsType<AttachedPluginInstance>(Assert.IsType<PluginNode>(Assert.Single(engine.Graph.Nodes)).Processor);
+        var driver = new OfflineAudioDriver(engine);
+        Assert.True(midi.PostLive(track, 0xB0, 64, 127, SystemMonotonicClock.Instance.Now));
+        Assert.True(midi.PostLive(track, 0x90, 60, 100, SystemMonotonicClock.Instance.Now));
+        Render();
+        Assert.True(first.TryBeginBlock(out var sounded));
+        Assert.Equal(2, sounded.InputEventCount);
+        first.CompleteBlock(ref sounded, BlockStatus.Ok);
+
+        Load(2, nextPath);
+        Assert.True(midi.PostLive(track, 0x90, 61, 100, SystemMonotonicClock.Instance.Now));
+        Render();
+        Assert.True(first.TryBeginBlock(out var release));
+        var e = default(PluginEvent);
+        Assert.Equal(2, release.InputEventCount);
+        Assert.True(release.TryReadInputEvent(0, ref e));
+        Assert.Equal((PluginEventKind.ControlChange, 64, 0), (e.Kind, (int)e.Data1, (int)e.Data2));
+        Assert.True(release.TryReadInputEvent(1, ref e));
+        Assert.Equal((PluginEventKind.NoteOff, 60), (e.Kind, (int)e.Data1));
+        Render();
+        Assert.False(next.TryBeginBlock(out _));
+        Assert.True(oldProcessor.IsAttached);
+        Assert.Throws<InvalidOperationException>(() => registry.Acquire(device, new PluginRegistry.Driver(2, null), "Conflicting", Link(firstPath), []));
+
+        if (workerDied)
+        {
+            // This is the supervisor's fault signal, not another exchange driver.
+            using var supervisor = HostBlockExchange.Open(firstPath, 1, shape);
+            supervisor.MarkFaulted();
+        }
+        else
+        {
+            first.CompleteBlock(ref release, BlockStatus.Ok);
+        }
+        Render();
+        Assert.True(next.TryBeginBlock(out var replacement));
+        Assert.True(replacement.TryReadInputEvent(0, ref e));
+        Assert.Equal((PluginEventKind.NoteOn, 61), (e.Kind, (int)e.Data1));
+        next.CompleteBlock(ref replacement, BlockStatus.Ok);
+        Load(3, nextPath);
+        Assert.False(oldProcessor.IsAttached);
+        var reports = new List<EngineMessage>();
+        host.Report(reports.Add);
+        Assert.Equal(workerDied, reports.OfType<EngineProblem>().Any(p => p.Message.Contains("could not acknowledge", StringComparison.Ordinal)));
+        using var reclaimed = registry.Acquire(device, new PluginRegistry.Driver(2, null), "Reclaimed", Link(firstPath), []);
+        Assert.True(reclaimed.Instance.IsAttached);
+
+        void Render() => driver.Render(new float[128], 64);
+
+        DescribedPluginLink Link(string file) => new(shape, 2, TimeSpan.Zero, false, 64, new PluginDataPlane(file, 1, shape));
+
+        void Load(long id, string file)
+        {
+            var builder = new AudioGraphDescriptionBuilder();
+            builder.ConnectToMaster(builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, device, "Instrument") { Link = Link(file) }));
+            var path = Path.Combine(folder.Path, $"{id}.bsgr");
+            File.WriteAllBytes(path, AudioGraphImage.ToArray(builder.Build(0, [device])));
+            host.Apply(new LoadAudioGraph(id, path, 48_000, 64));
+            host.RunPending();
+        }
+    }
+
+    private sealed class NoteListener : IPluginEventListener
+    {
+        public List<int> Notes { get; } = [];
+
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events)
+        {
+            foreach (var e in events)
+            {
+                if (e.Kind == PluginEventKind.NoteOn)
+                {
+                    Notes.Add(e.Data1);
+                }
+            }
+        }
+    }
+
+    private sealed class ScratchFolder : IDisposable
+    {
+        public string Path { get; } = Directory.CreateTempSubdirectory().FullName;
+
+        public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+
     private sealed class EventProcessor(int? note = null) : IPluginProcessor
     {
         public event EventHandler<NotificationKind>? Changed { add { } remove { } }

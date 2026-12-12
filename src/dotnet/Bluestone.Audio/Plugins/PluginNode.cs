@@ -43,6 +43,8 @@ public sealed class PluginNode : AudioNode
     private ILiveEventSource? _liveSource;
     private PluginNode[] _loopingSources = [];
     private ILiveEventSource? _liveActive;
+    private LiveSourceSet? _renderedTracker;
+    private readonly bool[] _scheduledPedals = new bool[16];
     private int _nextEvent;
     private int _nextParameter;
     private long _expectedFrame = long.MinValue;
@@ -153,6 +155,11 @@ public sealed class PluginNode : AudioNode
 
     internal void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer sidechain, StereoBuffer output, BlockConfiguration? configuration, Routing? routing = null)
     {
+        if (_instance is AttachedPluginInstance attached)
+        {
+            attached.BeginBinding(this);
+        }
+
         if (!ReferenceEquals(_renderedConfiguration, configuration))
         {
             configuration?.Activate?.Invoke();
@@ -181,6 +188,18 @@ public sealed class PluginNode : AudioNode
             }
         }
 
+        if (_instance is AttachedPluginInstance)
+        {
+            foreach (ref readonly var e in _events.AsSpan(0, count))
+            {
+                if (e.Kind == PluginEventKind.ControlChange && e.Data1 == Sustain)
+                {
+                    _scheduledPedals[e.Channel] = e.Data2 >= 64;
+                }
+            }
+        }
+
+        _renderedTracker = routing?.Tracker;
         count = routing is null ? CollectLive(context, count) : count + routing.Tracker.Render(routing.Sources, context, _events.AsSpan(count));
         var end = context.EndFrame;
         _expectedFrame = context.Playing ? end : context.SongFrame;
@@ -215,6 +234,92 @@ public sealed class PluginNode : AudioNode
         {
             outputAudio[..frames].CopyTo(output.Left);
             outputAudio[..frames].CopyTo(output.Right);
+        }
+    }
+
+    internal sealed class Retirement(PluginNode destination, int frames, Retirement? prerequisite)
+    {
+        private PluginNode? _node = destination;
+        private Retirement? _prerequisite = prerequisite;
+        private int _source;
+        private int _count;
+        private bool _last;
+        private long _submitted = -1;
+        private int _completed;
+
+        public bool IsComplete => Volatile.Read(ref _completed) != 0;
+        public string Name { get; } = destination.Name;
+        public bool Failed { get; private set; }
+
+        // Same driver as Render, but only releases: no starts, schedule, listener delivery, or wait on the worker.
+        public void Advance()
+        {
+            if (_node is not { } node || _prerequisite is { IsComplete: false })
+            {
+                return;
+            }
+
+            _prerequisite = null;
+            if (node._instance is not AttachedPluginInstance instance || node._events.Length == 0)
+            {
+                Complete();
+                return;
+            }
+
+            var input = node._input.AsSpan(0, instance.InputChannels * frames);
+            if (_count == 0 && !_last)
+            {
+                if (node._renderedTracker is { } tracker)
+                {
+                    _count = tracker.DrainOne(ref _source, node._events, out var drained);
+                    if (drained)
+                    {
+                        node._renderedTracker = null;
+                    }
+                }
+
+                if (node._renderedTracker is null && _count < node._events.Length)
+                {
+                    for (var channel = 0; channel < node._scheduledPedals.Length && _count < node._events.Length; channel++)
+                    {
+                        if (node._scheduledPedals[channel])
+                        {
+                            node._scheduledPedals[channel] = false;
+                            node._events[_count++] = PluginEvent.ControlChange(0, channel, Sustain, 0);
+                        }
+                    }
+
+                    _count = node.ReleaseSounding(_count, 0);
+                    // A full buffer can leave further releases. Confirm on the next step after its acknowledgement.
+                    _last = _count < node._events.Length;
+                }
+
+                input.Clear();
+            }
+
+            if (_count > 0)
+            {
+                var status = instance.AdvanceRelease(frames, input, node._events.AsSpan(0, _count), node._output,
+                    new TransportState(Math.Max(0, node._expectedFrame), 120, false), ref _submitted);
+                if (status == AttachedPluginInstance.ReleaseStatus.Pending)
+                {
+                    return;
+                }
+
+                Failed |= status == AttachedPluginInstance.ReleaseStatus.Unavailable;
+                _count = 0;
+            }
+
+            if (_last)
+            {
+                Complete();
+            }
+        }
+
+        private void Complete()
+        {
+            _node = null;
+            Volatile.Write(ref _completed, 1);
         }
     }
 

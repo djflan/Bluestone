@@ -28,6 +28,7 @@ namespace Bluestone.Plugins;
 /// </remarks>
 public sealed class AttachedPluginInstance : IPluginProcessor, IDisposable
 {
+    private object? _binding;
     /// <summary>Missed depth-1 blocks within <see cref="MissWindowBlocks"/> that make the instance fall back to depth 2.</summary>
     public const int MissesToFallBack = 3;
 
@@ -181,6 +182,63 @@ public sealed class AttachedPluginInstance : IPluginProcessor, IDisposable
     /// replaced one that stopped cannot know which notes the plugin still holds (ADR 0044).
     /// </summary>
     public void SweepBeforeNextBlock() => Volatile.Write(ref _sweep, 1);
+
+    /// <summary>On the driver thread: a different binding must prime rather than collect this binding's replies.</summary>
+    public void BeginBinding(object binding)
+    {
+        if (!ReferenceEquals(_binding, binding))
+        {
+            _binding = binding;
+            _pipeline.BeginBinding();
+        }
+    }
+
+    public enum ReleaseStatus { Pending, Delivered, Unavailable }
+
+    /// <summary>
+    /// On the driver thread: submits or polls one release block without waiting. The caller retains its inputs and
+    /// exchange lease until completion. A failed worker cannot accept a successor on this attachment.
+    /// </summary>
+    public ReleaseStatus AdvanceRelease(int frames, ReadOnlySpan<float> input, ReadOnlySpan<PluginEvent> events, Span<float> output,
+        in TransportState transport, ref long submitted)
+    {
+        if (Volatile.Read(ref _exchange) is not { IsFaulted: false } exchange)
+        {
+            submitted = -1;
+            return ReleaseStatus.Unavailable;
+        }
+
+        if (submitted < 0)
+        {
+            var index = exchange.FirstUnusedBlockIndex + _pipeline.NextRetirementBlock();
+            switch (exchange.TrySubmit(index, frames, transport, input, events, []))
+            {
+                case ExchangeStatus.Ok:
+                    submitted = index;
+                    return ReleaseStatus.Pending;
+                case ExchangeStatus.Busy:
+                    return ReleaseStatus.Pending;
+                default:
+                    exchange.MarkFaulted();
+                    return ReleaseStatus.Unavailable;
+            }
+        }
+
+        var result = exchange.Poll(submitted, output, out var block);
+        if (result == ExchangeStatus.NotReady)
+        {
+            return ReleaseStatus.Pending;
+        }
+
+        submitted = -1;
+        if (result != ExchangeStatus.Ok || block.Status is not (BlockStatus.Ok or BlockStatus.DeadlineMissed))
+        {
+            exchange.MarkFaulted();
+            return ReleaseStatus.Unavailable;
+        }
+
+        return ReleaseStatus.Delivered;
+    }
 
     public BlockOutcome ProcessBlock(int frames, ReadOnlySpan<float> input, Span<float> output, ReadOnlySpan<PluginEvent> inputEvents, Span<PluginEvent> outputEvents, in TransportState transport, ReadOnlySpan<float> sidechain = default)
     {

@@ -3,7 +3,7 @@
 - Status: Accepted (after the ahead-of-time compilation spike, step 2 of the migration below); applies ADR 0043;
   amended 2026-11-24 (one compacting collection before Ready, with the move to .NET 11);
   audio-metronome protocol amendment implemented 2026-11-27; amended by [0056](0056-plugin-event-output.md)
-  (engine protocol 15, graph image version 7)
+  (graph image version 7); amended by [0057](0057-single-engine-graph.md) phase P1a (engine protocol 16)
 - Date: 2026-11-03
 
 > **Accepted migration decision (2026-12-06; implementation phased):** [ADR 0057](0057-single-engine-graph.md) defines the successor to the
@@ -424,16 +424,17 @@ variable, `LiveInput` runs them in Bluestone exactly as before.
 
 - **Routes into plugin instruments.** Bluestone sends the route (`SetRoute` with the instrument's device instead of an
   output) and the engine's route (`EngineRoute`, a port of `LiveRunner`) becomes the live source of that instrument's
-  node in the realized graph (`LiveSourceSet`, as in Bluestone); the audio thread tells the routes about the nodes of
-  every graph it realizes. Input from the engine's own inputs (thru) and from inputs only Bluestone reaches (the
+  node in the realized graph (`LiveSourceSet`, as in Bluestone). The engine prepares route bindings with the graph
+  and publishes them together; each render block uses the bindings for its graph. Input from the engine's own inputs (thru) and from inputs only Bluestone reaches (the
   computer keyboard, the on-screen keyboard, auditioning: `RouteInput`, as in step 5) waits in a fixed queue under a lock
   held only to copy an event, and goes into the next block the callback renders, at its first frame; generated events
   (arpeggiator steps) land on their own frame. That is what `LiveInput` does in Bluestone: the latency is the time to
   the next callback plus what follows, and the jitter is up to one device buffer. Placing input at a fixed delay after
   its timestamp would remove the jitter at the cost of a buffer of latency; it was not done.
-- **Plugin MIDI effects.** A route's plugin effect stages (`PluginStageSpec`: the instance's exchange, as for graph
-  nodes) use the engine's handle on that exchange from the same `PluginRegistry` as the graph, so one exchange is never
-  driven through two handles. Bluestone re-sends the route when an effect's worker restarts. Effects play only live
+- **Plugin MIDI effects.** A route's plugin effect stages (`PluginStageSpec`) carry the exchange and the same device
+  failure policy as graph nodes. The routes and graph lease the driver from one `PluginRegistry`, so one exchange is
+  never driven through two handles. The engine prepares leases outside the live locks and reclaims them on the
+  control side after their last reader retires. Bluestone re-sends the route when an effect's worker restarts. Effects play only live
   input, so the engine runs them at depth 1: their output comes in the same block (Bluestone ran them at depth 2). To an
   external output, a route with an effect runs fixed 64-frame blocks on the live thread, as in Bluestone.
 - **Depth 1 for the instrument being played live** (ADR 0043 decision 6). The instrument the monitored track plays (the

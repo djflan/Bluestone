@@ -29,6 +29,7 @@ public sealed class PluginBlockPipeline
     private int _requestedDepth;
     private long _lastCollected = -1;
     private long _nextBlock;
+    private long _firstBindingBlock;
     private int _pendingCount;
     private long _parameterChangesDropped;
 
@@ -79,6 +80,15 @@ public sealed class PluginBlockPipeline
     /// <summary>Parameter changes dropped because the per-block queue was full.</summary>
     public long ParameterChangesDropped => Interlocked.Read(ref _parameterChangesDropped);
 
+    internal void BeginBinding()
+    {
+        _firstBindingBlock = _nextBlock;
+        _lastCollected = _nextBlock - 1;
+        _pendingCount = 0;
+    }
+
+    internal long NextRetirementBlock() => _nextBlock++;
+
     /// <summary>
     /// Submits this block to <paramref name="exchange"/> and collects the one the pipeline delivers now. With no exchange
     /// (the worker is not running) the output follows the failure policy. Arguments must already be checked.
@@ -105,7 +115,7 @@ public sealed class PluginBlockPipeline
         if (exchange is null)
         {
             _pendingCount = 0;
-            return Fail(ProcessOutcome.Unavailable, audio, collectIndex, frames);
+            return Fail(ProcessOutcome.Unavailable, audio, collectIndex >= _firstBindingBlock ? collectIndex : -1, frames);
         }
 
         var submitted = exchange.TrySubmit(exchangeBlockOffset + block, frames, transport, input, inputEvents, _pendingChanges.AsSpan(0, _pendingCount), sidechain);

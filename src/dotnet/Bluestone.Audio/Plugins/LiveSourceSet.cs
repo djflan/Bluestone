@@ -111,6 +111,36 @@ public sealed class LiveSourceSet : ILiveEventSource
         return count;
     }
 
+    // The node was removed from the graph. Advance at most one old binding per callback and leave its
+    // ownership fence to the caller, which must also wait for delivery at the old destination.
+    internal int DrainOne(ref int index, Span<PluginEvent> events, out bool done)
+    {
+        var sources = _active.Sources;
+        var count = 0;
+        if (index < sources.Length)
+        {
+            var source = sources[index];
+            count = source.Release(events);
+            if (source is not IReleaseProgress { ReleasePending: true })
+            {
+                index++;
+            }
+        }
+
+        done = index >= sources.Length;
+        if (done)
+        {
+            _active = Empty;
+        }
+
+        return count;
+    }
+
+    internal interface IReleaseProgress
+    {
+        bool ReleasePending { get; }
+    }
+
     private static readonly Selection Empty = new([], 0);
 
     internal sealed record Selection(ILiveEventSource[] Sources, long Version,

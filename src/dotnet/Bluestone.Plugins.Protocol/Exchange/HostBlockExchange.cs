@@ -286,6 +286,13 @@ public sealed class HostBlockExchange : IDisposable
     /// its late result is discarded by block-index check and never delivered for another block.
     /// </summary>
     public ExchangeStatus TryCollect(long blockIndex, TimeSpan maxWait, Span<float> output, Span<PluginEvent> outputEvents, out BlockResult result)
+        => Collect(blockIndex, maxWait, output, outputEvents, out result, abandon: true);
+
+    /// <summary>Polls once without withdrawing submitted work; used for release blocks that must reach the worker.</summary>
+    public ExchangeStatus Poll(long blockIndex, Span<float> output, out BlockResult result)
+        => Collect(blockIndex, TimeSpan.Zero, output, [], out result, abandon: false);
+
+    private ExchangeStatus Collect(long blockIndex, TimeSpan maxWait, Span<float> output, Span<PluginEvent> outputEvents, out BlockResult result, bool abandon)
     {
         result = default;
         if (blockIndex < 0)
@@ -343,6 +350,11 @@ public sealed class HostBlockExchange : IDisposable
                 if (current == (int)SlotState.Done)
                 {
                     break;
+                }
+
+                if (!abandon)
+                {
+                    return ExchangeStatus.NotReady;
                 }
 
                 if (_faulted)

@@ -98,6 +98,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private readonly List<(PluginNode Node, LiveSourceSet.Retirement Fence)> _releaseFences = [];
     private (PluginNode? Node, LiveSourceSet.Retirement Fence) _finalRelease;
     private AudioEngine.RenderFence _routeReaders;
+    private PluginNode.Retirement? _retiredDestination;
 
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
     {
@@ -153,7 +154,9 @@ internal sealed class EngineRoute : ILiveEventSource
 
     private bool _released;
 
-    public bool ReleaseComplete { get; private set; }
+    private bool _releaseComplete;
+
+    public bool ReleaseComplete => Volatile.Read(ref _releaseComplete);
 
     public bool CanReclaim
     {
@@ -499,7 +502,8 @@ internal sealed class EngineRoute : ILiveEventSource
 
     public void CompleteRetirement()
     {
-        if (ReleaseComplete)
+        if (ReleaseComplete || !_routeReaders.IsComplete || !_finalRelease.Fence.IsComplete ||
+            _retiredDestination is { IsComplete: false } || WaitingForPredecessor())
         {
             return;
         }
@@ -510,7 +514,7 @@ internal sealed class EngineRoute : ILiveEventSource
             ReleaseExternal(new LiveBlock(start, start, _fixedFrames));
         }
 
-        ReleaseComplete = true;
+        Volatile.Write(ref _releaseComplete, true);
     }
 
     private bool WaitingForPredecessor()
@@ -581,7 +585,7 @@ internal sealed class EngineRoute : ILiveEventSource
 
     private int RenderBound(in AudioRenderContext context, Span<PluginEvent> events, PluginNode? node, int delay, PluginNode? source, int generation)
     {
-        if (Released)
+        if (Released || WaitingForPredecessor())
         {
             return 0;
         }
@@ -854,15 +858,16 @@ internal sealed class EngineRoute : ILiveEventSource
         return new GraphBinding(this, target, delay, source, generation, new GraphTap(this, generation));
     }
 
-    internal void RetireGraphBinding(PluginNode? target, LiveSourceSet.Retirement fence, AudioEngine.RenderFence readers)
+    internal void RetireGraphBinding(PluginNode? target, LiveSourceSet.Retirement fence, AudioEngine.RenderFence readers, PluginNode.Retirement? destination)
     {
         BeginRetirement();
         _finalRelease = (target, fence);
         _routeReaders = readers;
+        _retiredDestination = destination;
     }
 
     internal sealed class GraphBinding(EngineRoute route, PluginNode? target, int delay, PluginNode? source, int generation, IPluginEventListener listener)
-        : ILiveEventSource
+        : ILiveEventSource, LiveSourceSet.IReleaseProgress
     {
         public EngineRoute Route => route;
         public PluginNode? Target => target;
@@ -870,6 +875,7 @@ internal sealed class EngineRoute : ILiveEventSource
         public int Delay => delay;
         public int Generation => generation;
         public IPluginEventListener Listener => listener;
+        public bool ReleasePending => route._releaseOwed;
 
         public int Render(in AudioRenderContext context, Span<PluginEvent> events) =>
             route.RenderBound(context, events, target, delay, source, generation);

@@ -18,9 +18,12 @@ public sealed class AudioGraph
     private readonly float[] _delayed;
     private readonly float[] _metered;
     private IReadOnlyDictionary<PluginNode, PluginNode.Routing>? _routing;
+    private IReadOnlyDictionary<PluginNode, PluginNode.Retirement>? _releaseBarriers;
 
     // Engine graphs pin one routing snapshot for the whole block, including nodes shared with a successor graph.
     internal void SetRouting(IReadOnlyDictionary<PluginNode, PluginNode.Routing> routing) => Volatile.Write(ref _routing, routing);
+
+    internal void SetReleaseBarriers(IReadOnlyDictionary<PluginNode, PluginNode.Retirement> barriers) => _releaseBarriers = barriers;
 
     internal AudioGraph(
         int blockFrames,
@@ -202,7 +205,11 @@ public sealed class AudioGraph
                     ((GainNode)entry.Node).Gain = gain;
                 }
 
-                if (entry.Node is PluginNode plugin && (routing is not null || entry.Plugin is not null))
+                if (entry.Node is PluginNode blocked && _releaseBarriers?.GetValueOrDefault(blocked) is { IsComplete: false })
+                {
+                    rendered.Clear();
+                }
+                else if (entry.Node is PluginNode plugin && (routing is not null || entry.Plugin is not null))
                 {
                     plugin.Render(context, input, sidechain, rendered, entry.Plugin, routing?.GetValueOrDefault(plugin));
                 }

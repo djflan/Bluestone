@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Bluestone.Audio.Devices;
+using Bluestone.Audio.Plugins;
 using Bluestone.Plugins;
 
 namespace Bluestone.Audio;
@@ -13,6 +14,94 @@ namespace Bluestone.Audio;
 /// </summary>
 public sealed class AudioEngine : IAudioRenderer, IDisposable
 {
+    internal PluginReleaseQueue? PluginReleases { get; init; }
+
+    // AudioHost is the sole producer. The device callback is the sole consumer while the stream runs.
+    // A close joins the callback before transferring that role; a callback advances only one release step.
+    internal sealed class PluginReleaseQueue
+    {
+        private Entry _head = new(null, default);
+        private Entry _tail;
+        private Entry? _waiting;
+        private Entry? _lastWaiting;
+
+        public PluginReleaseQueue() => _tail = _head;
+
+        public void Add(PluginNode.Retirement job, RenderFence readers)
+        {
+            var next = new Entry(job, readers);
+            Volatile.Write(ref _tail.Next, next);
+            _tail = next;
+        }
+
+        public void Advance()
+        {
+            if (Volatile.Read(ref _head.Next) is { } incoming)
+            {
+                _head = incoming;
+                AppendWaiting(incoming);
+            }
+
+            if (_waiting is not { } next)
+            {
+                return;
+            }
+
+            _waiting = next.WaitingNext;
+            if (_waiting is null)
+            {
+                _lastWaiting = null;
+            }
+
+            next.WaitingNext = null;
+            var release = next.Job!;
+            if (next.Readers.IsComplete)
+            {
+                CollectBudget.Begin(Stopwatch.GetTimestamp());
+                try
+                {
+                    release.Advance();
+                }
+                finally
+                {
+                    CollectBudget.End();
+                }
+            }
+
+            if (release.IsComplete)
+            {
+                next.Job = null;
+                next.Readers = default;
+            }
+            else
+            {
+                AppendWaiting(next);
+            }
+        }
+
+        private void AppendWaiting(Entry entry)
+        {
+            if (_lastWaiting is { } tail)
+            {
+                tail.WaitingNext = entry;
+            }
+            else
+            {
+                _waiting = entry;
+            }
+
+            _lastWaiting = entry;
+        }
+
+        private sealed class Entry(PluginNode.Retirement? job, RenderFence readers)
+        {
+            public PluginNode.Retirement? Job = job;
+            public RenderFence Readers = readers;
+            public Entry? Next;
+            public Entry? WaitingNext;
+        }
+    }
+
     private readonly float[] _master;
     private readonly float[] _tone;
     private readonly AudioClickRenderer? _audioClick;
@@ -202,6 +291,7 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
 
     private void RenderBlock(AudioGraph graph, long heard)
     {
+        PluginReleases?.Advance();
         var context = Transport.Next(BlockFrames, SampleRate) with { HeardTimestamp = heard };
         var master = StereoBuffer.Of(_master, BlockFrames, BlockFrames);
         var share = Volatile.Read(ref _collectShare);

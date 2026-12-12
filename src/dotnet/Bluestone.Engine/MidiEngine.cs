@@ -348,12 +348,13 @@ internal sealed class MidiEngine : IDisposable
     internal enum RoutingCommit { Published, Busy, Stale }
 
     internal Func<RoutingCommit> PrepareInstruments(AudioEngine? engine, AudioGraph? graph,
-        IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> instruments, Action publish)
+        IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> instruments, Action publish,
+        IReadOnlyDictionary<Guid, PluginNode.Retirement>? releases = null)
     {
         var basis = Volatile.Read(ref _routeTable);
         var version = Volatile.Read(ref _bindingVersion);
         var prior = Volatile.Read(ref _graphRouting);
-        var next = GraphRouting.Prepare(engine, graph, instruments, basis, prior, version + 1);
+        var next = GraphRouting.Prepare(engine, graph, instruments, basis, prior, version + 1, releases);
         return () =>
         {
             if (!_routes.TryEnter())
@@ -909,7 +910,8 @@ internal sealed class MidiEngine : IDisposable
             var fence = target is not null && next.Nodes.TryGetValue(target, out var selection)
                 ? new LiveSourceSet.Retirement(selection.Tracker, selection.Sources.Version)
                 : default;
-            previous.RetireGraphBinding(target, fence, active.Engine?.RetireReaders() ?? default);
+            var oldDestination = previous.Instrument is { } device ? active.Releases?.GetValueOrDefault(device) : null;
+            previous.RetireGraphBinding(target, fence, active.Engine?.RetireReaders() ?? default, oldDestination);
         }
     }
 
@@ -918,12 +920,14 @@ internal sealed class MidiEngine : IDisposable
         AudioGraph? Graph,
         IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> Instruments,
         Dictionary<int, EngineRoute.GraphBinding> Routes,
-        Dictionary<PluginNode, PluginNode.Routing> Nodes)
+        Dictionary<PluginNode, PluginNode.Routing> Nodes,
+        IReadOnlyDictionary<Guid, PluginNode.Retirement>? Releases)
     {
-        public GraphRouting With(RouteTable routes, long version) => Prepare(Engine, Graph, Instruments, routes, this, version);
+        public GraphRouting With(RouteTable routes, long version) => Prepare(Engine, Graph, Instruments, routes, this, version, Releases);
 
         public static GraphRouting Prepare(AudioEngine? engine, AudioGraph? graph,
-            IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> instruments, RouteTable routes, GraphRouting? prior, long version)
+            IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> instruments, RouteTable routes, GraphRouting? prior, long version,
+            IReadOnlyDictionary<Guid, PluginNode.Retirement>? releases)
         {
             var byRoute = new Dictionary<int, EngineRoute.GraphBinding>(routes.ById.Count);
             var sources = new Dictionary<PluginNode, List<EngineRoute.GraphBinding>>();
@@ -968,7 +972,7 @@ internal sealed class MidiEngine : IDisposable
                     new PluginEventOutput.Selection(taps is null ? [] : [.. taps], taps is null ? [] : [.. taps])));
             }
 
-            return new(engine, graph, instruments, byRoute, nodes);
+            return new(engine, graph, instruments, byRoute, nodes, releases);
         }
     }
 
