@@ -764,7 +764,7 @@ internal sealed class AudioHost : IDisposable
         }
 
         var release = PrepareReleases(instruments, engine.BlockFrames);
-        realized.Graph.SetReleaseBarriers(instruments.Where(p => release.Pending.ContainsKey(p.Key))
+        realized.Graph.PrepareReleaseBarriers(instruments.Where(p => release.Pending.ContainsKey(p.Key))
             .ToDictionary(p => p.Value.Item1, p => release.Pending[p.Key]));
         engine.PreparePublication(realized.Graph);
         var committed = false;

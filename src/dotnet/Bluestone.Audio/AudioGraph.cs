@@ -18,12 +18,26 @@ public sealed class AudioGraph
     private readonly float[] _delayed;
     private readonly float[] _metered;
     private IReadOnlyDictionary<PluginNode, PluginNode.Routing>? _routing;
-    private IReadOnlyDictionary<PluginNode, PluginNode.Retirement>? _releaseBarriers;
 
     // Engine graphs pin one routing snapshot for the whole block, including nodes shared with a successor graph.
     internal void SetRouting(IReadOnlyDictionary<PluginNode, PluginNode.Routing> routing) => Volatile.Write(ref _routing, routing);
 
-    internal void SetReleaseBarriers(IReadOnlyDictionary<PluginNode, PluginNode.Retirement> barriers) => _releaseBarriers = barriers;
+    // Prepare before publication. Entries belong to this graph even when their plugin nodes are shared.
+    internal void PrepareReleaseBarriers(IReadOnlyDictionary<PluginNode, PluginNode.Retirement> barriers)
+    {
+        if (barriers.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var entry in _nodes)
+        {
+            if (entry.Node is PluginNode plugin && barriers.TryGetValue(plugin, out var barrier))
+            {
+                entry.ReleaseBarrier = barrier;
+            }
+        }
+    }
 
     internal AudioGraph(
         int blockFrames,
@@ -205,7 +219,7 @@ public sealed class AudioGraph
                     ((GainNode)entry.Node).Gain = gain;
                 }
 
-                if (entry.Node is PluginNode blocked && _releaseBarriers?.GetValueOrDefault(blocked) is { IsComplete: false })
+                if (entry.ReleaseBarrier is { IsComplete: false })
                 {
                     rendered.Clear();
                 }
@@ -333,7 +347,10 @@ public sealed class AudioGraph
         int DelayToMaster,
         PluginNode.BlockConfiguration? Plugin,
         float? Gain,
-        AudioClipEnvelope[]? ClipEnvelopes);
+        AudioClipEnvelope[]? ClipEnvelopes)
+    {
+        public PluginNode.Retirement? ReleaseBarrier { get; set; }
+    }
 
     internal sealed record StripEntry(
         MixerStripState State,
