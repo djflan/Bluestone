@@ -286,13 +286,6 @@ public sealed class HostBlockExchange : IDisposable
     /// its late result is discarded by block-index check and never delivered for another block.
     /// </summary>
     public ExchangeStatus TryCollect(long blockIndex, TimeSpan maxWait, Span<float> output, Span<PluginEvent> outputEvents, out BlockResult result)
-        => Collect(blockIndex, maxWait, output, outputEvents, out result, abandon: true);
-
-    /// <summary>Polls once without withdrawing submitted work; used for release blocks that must reach the worker.</summary>
-    public ExchangeStatus Poll(long blockIndex, Span<float> output, out BlockResult result)
-        => Collect(blockIndex, TimeSpan.Zero, output, [], out result, abandon: false);
-
-    private ExchangeStatus Collect(long blockIndex, TimeSpan maxWait, Span<float> output, Span<PluginEvent> outputEvents, out BlockResult result, bool abandon)
     {
         result = default;
         if (blockIndex < 0)
@@ -352,11 +345,6 @@ public sealed class HostBlockExchange : IDisposable
                     break;
                 }
 
-                if (!abandon)
-                {
-                    return ExchangeStatus.NotReady;
-                }
-
                 if (_faulted)
                 {
                     return ExchangeStatus.Faulted;
@@ -414,6 +402,91 @@ public sealed class HostBlockExchange : IDisposable
             }
 
             result = new BlockResult(blockIndex, frames, status, delivered, dropped);
+            Volatile.Write(ref state, (int)SlotState.Free);
+            return ExchangeStatus.Ok;
+        }
+        finally
+        {
+            Exit();
+        }
+    }
+
+    /// <summary>Polls once without withdrawing submitted work; used for release blocks that must reach the worker.</summary>
+    public ExchangeStatus Poll(long blockIndex, Span<float> output, out BlockResult result)
+    {
+        result = default;
+        if (blockIndex < 0)
+        {
+            return ExchangeStatus.Rejected;
+        }
+
+        if (!TryEnter())
+        {
+            return ExchangeStatus.Faulted;
+        }
+
+        try
+        {
+            if (_faulted)
+            {
+                return ExchangeStatus.Faulted;
+            }
+
+            if (!GenerationMatches())
+            {
+                _faulted = true;
+                return ExchangeStatus.Stale;
+            }
+
+            if (MarkedEnded())
+            {
+                _faulted = true;
+                return ExchangeStatus.Faulted;
+            }
+
+            var slotOffset = _layout.SlotOffset(SlotOf(blockIndex));
+            ref var state = ref _region.Int32At(slotOffset + ExchangeLayout.SlotStateOffset);
+            var current = Volatile.Read(ref state);
+            if (current == (int)SlotState.Free)
+            {
+                return ExchangeStatus.NotSubmitted;
+            }
+
+            if (Volatile.Read(ref _region.Int64At(slotOffset + ExchangeLayout.SlotBlockIndexOffset)) != blockIndex)
+            {
+                if (current == (int)SlotState.Done)
+                {
+                    Interlocked.Increment(ref _lateResultsDiscarded);
+                    Volatile.Write(ref state, (int)SlotState.Free);
+                }
+
+                return ExchangeStatus.NotSubmitted;
+            }
+
+            if (current != (int)SlotState.Done)
+            {
+                return ExchangeStatus.NotReady;
+            }
+
+            // A release block only needs acknowledgement; none of its output events are delivered.
+            var slot = _region.Bytes(slotOffset, (int)_layout.SlotStride);
+            var options = _layout.Options;
+            var frames = BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotFramesOffset..]);
+            var status = (BlockStatus)BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotStatusOffset..]);
+            if (frames < 1 || frames > options.MaxFrames || output.Length < options.OutputChannels * frames || status is < BlockStatus.None or > BlockStatus.DeadlineMissed)
+            {
+                Volatile.Write(ref state, (int)SlotState.Free);
+                return ExchangeStatus.Rejected;
+            }
+
+            for (var c = 0; c < options.OutputChannels; c++)
+            {
+                Floats(slot, _layout.OutputAudioOffset + ((long)c * options.MaxFrames * sizeof(float)), frames).CopyTo(output.Slice(c * frames, frames));
+            }
+
+            var declared = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotOutputEventCountOffset..]), 0, options.EventCapacity);
+            var dropped = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotOutputDroppedOffset..]));
+            result = new BlockResult(blockIndex, frames, status, 0, dropped + declared);
             Volatile.Write(ref state, (int)SlotState.Free);
             return ExchangeStatus.Ok;
         }
