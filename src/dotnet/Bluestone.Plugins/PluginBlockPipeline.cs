@@ -29,6 +29,7 @@ public sealed class PluginBlockPipeline
     private int _requestedDepth;
     private long _lastCollected = -1;
     private long _nextBlock;
+    private long _firstBindingBlock;
     private int _pendingCount;
     private long _parameterChangesDropped;
 
@@ -79,6 +80,15 @@ public sealed class PluginBlockPipeline
     /// <summary>Parameter changes dropped because the per-block queue was full.</summary>
     public long ParameterChangesDropped => Interlocked.Read(ref _parameterChangesDropped);
 
+    internal void BeginBinding()
+    {
+        _firstBindingBlock = _nextBlock;
+        _lastCollected = _nextBlock - 1;
+        _pendingCount = 0;
+    }
+
+    internal long NextRetirementBlock() => _nextBlock++;
+
     /// <summary>
     /// Submits this block to <paramref name="exchange"/> and collects the one the pipeline delivers now. With no exchange
     /// (the worker is not running) the output follows the failure policy. Arguments must already be checked.
@@ -91,7 +101,8 @@ public sealed class PluginBlockPipeline
         ReadOnlySpan<PluginEvent> inputEvents,
         Span<PluginEvent> outputEvents,
         in TransportState transport,
-        ReadOnlySpan<float> sidechain = default)
+        ReadOnlySpan<float> sidechain = default,
+        long exchangeBlockOffset = 0)
     {
         var block = _nextBlock++;
         _depth = Volatile.Read(ref _requestedDepth);
@@ -104,10 +115,10 @@ public sealed class PluginBlockPipeline
         if (exchange is null)
         {
             _pendingCount = 0;
-            return Fail(ProcessOutcome.Unavailable, audio, collectIndex, frames);
+            return Fail(ProcessOutcome.Unavailable, audio, collectIndex >= _firstBindingBlock ? collectIndex : -1, frames);
         }
 
-        var submitted = exchange.TrySubmit(block, frames, transport, input, inputEvents, _pendingChanges.AsSpan(0, _pendingCount), sidechain);
+        var submitted = exchange.TrySubmit(exchangeBlockOffset + block, frames, transport, input, inputEvents, _pendingChanges.AsSpan(0, _pendingCount), sidechain);
         if (submitted != ExchangeStatus.Busy)
         {
             // Busy keeps the changes for the next block; anything else consumed or invalidated them.
@@ -124,7 +135,7 @@ public sealed class PluginBlockPipeline
         _lastCollected = collectIndex;
         // A thread with a deadline (a device callback) bounds every collect by it; a render-ahead thread may extend them.
         var wait = BoundedByCallback ? CollectWait : CollectBudget.Extend(CollectWait);
-        var collected = exchange.TryCollect(collectIndex, CollectBudget.Bound(wait), audio, outputEvents, out var result);
+        var collected = exchange.TryCollect(exchangeBlockOffset + collectIndex, CollectBudget.Bound(wait), audio, outputEvents, out var result);
         if (collected == ExchangeStatus.Ok && result.Frames == frames && result.Status is BlockStatus.Ok or BlockStatus.DeadlineMissed)
         {
             return new BlockOutcome(ProcessOutcome.Processed, result.OutputEventCount, false);

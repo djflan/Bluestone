@@ -4,96 +4,171 @@ using Bluestone.Plugins.Protocol;
 
 namespace Bluestone.Engine;
 
-/// <summary>
-/// The engine's handle on every plugin instance it drives (ADR 0044): one <see cref="AttachedPluginInstance"/> per
-/// device, shared by the audio graph (instruments and effects) and live routes (MIDI effects), so one exchange is never
-/// driven through two handles. An instance is kept while its shape stays the same, so a node keeps its note tracking
-/// across graphs, and released when neither the graph nor a route uses it. Thread-safe.
-/// </summary>
-internal sealed class PluginRegistry : IDisposable
+/// <summary>One driver per mapped exchange. Candidates, published owners and retiring readers each pin their instance.</summary>
+internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>? beforeAttach = null, Action? beforeReclaim = null,
+    LeaseTiming? leaseTiming = null) : IDisposable
 {
-    private readonly bool _restarted;
     private readonly Lock _gate = new();
-    private readonly Dictionary<Guid, Entry> _plugins = [];
-    private HashSet<Guid> _graph = [];
-    private HashSet<Guid> _routes = [];
+    private readonly Dictionary<string, Entry> _exchanges = new(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly List<Entry> _entries = [];
+    private readonly Queue<Entry> _retired = [];
+    private long _retiredMisses;
 
-    /// <param name="restarted">Started after a crash: each instance sweeps its plugin's notes before its first block.</param>
-    public PluginRegistry(bool restarted) => _restarted = restarted;
+    // The graph uses the default owner; a route's id and instrument identify its release/execution order.
+    internal readonly record struct Driver(int? Route, Guid? Instrument);
 
-    /// <summary>
-    /// The instance for <paramref name="key"/>, attached to the exchange <paramref name="link"/> names and set to its
-    /// depth and latency. A plugin it cannot reach is silent (its failure policy), and <paramref name="problems"/> says so.
-    /// </summary>
-    public AttachedPluginInstance Attach(Guid key, string name, DescribedPluginLink link, ICollection<string> problems)
+    public Lease Acquire(Guid device, Driver driver, string name, DescribedPluginLink link, ICollection<string> problems)
     {
-        ArgumentNullException.ThrowIfNull(link);
-        ArgumentNullException.ThrowIfNull(problems);
-        lock (_gate)
+        var plane = link.DataPlane;
+        var path = plane is null ? null : Path.GetFullPath(plane.Path);
+        Entry entry;
+        while (true)
         {
-            if (!_plugins.TryGetValue(key, out var entry) || entry.Instance.Shape != link.Shape || entry.Instance.CollectWait != link.CollectWait
-                || entry.Instance.BypassOnFailure != link.BypassOnFailure)
+            Task? disposing;
+            lock (_gate)
             {
-                entry?.Instance.Dispose();
-                var created = new AttachedPluginInstance(link.Shape, Math.Clamp(link.PipelineDepth, 1, link.Shape.SlotCount), link.CollectWait, link.BypassOnFailure);
-                if (_restarted)
+                if (path is null || !_exchanges.TryGetValue(path, out var current))
                 {
-                    created.SweepBeforeNextBlock();
+                    entry = new Entry(device, driver, name, link, path);
+                    if (path is not null)
+                    {
+                        _exchanges.Add(path, entry);
+                    }
+
+                    break;
                 }
 
-                entry = new Entry(created, name);
-                _plugins[key] = entry;
+                if (current.Disposing)
+                {
+                    disposing = current.Disposed.Task;
+                }
+                else
+                {
+                    if (current.Device != device || current.Driver != driver || current.Link.DataPlane!.Generation != plane!.Generation
+                        || current.Link.Shape != link.Shape || current.Link.CollectWait != link.CollectWait || current.Link.BypassOnFailure != link.BypassOnFailure)
+                    {
+                        throw new InvalidOperationException($"{name}: its plugin exchange is still owned by an incompatible binding.");
+                    }
+
+                    if (current.Instance is null)
+                    {
+                        throw new InvalidOperationException($"{name}: its plugin exchange is being prepared.");
+                    }
+
+                    current.References++;
+                    return new Lease(this, current, link);
+                }
             }
 
-            entry.Name = name;
-            var instance = entry.Instance;
-            instance.PluginLatencyFrames = Math.Max(0, link.LatencyFrames - ((link.PipelineDepth - 1) * link.Shape.MaxFrames));
-            instance.RequestPipelineDepth(link.PipelineDepth);
+            disposing.GetAwaiter().GetResult();
+        }
+
+        AttachedPluginInstance? instance = null;
+        try
+        {
+            instance = new AttachedPluginInstance(link.Shape, Math.Clamp(link.PipelineDepth, 1, link.Shape.SlotCount), link.CollectWait, link.BypassOnFailure)
+            {
+                PluginLatencyFrames = IntrinsicLatency(link),
+            };
+            if (restarted)
+            {
+                instance.SweepBeforeNextBlock();
+            }
+
             try
             {
-                instance.Attach(link.DataPlane);
+                if (plane is not null)
+                {
+                    beforeAttach?.Invoke(link);
+                    instance.Attach(plane with { Path = path! });
+                }
             }
             catch (Exception ex) when (ex is ProtocolException or IOException or UnauthorizedAccessException)
             {
-                instance.Attach(null);
-                problems.Add($"{name}: the engine could not reach its plugin ({ex.Message}), so it is silent.");
+                problems.Add($"{name}: the engine could not reach its plugin ({ex.Message}).");
+                // This lease owns a missing processor, not the file. A later candidate can retry the attach.
+                lock (_gate)
+                {
+                    _exchanges.Remove(path!);
+                    entry.Path = null;
+                }
             }
 
-            return instance;
-        }
-    }
+            lock (_gate)
+            {
+                entry.Instance = instance;
+                _entries.Add(entry);
+            }
 
-    /// <summary>The devices the graph (or the live routes) use now; instances neither uses are released.</summary>
-    public void Use(bool graph, IEnumerable<Guid> keys)
-    {
-        lock (_gate)
+            return new Lease(this, entry, link);
+        }
+        catch
         {
-            if (graph)
+            instance?.Dispose();
+            lock (_gate)
             {
-                _graph = [.. keys];
-            }
-            else
-            {
-                _routes = [.. keys];
+                if (entry.Path is { } reserved)
+                {
+                    _exchanges.Remove(reserved);
+                }
             }
 
-            foreach (var gone in _plugins.Keys.Where(k => !_graph.Contains(k) && !_routes.Contains(k)).ToList())
-            {
-                _plugins.Remove(gone, out var entry);
-                entry!.Instance.Dispose();
-            }
+            throw;
         }
     }
 
-    /// <summary>Instances that fell back from depth 1 since the last call, by name.</summary>
+    /// <summary>Disposes retired mappings off the executors, retaining the reservation until disposal completes.</summary>
+    public void Reclaim() => Reclaim(int.MaxValue);
+
+    public void Reclaim(int budget)
+    {
+        for (var i = 0; i < budget; i++)
+        {
+            Entry entry;
+            lock (_gate)
+            {
+                if (!_retired.TryDequeue(out entry!))
+                {
+                    return;
+                }
+
+                entry.Queued = false;
+                if (entry.References > 0)
+                {
+                    continue;
+                }
+
+                entry.Disposing = true;
+            }
+
+            beforeReclaim?.Invoke();
+            var detach = entry.Path is null ? 0 : leaseTiming.Start();
+            entry.Instance!.Dispose();
+            var detached = detach == 0 ? 0 : leaseTiming.Start();
+            lock (_gate)
+            {
+                if (entry.Path is { } path)
+                {
+                    _exchanges.Remove(path);
+                }
+
+                _retiredMisses += entry.Instance.LiveDeadlineMisses;
+                _entries.Remove(entry);
+            }
+
+            entry.Disposed.SetResult();
+            leaseTiming.Record(LeasePhase.MappedDetach, detach, detached, entry.Driver.Route ?? -1, 1);
+        }
+    }
+
     public List<string> TakeFallbacks()
     {
         var names = new List<string>();
         lock (_gate)
         {
-            foreach (var entry in _plugins.Values)
+            foreach (var entry in _entries)
             {
-                var fallbacks = entry.Instance.Fallbacks;
+                var fallbacks = entry.Instance!.Fallbacks;
                 if (fallbacks != entry.FallbacksSeen)
                 {
                     entry.FallbacksSeen = fallbacks;
@@ -105,17 +180,16 @@ internal sealed class PluginRegistry : IDisposable
         return names;
     }
 
-    /// <summary>Blocks of every instance that missed their depth-1 deadline. Any thread.</summary>
     public long DeadlineMisses
     {
         get
         {
             lock (_gate)
             {
-                var misses = 0L;
-                foreach (var entry in _plugins.Values)
+                var misses = _retiredMisses;
+                foreach (var entry in _entries)
                 {
-                    misses += entry.Instance.LiveDeadlineMisses;
+                    misses += entry.Instance!.LiveDeadlineMisses;
                 }
 
                 return misses;
@@ -123,25 +197,96 @@ internal sealed class PluginRegistry : IDisposable
         }
     }
 
+    // Shutdown only, after publishers and executors have stopped.
     public void Dispose()
     {
         lock (_gate)
         {
-            foreach (var entry in _plugins.Values)
+            foreach (var entry in _entries)
             {
-                entry.Instance.Dispose();
+                if (entry.References > 0)
+                {
+                    entry.References = 0;
+                    Enqueue(entry);
+                }
             }
+        }
 
-            _plugins.Clear();
+        Reclaim();
+    }
+
+    private void Release(Entry entry)
+    {
+        lock (_gate)
+        {
+            if (entry.References > 0 && --entry.References == 0)
+            {
+                Enqueue(entry);
+            }
         }
     }
 
-    private sealed class Entry(AttachedPluginInstance instance, string name)
+    private Lease Retain(Entry entry, DescribedPluginLink link)
     {
-        public AttachedPluginInstance Instance { get; } = instance;
+        lock (_gate)
+        {
+            entry.References++;
+        }
 
-        public string Name { get; set; } = name;
+        return new Lease(this, entry, link);
+    }
 
+    private void Enqueue(Entry entry)
+    {
+        if (!entry.Queued)
+        {
+            entry.Queued = true;
+            _retired.Enqueue(entry);
+        }
+    }
+
+    private static int IntrinsicLatency(DescribedPluginLink link) =>
+        Math.Max(0, link.LatencyFrames - ((link.PipelineDepth - 1) * link.Shape.MaxFrames));
+
+    internal sealed class Entry(Guid device, Driver driver, string name, DescribedPluginLink link, string? path)
+    {
+        public Guid Device { get; } = device;
+        public Driver Driver { get; } = driver;
+        public string Name { get; } = name;
+        public DescribedPluginLink Link { get; } = link;
+        public string? Path { get; set; } = path;
+        public AttachedPluginInstance? Instance { get; set; }
+        public int References { get; set; } = 1;
         public int FallbacksSeen { get; set; }
+        public bool Queued { get; set; }
+        public bool Disposing { get; set; }
+        public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    internal sealed class Lease(PluginRegistry registry, Entry entry, DescribedPluginLink link) : IDisposable
+    {
+        private PluginRegistry? _registry = registry;
+
+        public AttachedPluginInstance Instance => entry.Instance!;
+
+        public int PreparedLatency
+        {
+            get
+            {
+                var depth = link.PipelineDepth == 1 && Instance.FellBack ? Instance.PipelineDepth : Math.Clamp(link.PipelineDepth, 1, link.Shape.SlotCount);
+                return PipelineLatency.ReportedLatencyFrames(IntrinsicLatency(link), depth, link.Shape.MaxFrames);
+            }
+        }
+
+        // The current graph keeps its lease throughout preparation; control-side only.
+        public Lease Retain() => (_registry ?? throw new ObjectDisposedException(nameof(Lease))).Retain(entry, link);
+
+        public void Activate()
+        {
+            Instance.PluginLatencyFrames = IntrinsicLatency(link);
+            Instance.RequestPipelineDepth(link.PipelineDepth);
+        }
+
+        public void Dispose() => Interlocked.Exchange(ref _registry, null)?.Release(entry);
     }
 }

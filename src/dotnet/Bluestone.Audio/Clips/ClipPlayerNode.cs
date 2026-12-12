@@ -9,6 +9,7 @@ public sealed class ClipPlayerNode : AudioNode, IStreamedSource, IDisposable
 {
     private readonly ClipSource[] _sources;
     private readonly Lock _gate = new();
+    private AudioClipEnvelope[]? _activeEnvelopes;
     private bool _closed;
     private long _readFailures;
 
@@ -75,10 +76,29 @@ public sealed class ClipPlayerNode : AudioNode, IStreamedSource, IDisposable
     }
 
     public override void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer output)
+        => Render(context, output, null);
+
+    internal AudioClipEnvelope[] PrepareEnvelopes(IEnumerable<AudioClipRegion> regions)
+    {
+        var list = regions.ToList();
+        return [.. _sources.Select(s => list.Find(s.Region.SameStream)?.Envelope ?? s.Region.Envelope)];
+    }
+
+    internal void Render(in AudioRenderContext context, StereoBuffer output, AudioClipEnvelope[]? envelopes)
     {
         if (!context.Playing)
         {
             return;
+        }
+
+        if (envelopes is not null && !ReferenceEquals(_activeEnvelopes, envelopes))
+        {
+            for (var i = 0; i < _sources.Length; i++)
+            {
+                _sources[i].Envelope = envelopes[i];
+            }
+
+            _activeEnvelopes = envelopes;
         }
 
         foreach (var source in _sources)

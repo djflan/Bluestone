@@ -238,6 +238,9 @@ known gaps, but it is not priority order. Use the [Release 1.0 plan](https://git
 The [platform support policy](platform-support.md) is authoritative for Tier 2 Linux commitments and its linked
 follow-ups.
 
+- **Panic:** a queued immediate MIDI note-on can be sent after the Panic sweep. The shared playback queue ordering
+  is tracked in [#222](https://github.com/djflan/Bluestone/issues/222), separately from engine plugin lease retirement.
+
 1. **Audio engine:** importing audio files as clips (today they come only from project files), audio input and recording, compressed formats (FLAC, MP3, Ogg), send and fader automation,
    real-device timing and recovery verification on Windows.
    The Windows reference-plugin pipeline has missed the zero-miss target at 64 frames even without app pressure, and

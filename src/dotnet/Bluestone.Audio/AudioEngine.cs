@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Bluestone.Audio.Devices;
+using Bluestone.Audio.Plugins;
 using Bluestone.Plugins;
 
 namespace Bluestone.Audio;
@@ -13,6 +14,94 @@ namespace Bluestone.Audio;
 /// </summary>
 public sealed class AudioEngine : IAudioRenderer, IDisposable
 {
+    internal PluginReleaseQueue? PluginReleases { get; init; }
+
+    // AudioHost is the sole producer. The device callback is the sole consumer while the stream runs.
+    // A close joins the callback before transferring that role; a callback advances only one release step.
+    internal sealed class PluginReleaseQueue
+    {
+        private Entry _head = new(null, default);
+        private Entry _tail;
+        private Entry? _waiting;
+        private Entry? _lastWaiting;
+
+        public PluginReleaseQueue() => _tail = _head;
+
+        public void Add(PluginNode.Retirement job, RenderFence readers)
+        {
+            var next = new Entry(job, readers);
+            Volatile.Write(ref _tail.Next, next);
+            _tail = next;
+        }
+
+        public void Advance()
+        {
+            if (Volatile.Read(ref _head.Next) is { } incoming)
+            {
+                _head = incoming;
+                AppendWaiting(incoming);
+            }
+
+            if (_waiting is not { } next)
+            {
+                return;
+            }
+
+            _waiting = next.WaitingNext;
+            if (_waiting is null)
+            {
+                _lastWaiting = null;
+            }
+
+            next.WaitingNext = null;
+            var release = next.Job!;
+            if (next.Readers.IsComplete)
+            {
+                CollectBudget.Begin(Stopwatch.GetTimestamp());
+                try
+                {
+                    release.Advance();
+                }
+                finally
+                {
+                    CollectBudget.End();
+                }
+            }
+
+            if (release.IsComplete)
+            {
+                next.Job = null;
+                next.Readers = default;
+            }
+            else
+            {
+                AppendWaiting(next);
+            }
+        }
+
+        private void AppendWaiting(Entry entry)
+        {
+            if (_lastWaiting is { } tail)
+            {
+                tail.WaitingNext = entry;
+            }
+            else
+            {
+                _waiting = entry;
+            }
+
+            _lastWaiting = entry;
+        }
+
+        private sealed class Entry(PluginNode.Retirement? job, RenderFence readers)
+        {
+            public PluginNode.Retirement? Job = job;
+            public RenderFence Readers = readers;
+            public Entry? Next;
+            public Entry? WaitingNext;
+        }
+    }
+
     private readonly float[] _master;
     private readonly float[] _tone;
     private readonly AudioClickRenderer? _audioClick;
@@ -20,6 +109,9 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
     private readonly DiskStreamer? _streamer;
     private readonly HashSet<IStreamedSource> _serviced = [];
     private AudioGraph _graph;
+    private readonly bool _trackRetirements;
+    private long _blocksStarted;
+    private long _blocksCompleted;
     private ToneNode? _testTone;
     private double _collectShare;
 
@@ -27,7 +119,8 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
     /// <param name="blockFrames">The largest block nodes see (plugin instances must accept this many frames).</param>
     /// <param name="streamFromDisk">Start the disk-streamer thread. Off for deterministic tests, which call <see cref="ServiceStreams"/>.</param>
     /// <param name="audioClick">The transport's lock-free metronome source, or null.</param>
-    public AudioEngine(int sampleRate, int blockFrames = 256, bool streamFromDisk = true, IAudioClickSource? audioClick = null)
+    /// <param name="trackRetirements">Track block completion for an external owner of retired graphs.</param>
+    public AudioEngine(int sampleRate, int blockFrames = 256, bool streamFromDisk = true, IAudioClickSource? audioClick = null, bool trackRetirements = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(sampleRate, 1000);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(blockFrames);
@@ -36,6 +129,7 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
         _master = new float[2 * blockFrames];
         _tone = new float[2 * blockFrames];
         _audioClick = audioClick is null ? null : new AudioClickRenderer(audioClick);
+        _trackRetirements = trackRetirements;
         _graph = AudioGraph.Silent(blockFrames);
         _graph.PrepareMeters(sampleRate);
         _streamer = streamFromDisk ? new DiskStreamer(this) : null;
@@ -76,6 +170,14 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
     /// </summary>
     public void Publish(AudioGraph graph)
     {
+        PreparePublication(graph);
+        CommitPublication(graph);
+        WakeDiskReader();
+    }
+
+    /// <summary>Prepares graph-independent render resources before a validated publication.</summary>
+    public void PreparePublication(AudioGraph graph)
+    {
         ArgumentNullException.ThrowIfNull(graph);
         if (graph.BlockFrames != BlockFrames)
         {
@@ -83,8 +185,30 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
         }
 
         graph.PrepareMeters(SampleRate);
-        Volatile.Write(ref _graph, graph);
-        _streamer?.Wake();
+    }
+
+    /// <summary>Publishes a prepared graph. A renderer already in a block keeps its old graph.</summary>
+    public void CommitPublication(AudioGraph graph) => Volatile.Write(ref _graph, graph);
+
+    /// <summary>Notifies the optional disk reader after publication, outside the publishing transaction.</summary>
+    public void WakeDiskReader() => _streamer?.Wake();
+
+    /// <summary>After publication, fences all renders that might have read its predecessor.</summary>
+    public RenderFence RetireReaders() =>
+        _trackRetirements ? new(this, Interlocked.Read(ref _blocksStarted)) : throw new InvalidOperationException("The engine is not tracking retired graph readers.");
+
+    public readonly struct RenderFence
+    {
+        private readonly AudioEngine _engine;
+        private readonly long _block;
+
+        internal RenderFence(AudioEngine engine, long block)
+        {
+            _engine = engine;
+            _block = block;
+        }
+
+        public bool IsComplete => _engine is null || Volatile.Read(ref _engine._blocksCompleted) >= _block;
     }
 
     /// <summary>Reads ahead for every disk source of the current graph, on the calling thread. For tests without the streamer thread.</summary>
@@ -138,9 +262,21 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
                 // This block's first frame is heard after what this callback has already filled. The graph's latency is
                 // rendered ahead of the transport, so what the master puts out is what the transport plays then.
                 var heard = block.HeardTimestamp + (done * Stopwatch.Frequency / SampleRate);
-                var graph = Volatile.Read(ref _graph);
-                Transport.BeginBlock(heard, SampleRate, graph.LatencyFrames);
-                RenderBlock(graph, heard);
+                var blockId = _trackRetirements ? Interlocked.Increment(ref _blocksStarted) : 0;
+                try
+                {
+                    var graph = Volatile.Read(ref _graph);
+                    Transport.BeginBlock(heard, SampleRate, graph.LatencyFrames);
+                    RenderBlock(graph, heard);
+                }
+                finally
+                {
+                    if (blockId != 0)
+                    {
+                        Volatile.Write(ref _blocksCompleted, blockId);
+                    }
+                }
+
                 _pending = BlockFrames;
             }
 
@@ -155,6 +291,7 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
 
     private void RenderBlock(AudioGraph graph, long heard)
     {
+        PluginReleases?.Advance();
         var context = Transport.Next(BlockFrames, SampleRate) with { HeardTimestamp = heard };
         var master = StereoBuffer.Of(_master, BlockFrames, BlockFrames);
         var share = Volatile.Read(ref _collectShare);

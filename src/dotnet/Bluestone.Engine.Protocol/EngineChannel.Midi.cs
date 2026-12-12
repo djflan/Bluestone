@@ -451,6 +451,7 @@ public sealed partial class EngineChannel
         writer.Int32(plugin.LatencyFrames);
         WriteOptional(ref writer, plugin.ExchangePath);
         writer.UInt32(plugin.Generation);
+        writer.Bool(plugin.BypassOnFailure);
     }
 
     // Shapes are checked again where the exchange is opened; here every number is kept within the protocol's limits.
@@ -469,7 +470,7 @@ public sealed partial class EngineChannel
         var wait = reader.NonNegative();
         var latency = reader.Int32In(0, int.MaxValue);
         var path = ReadOptionalName(ref reader);
-        return new PluginStageSpec(device, name, rate, maxFrames, inputs, outputs, slots, events, parameters, depth, wait, latency, path, reader.UInt32());
+        return new PluginStageSpec(device, name, rate, maxFrames, inputs, outputs, slots, events, parameters, depth, wait, latency, path, reader.UInt32(), reader.Bool());
     }
 
     private static string Name(ref Reader reader)

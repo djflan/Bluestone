@@ -8,6 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Bluestone.Engine" />
     <InternalsVisibleTo Include="Bluestone.Tests.Unit" />
     <InternalsVisibleTo Include="Bluestone.Tests.Integration" />
     <InternalsVisibleTo Include="Bluestone.Benchmarks" />

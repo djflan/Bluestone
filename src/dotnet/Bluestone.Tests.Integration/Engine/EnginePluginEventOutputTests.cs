@@ -175,7 +175,7 @@ public sealed class EnginePluginEventOutputTests
             await WaitUntilAsync(() => rig.Audio.IsRunning, Patience, "the engine to open the audio device");
             rig.Audio.Rebuild();
             var described = rig.Audio.DescribedGraph;
-            await WaitUntilAsync(() => rig.Audio.PlayingGraph >= described, Patience, $"the engine to play graph {described}");
+            await WaitUntilAsync(() => rig.Audio.PlayingGraph >= described || !rig.Audio.GraphProblems.IsEmpty, Patience, $"the engine to play graph {described}");
             Assert.Empty(rig.Audio.GraphProblems);
             rig.Controller.Live.Prepare(rig.Lead);
             Assert.True(rig.Controller.Live.RunnerOf(rig.Lead)!.IsRemote);

@@ -22,17 +22,21 @@ public sealed class HostBlockExchange : IDisposable
     private long _inputEventsDropped;
     private long _parameterChangesDropped;
 
-    private HostBlockExchange(string path, MappedRegion region, ExchangeLayout layout, uint generation)
+    private HostBlockExchange(string path, MappedRegion region, ExchangeLayout layout, uint generation, long firstUnusedBlockIndex)
     {
         Path = path;
         _region = region;
         _layout = layout;
         Generation = generation;
+        FirstUnusedBlockIndex = firstUnusedBlockIndex;
     }
 
     public string Path { get; }
 
     public uint Generation { get; }
+
+    /// <summary>The first index above all slots that can still complete when the previous driver has stopped submitting.</summary>
+    public long FirstUnusedBlockIndex { get; }
 
     public ExchangeOptions Options => _layout.Options;
 
@@ -72,8 +76,9 @@ public sealed class HostBlockExchange : IDisposable
     /// <summary>
     /// Maps an exchange file that a worker created. The header must match <paramref name="expectedGeneration"/> and
     /// <paramref name="expectedOptions"/> exactly; anything else throws <see cref="ProtocolException"/>.
+    /// With <paramref name="continueBlockIndices"/>, the caller is taking over from a stopped host driver.
     /// </summary>
-    public static HostBlockExchange Open(string path, uint expectedGeneration, ExchangeOptions expectedOptions)
+    public static HostBlockExchange Open(string path, uint expectedGeneration, ExchangeOptions expectedOptions, bool continueBlockIndices = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         var layout = new ExchangeLayout(expectedOptions);
@@ -95,7 +100,21 @@ public sealed class HostBlockExchange : IDisposable
             Require(Int(header, ExchangeLayout.EventRecordBytesOffset) == PluginEvent.RecordBytes, "event record size differs");
             Require(Int(header, ExchangeLayout.SlotStrideOffset) == layout.SlotStride, "slot stride differs");
             Require(region.Length >= layout.TotalBytes, "file is shorter than its layout");
-            return new HostBlockExchange(path, region, layout, generation);
+            var firstUnusedBlockIndex = 0L;
+            for (var i = 0; continueBlockIndices && i < expectedOptions.SlotCount; i++)
+            {
+                var slot = layout.SlotOffset(i);
+                // No other host may be submitting while a driver attaches. A worker can advance a slot to Done,
+                // but cannot change its index or turn a Free slot into work.
+                if (Volatile.Read(ref region.Int32At(slot + ExchangeLayout.SlotStateOffset)) != (int)SlotState.Free)
+                {
+                    var index = Volatile.Read(ref region.Int64At(slot + ExchangeLayout.SlotBlockIndexOffset));
+                    Require(index is >= 0 and < long.MaxValue, "block index outside its range");
+                    firstUnusedBlockIndex = Math.Max(firstUnusedBlockIndex, index + 1);
+                }
+            }
+
+            return new HostBlockExchange(path, region, layout, generation, firstUnusedBlockIndex);
         }
         catch
         {
@@ -383,6 +402,91 @@ public sealed class HostBlockExchange : IDisposable
             }
 
             result = new BlockResult(blockIndex, frames, status, delivered, dropped);
+            Volatile.Write(ref state, (int)SlotState.Free);
+            return ExchangeStatus.Ok;
+        }
+        finally
+        {
+            Exit();
+        }
+    }
+
+    /// <summary>Polls once without withdrawing submitted work; used for release blocks that must reach the worker.</summary>
+    public ExchangeStatus Poll(long blockIndex, Span<float> output, out BlockResult result)
+    {
+        result = default;
+        if (blockIndex < 0)
+        {
+            return ExchangeStatus.Rejected;
+        }
+
+        if (!TryEnter())
+        {
+            return ExchangeStatus.Faulted;
+        }
+
+        try
+        {
+            if (_faulted)
+            {
+                return ExchangeStatus.Faulted;
+            }
+
+            if (!GenerationMatches())
+            {
+                _faulted = true;
+                return ExchangeStatus.Stale;
+            }
+
+            if (MarkedEnded())
+            {
+                _faulted = true;
+                return ExchangeStatus.Faulted;
+            }
+
+            var slotOffset = _layout.SlotOffset(SlotOf(blockIndex));
+            ref var state = ref _region.Int32At(slotOffset + ExchangeLayout.SlotStateOffset);
+            var current = Volatile.Read(ref state);
+            if (current == (int)SlotState.Free)
+            {
+                return ExchangeStatus.NotSubmitted;
+            }
+
+            if (Volatile.Read(ref _region.Int64At(slotOffset + ExchangeLayout.SlotBlockIndexOffset)) != blockIndex)
+            {
+                if (current == (int)SlotState.Done)
+                {
+                    Interlocked.Increment(ref _lateResultsDiscarded);
+                    Volatile.Write(ref state, (int)SlotState.Free);
+                }
+
+                return ExchangeStatus.NotSubmitted;
+            }
+
+            if (current != (int)SlotState.Done)
+            {
+                return ExchangeStatus.NotReady;
+            }
+
+            // A release block only needs acknowledgement; none of its output events are delivered.
+            var slot = _region.Bytes(slotOffset, (int)_layout.SlotStride);
+            var options = _layout.Options;
+            var frames = BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotFramesOffset..]);
+            var status = (BlockStatus)BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotStatusOffset..]);
+            if (frames < 1 || frames > options.MaxFrames || output.Length < options.OutputChannels * frames || status is < BlockStatus.None or > BlockStatus.DeadlineMissed)
+            {
+                Volatile.Write(ref state, (int)SlotState.Free);
+                return ExchangeStatus.Rejected;
+            }
+
+            for (var c = 0; c < options.OutputChannels; c++)
+            {
+                Floats(slot, _layout.OutputAudioOffset + ((long)c * options.MaxFrames * sizeof(float)), frames).CopyTo(output.Slice(c * frames, frames));
+            }
+
+            var declared = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotOutputEventCountOffset..]), 0, options.EventCapacity);
+            var dropped = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(slot[ExchangeLayout.SlotOutputDroppedOffset..]));
+            result = new BlockResult(blockIndex, frames, status, 0, dropped + declared);
             Volatile.Write(ref state, (int)SlotState.Free);
             return ExchangeStatus.Ok;
         }
