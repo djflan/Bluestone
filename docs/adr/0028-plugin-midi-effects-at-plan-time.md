@@ -1,8 +1,19 @@
 # 0028. Plugin MIDI effects run in their worker when the plan is compiled
 
 - Status: Accepted; amends 0022 and 0025; amended by 0035 (live input) and
-  [0056](0056-plugin-event-output.md) (every event class; a failed MIDI effect goes silent)
+  [0056](0056-plugin-event-output.md) (every event class; a failed MIDI effect goes silent);
+  amended by 0057 for engine playback at P2e
 - Date: 2026-10-10
+
+## Scope amendment (accepted by ADR 0057, 2026-12-06)
+
+[ADR 0057](0057-single-engine-graph.md) reverses the separate plan-time `RenderEvents`
+pass for migrated engine playback at P2e. A plugin MIDI effect processes arrangement and live input together in
+one runtime instance in its worker. Arrangement clocks, automation and chase are source/control inputs; the host
+does not pair plugin output with historical input ticks/IDs or reconstruct the plugin's state on seek. Offline
+export runs the same graph with isolated instances, not a compilation pass over individual effects. Worker isolation,
+explicit bypass and [0056](0056-plugin-event-output.md)'s fail-silent handled-event semantics remain. The legacy
+render contract stays where the frozen in-process host still needs it until P3c. The original decision follows.
 
 ## Context
 

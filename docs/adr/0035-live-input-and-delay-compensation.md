@@ -6,6 +6,11 @@
   [0056](0056-plugin-event-output.md) (live routes can start at a plugin that produces events)
 - Date: 2026-10-11
 
+> **Accepted engine migration decision (2026-12-06; implementation phased):** [ADR 0057](0057-single-engine-graph.md) moves live input and
+> delay compensation into a published graph, with enqueue-only ingress, single-owner execution and a due-time
+> MIDI sink. It can express the proposed #147 monitoring policies; it does not select or implement them.
+> These are phased changes, not a replacement of today's in-process behavior.
+
 ## Context
 
 Live notes (MIDI thru, the on-screen keyboard, auditioned notes) followed a track's live route to the nearest

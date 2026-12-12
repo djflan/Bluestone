@@ -3,6 +3,12 @@
 - Status: Accepted; amends 0028, 0035, 0037, and 0044
 - Date: 2026-12-05
 
+> **Accepted engine migration decision (2026-12-06; implementation phased):** [ADR 0057](0057-single-engine-graph.md) keeps replacement,
+> pass-through classes and fail-silent behavior, but moves plugin event-source delivery to typed graph wires
+> and replaces the separate plan-time/live MIDI-effect paths in phases. It retains same-block dependencies
+> with bounded collect and removes the migrated engine's code-only `DelayEventsOneBlock` switch rather than
+> adding an edge option. The pre-cutover measurements and limitations below are historical evidence.
+
 ## Context
 
 ADR 0037 passes a chain's events through every device that does not put events out, and ADR 0028 renders plugin MIDI

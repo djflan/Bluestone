@@ -8,10 +8,10 @@ Dated amendments retain the original decision text as history; read the affected
 | --- | ----- | ------ |
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-build-and-test-conventions.md) | Build and test conventions | Accepted; runtime amended 2026-11-24 (.NET 11) |
-| [0003](0003-deterministic-event-ordering.md) | Deterministic ordering of simultaneous events | Accepted |
+| [0003](0003-deterministic-event-ordering.md) | Deterministic ordering of simultaneous events | Accepted; amended by 0057 |
 | [0004](0004-musical-time-representation.md) | Musical time representation | Accepted |
 | [0005](0005-midi-endpoint-contracts.md) | MIDI endpoint contracts | Accepted |
-| [0006](0006-playback-engine.md) | Playback engine: prepared plans, dual cursors, runtime releases | Accepted; loop-wrap chase superseded by 0020 |
+| [0006](0006-playback-engine.md) | Playback engine: prepared plans, dual cursors, runtime releases | Accepted; loop-wrap chase superseded by 0020; engine playback changes at P2e per 0057 |
 | [0007](0007-device-profile-format.md) | Data-first device profiles | Accepted; amended by 0031 |
 | [0008](0008-routing-and-rebinding.md) | Routing: profiles and endpoints bound independently, resolved at run time | Superseded by 0023 |
 | [0009](0009-project-persistence.md) | Project persistence: versioned JSON with atomic saves | Accepted; amended by 0027 |
@@ -33,7 +33,7 @@ Dated amendments retain the original decision text as history; read the affected
 | [0025](0025-out-of-process-plugin-hosting.md) | Plugins run out of process; isolation is crash isolation, not a sandbox | Accepted; amended by 0028, 0033, and 0034 |
 | [0026](0026-native-technology-policy.md) | Native technology policy: C# first, Rust where measurements or native interfaces demand it | Accepted; amended by 0033 and 0043 |
 | [0027](0027-project-format-4.md) | Project format 4 and the migration from per-track routes | Accepted; amends 0009 |
-| [0028](0028-plugin-midi-effects-at-plan-time.md) | Plugin MIDI effects run in their worker when the plan is compiled | Accepted; amends 0022 and 0025; amended by 0035 and 0056 |
+| [0028](0028-plugin-midi-effects-at-plan-time.md) | Plugin MIDI effects run in their worker when the plan is compiled | Accepted; amends 0022 and 0025; amended by 0035, 0056, and 0057 |
 | [0029](0029-rename-to-bluestone.md) | The project is renamed Bluestone, with no compatibility for Cadence files | Accepted |
 | [0030](0030-group-tracks.md) | Group tracks: mute and solo reach members, membership routes, folding is saved | Accepted; amends 0021 and engineering-handoff decision 11 |
 | [0031](0031-hardware-parameter-automation.md) | Hardware parameter automation through profile parameter maps | Accepted; amends 0007 and 0024 |
@@ -62,6 +62,7 @@ Dated amendments retain the original decision text as history; read the affected
 | [0054](0054-f7-brand-identity.md) | F7 brand identity | Accepted |
 | [0055](0055-out-mini-strip-pre-post-fader-boundary.md) | The Device View Out marks the pre-/post-fader boundary | Accepted |
 | [0056](0056-plugin-event-output.md) | A plugin with an event output replaces the chain's events | Accepted; amends 0028, 0035, 0037, and 0044 |
+| [0057](0057-single-engine-graph.md) | One engine graph for audio and events | Accepted; amends 0003 and 0028; migration pointers in 0035, 0037, 0044, and 0056 |
 
 ## Template
 

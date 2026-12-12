@@ -1,7 +1,16 @@
 # 0003. Deterministic ordering of simultaneous events
 
-- Status: Accepted
+- Status: Accepted; amended by 0057
 - Date: 2026-10-04
+
+## Scope amendment (accepted by ADR 0057, 2026-12-06)
+
+[ADR 0057](0057-single-engine-graph.md) limits the canonical-order guarantee to the
+source stream and canonical arrangement merges for the migrated engine. It does not require an immutable
+preprocessed output stream or a globally phase-sorted final MIDI byte stream. Live arrival order and runtime
+plugin emission order are inputs to a stable merge, not reconstructed arrangement order; a plugin's state may
+change with live input or seek. This supersedes the dependent playback reproducibility claim below at P2e,
+not `EventPhase`, paired-note duration, source tie breaks, or SMF semantics. The frozen host is unchanged.
 
 ## Context
 
