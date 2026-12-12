@@ -127,7 +127,8 @@ public readonly record struct RouteParameter(uint Id, uint Value);
 /// <param name="LatencyFrames">The plugin's own latency.</param>
 /// <param name="ExchangePath">The running worker's exchange file, or null.</param>
 /// <param name="Generation">The exchange's generation.</param>
-public sealed record PluginStageSpec(Guid Device, string Name, int SampleRate, int MaxFrames, int InputChannels, int OutputChannels, int SlotCount, int EventCapacity, int ParameterCapacity, int PipelineDepth, long CollectWait, int LatencyFrames, string? ExchangePath, uint Generation);
+/// <param name="BypassOnFailure">The device's failure policy, shared with the audio graph.</param>
+public sealed record PluginStageSpec(Guid Device, string Name, int SampleRate, int MaxFrames, int InputChannels, int OutputChannels, int SlotCount, int EventCapacity, int ParameterCapacity, int PipelineDepth, long CollectWait, int LatencyFrames, string? ExchangePath, uint Generation, bool BypassOnFailure);
 
 /// <summary>
 /// One stage of a live route: a built-in device by definition id with its parameters, a plugin MIDI effect

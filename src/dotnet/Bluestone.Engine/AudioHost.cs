@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Bluestone.Audio;
+using Bluestone.Audio.Clips;
 using Bluestone.Audio.Devices;
 using Bluestone.Audio.Plugins;
 using Bluestone.Engine.Protocol;
@@ -52,9 +53,15 @@ internal sealed class AudioHost : IDisposable
     private readonly RendererSlot _slot = new();
     private readonly Lock _gate = new();
     private readonly PluginRegistry _plugins;
+    private readonly bool _ownsPlugins;
     private readonly LiveMeter _meter;
     private readonly EngineAudioClickSource _audioClick;
     private readonly List<string> _attachProblems = [];
+    private readonly Action<LoadAudioGraph>? _beforeGraphCommit;
+    private Dictionary<Guid, PluginRegistry.Lease> _graphLeases = [];
+    private Dictionary<Guid, (PluginNode Node, int Delay)> _graphInstruments = [];
+    private Dictionary<Guid, PluginRegistry.Lease>? _preparingLeases;
+    private readonly List<(AudioEngine.RenderFence Fence, Dictionary<Guid, PluginRegistry.Lease> Leases, PluginNode[] Nodes, IReadOnlyList<ClipPlayerNode> Clips)> _retiredGraphs = [];
     private readonly Lock _queues = new();
     private readonly Queue<EngineMessage> _work = new();
     private readonly Queue<EngineMessage> _outbox = new();
@@ -92,9 +99,12 @@ internal sealed class AudioHost : IDisposable
     /// <param name="startThread">False to work through <see cref="RunPending"/> by hand (tests and the allocation check).</param>
     /// <param name="plugins">The plugin instances the engine drives, shared with live routes.</param>
     /// <param name="meter">Live notes into plugin instruments, measured by the routes; reported with the meters.</param>
-    public AudioHost(PlaybackEngine playback, IAudioBackend backend, bool restarted, bool test, bool startThread = true, PluginRegistry? plugins = null, LiveMeter? meter = null)
+    /// <param name="beforeGraphCommit">For deterministic tests: preparation finished, validation and publication have not run.</param>
+    public AudioHost(PlaybackEngine playback, IAudioBackend backend, bool restarted, bool test, bool startThread = true, PluginRegistry? plugins = null, LiveMeter? meter = null, Action<LoadAudioGraph>? beforeGraphCommit = null)
     {
+        _ownsPlugins = plugins is null;
         _plugins = plugins ?? new PluginRegistry(restarted);
+        _beforeGraphCommit = beforeGraphCommit;
         _meter = meter ?? new LiveMeter();
         _playback = playback;
         _audioClick = new EngineAudioClickSource(playback);
@@ -114,6 +124,10 @@ internal sealed class AudioHost : IDisposable
     /// become their live sources.
     /// </summary>
     public Action<IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)>>? InstrumentsChanged { get; set; }
+
+    internal MidiEngine? RouteOwner { get; init; }
+
+    public Action<IReadOnlyList<PluginNode>>? InstrumentsRetired { get; set; }
 
     /// <summary>For tests: posts a channel message on a track's live route, as input received at the given time.</summary>
     public Func<Guid, byte, byte, byte, TimeSpan, bool>? PostLive { get; set; }
@@ -196,6 +210,11 @@ internal sealed class AudioHost : IDisposable
             Close();
         }
 
+        if (_ownsPlugins)
+        {
+            _plugins.Dispose();
+        }
+
         _wake.Dispose();
     }
 
@@ -213,6 +232,7 @@ internal sealed class AudioHost : IDisposable
                 lock (_gate)
                 {
                     FollowLiveInput();
+                    ReclaimGraphs();
                     if (Meters() is { } meters)
                     {
                         lock (_queues)
@@ -423,7 +443,7 @@ internal sealed class AudioHost : IDisposable
         Close();
         var rate = output.SampleRate;
         var block = AudioBlockSize.For(output.Status.DeviceBufferFrames, wanted.BufferFrames, wanted.MaxBlockFrames);
-        var engine = new AudioEngine(rate, block, streamFromDisk: !_test, audioClick: _audioClick)
+        var engine = new AudioEngine(rate, block, streamFromDisk: !_test, audioClick: _audioClick, trackRetirements: true)
         {
             TestTone = wanted.TestTone ? new ToneNode(440, 0.125) : null,
             CollectBudgetShare = CollectShare,
@@ -485,8 +505,28 @@ internal sealed class AudioHost : IDisposable
         _output = null;
         _slot.Engine = null;
         Interlocked.Exchange(ref _engine, null)?.Dispose();
-        Interlocked.Exchange(ref _realizer, null)?.Dispose();
-        InstrumentsChanged?.Invoke(new Dictionary<Guid, (PluginNode, int)>());
+        var old = Interlocked.Exchange(ref _realizer, null);
+        old?.Dispose();
+        var empty = new Dictionary<Guid, (PluginNode, int)>();
+        if (RouteOwner is { } midi)
+        {
+            var clear = midi.PrepareInstruments(null, null, empty, static () => { });
+            while (clear() is { } result && result != MidiEngine.RoutingCommit.Published)
+            {
+                if (result == MidiEngine.RoutingCommit.Stale)
+                {
+                    clear = midi.PrepareInstruments(null, null, empty, static () => { });
+                }
+
+                Thread.Yield();
+            }
+        }
+
+        InstrumentsChanged?.Invoke(empty);
+        _retiredGraphs.Add((default, _graphLeases, [.. _graphInstruments.Values.Select(i => i.Node)], []));
+        _graphLeases = [];
+        _graphInstruments = [];
+        ReclaimGraphs(stopped: true);
         _statusChanged = true;
     }
 
@@ -578,7 +618,6 @@ internal sealed class AudioHost : IDisposable
                 return;
             }
 
-            _lastGraph = (load, description);
             Realize(load, description, acknowledge: true);
         }
     }
@@ -590,6 +629,7 @@ internal sealed class AudioHost : IDisposable
         {
             if (acknowledge)
             {
+                _lastGraph = (load, description);
                 Post(new AudioGraphLoaded(load.GraphId, false, 0, []));
             }
 
@@ -597,24 +637,163 @@ internal sealed class AudioHost : IDisposable
         }
 
         _attachProblems.Clear();
-        var realized = realizer.Realize(description);
+        var candidate = new Dictionary<Guid, PluginRegistry.Lease>();
+        var commands = new Dictionary<Guid, DescribedPluginLink>();
+        try
+        {
+            foreach (var node in description.Nodes)
+            {
+                if (node.Link is not { } link || node.Kind != DescribedNodeKind.Plugin)
+                {
+                    continue;
+                }
 
+                if (link.Shape.MaxFrames < engine.BlockFrames || !commands.TryAdd(node.Key, link))
+                {
+                    throw new InvalidOperationException($"{node.Name}: the graph describes a duplicate device or incompatible block size.");
+                }
+
+                candidate.Add(node.Key, _plugins.Acquire(node.Key, default, node.Name, link, _attachProblems));
+            }
+
+            foreach (var (key, lease) in _graphLeases)
+            {
+                if (description.Retained.Contains(key) && !candidate.ContainsKey(key))
+                {
+                    candidate.Add(key, lease.Retain());
+                }
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            Drop(candidate);
+            if (acknowledge)
+            {
+                Post(new AudioGraphLoaded(load.GraphId, false, 0, [Shorten(ex.Message)]));
+            }
+
+            return;
+        }
+
+        lock (_queues)
+        {
+            if (load.GraphId < _newestGraph)
+            {
+                if (acknowledge)
+                {
+                    _outbox.Enqueue(new AudioGraphLoaded(load.GraphId, false, 0, []));
+                }
+            }
+            else
+            {
+                _preparingLeases = candidate;
+            }
+        }
+
+        if (_preparingLeases is null)
+        {
+            Drop(candidate);
+            return;
+        }
+
+        AudioGraphRealizer.PreparedGraph prepared;
+        try
+        {
+            prepared = realizer.PrepareGraph(description, node =>
+            {
+                var lease = candidate[node.Key];
+                return (lease.PreparedLatency, lease.Activate);
+            });
+        }
+        catch
+        {
+            Drop(candidate);
+            throw;
+        }
+        finally
+        {
+            _preparingLeases = null;
+        }
+
+        var realized = prepared.Realization;
         // Routes bind to the new graph's nodes before it renders, so its first block already plays them (and listens to
         // its sources). Every plugin node takes part, whether or not its audio reaches the master: a run-time source's
         // events may go on while its own audio goes nowhere (ADR 0056).
         var instruments = new Dictionary<Guid, (PluginNode, int)>();
-        foreach (var (key, node) in realizer.PluginNodes)
+        foreach (var key in commands.Keys)
         {
-            instruments[key] = (node, realized.Graph.DelayToMasterOf(node) ?? 0);
+            if (prepared.PluginNodes.TryGetValue(key, out var node))
+            {
+                instruments[key] = (node, realized.Graph.DelayToMasterOf(node) ?? 0);
+            }
         }
 
-        InstrumentsChanged?.Invoke(instruments);
-        engine.Publish(realized.Graph);
-        _plugins.Use(graph: true, realizer.PluginNodes.Keys);
+        PluginNode[] removed = [.. _graphInstruments.Where(p => !ReferenceEquals(instruments.GetValueOrDefault(p.Key).Item1, p.Value.Node)).Select(p => p.Value.Node)];
+        engine.PreparePublication(realized.Graph);
+        var committed = false;
+        var install = RouteOwner?.PrepareInstruments(engine, realized.Graph, instruments, Publish);
+        _beforeGraphCommit?.Invoke(load);
+        while (true)
+        {
+            MidiEngine.RoutingCommit result;
+            lock (_queues)
+            {
+                if (load.GraphId < _newestGraph)
+                {
+                    if (acknowledge)
+                    {
+                        _outbox.Enqueue(new AudioGraphLoaded(load.GraphId, false, 0, []));
+                    }
+
+                    break;
+                }
+
+                if (install is null)
+                {
+                    InstrumentsChanged?.Invoke(instruments);
+                    Publish();
+                    break;
+                }
+
+                result = install();
+                if (result == MidiEngine.RoutingCommit.Published)
+                {
+                    break;
+                }
+            }
+
+            if (result == MidiEngine.RoutingCommit.Stale)
+            {
+                install = RouteOwner!.PrepareInstruments(engine, realized.Graph, instruments, Publish);
+            }
+
+            Thread.Yield();
+        }
+
+        if (!committed)
+        {
+            prepared.Abort();
+            Drop(candidate);
+            return;
+        }
+
+        engine.WakeDiskReader();
+        _retiredGraphs.Add((engine.RetireReaders(), _graphLeases, removed, prepared.RetiredClips));
+        _graphInstruments = instruments;
+        _graphLeases = candidate;
+        _lastGraph = (load, description);
+        ReclaimGraphs();
         if (acknowledge)
         {
             var problems = realized.Problems.Concat(_attachProblems).Distinct().Take(EngineLimits.MaxGraphProblems).Select(Shorten);
             Post(new AudioGraphLoaded(load.GraphId, true, realized.Graph.LatencyFrames, [.. problems]));
+        }
+
+        void Publish()
+        {
+            prepared.Commit();
+            engine.CommitPublication(realized.Graph);
+            committed = true;
         }
     }
 
@@ -622,7 +801,36 @@ internal sealed class AudioHost : IDisposable
     // names, at the depth it asks for (1 for an instrument played live), kept while its shape stays the same so the node
     // keeps its note tracking. Under _gate.
     private AttachedPluginInstance? ProcessorFor(DescribedNode described) =>
-        described.Link is { } link ? _plugins.Attach(described.Key, described.Name, link, _attachProblems) : null;
+        _preparingLeases?.GetValueOrDefault(described.Key)?.Instance;
+
+    private void ReclaimGraphs(bool stopped = false)
+    {
+        for (var i = _retiredGraphs.Count - 1; i >= 0; i--)
+        {
+            var retired = _retiredGraphs[i];
+            if (stopped || retired.Fence.IsComplete)
+            {
+                InstrumentsRetired?.Invoke(retired.Nodes);
+                Drop(retired.Leases);
+                foreach (var clip in retired.Clips)
+                {
+                    clip.Dispose();
+                }
+
+                _retiredGraphs.RemoveAt(i);
+            }
+        }
+
+        _plugins.Reclaim();
+    }
+
+    private static void Drop(Dictionary<Guid, PluginRegistry.Lease> leases)
+    {
+        foreach (var lease in leases.Values)
+        {
+            lease.Dispose();
+        }
+    }
 
     // An instrument that missed its depth-1 deadline too often fell back to depth 2: its latency changed, so the graph is
     // realized again to compensate, and Bluestone is told. Any graph whose nodes' latency changed is realized again too.

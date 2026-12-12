@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using Bluestone.Audio.Clips;
+using Bluestone.Audio.Plugins;
 
 namespace Bluestone.Audio;
 
@@ -15,6 +17,10 @@ public sealed class AudioGraph
     private readonly float[] _silence;
     private readonly float[] _delayed;
     private readonly float[] _metered;
+    private IReadOnlyDictionary<PluginNode, PluginNode.Routing>? _routing;
+
+    // Engine graphs pin one routing snapshot for the whole block, including nodes shared with a successor graph.
+    internal void SetRouting(IReadOnlyDictionary<PluginNode, PluginNode.Routing> routing) => Volatile.Write(ref _routing, routing);
 
     internal AudioGraph(
         int blockFrames,
@@ -65,7 +71,8 @@ public sealed class AudioGraph
         {
             foreach (var entry in _nodes)
             {
-                if (entry.Node.LatencyFrames != entry.BuiltLatency)
+                if ((entry.Plugin is null || ((PluginNode)entry.Node).HasRendered(entry.Plugin))
+                    && entry.Node.LatencyFrames != entry.BuiltLatency)
                 {
                     return true;
                 }
@@ -130,6 +137,7 @@ public sealed class AudioGraph
     /// <summary>Renders one block. Audio thread; all storage is allocated while building the graph.</summary>
     internal void Render(in AudioRenderContext context, StereoBuffer output, AudioClickRenderer? audioClick = null)
     {
+        var routing = Volatile.Read(ref _routing);
         var frames = context.Frames;
         var stride = BlockFrames;
         output.Clear();
@@ -189,7 +197,23 @@ public sealed class AudioGraph
                 }
 
                 var rendered = StereoBuffer.Of(entry.OutputStorage, stride, frames);
-                entry.Node.Render(context, input, sidechain, rendered);
+                if (entry.Gain is { } gain)
+                {
+                    ((GainNode)entry.Node).Gain = gain;
+                }
+
+                if (entry.Node is PluginNode plugin && (routing is not null || entry.Plugin is not null))
+                {
+                    plugin.Render(context, input, sidechain, rendered, entry.Plugin, routing?.GetValueOrDefault(plugin));
+                }
+                else if (entry.ClipEnvelopes is { } envelopes)
+                {
+                    ((ClipPlayerNode)entry.Node).Render(context, rendered, envelopes);
+                }
+                else
+                {
+                    entry.Node.Render(context, input, sidechain, rendered);
+                }
                 if (entry.ToMaster)
                 {
                     output.Add(Delayed(rendered, entry.MasterDelay, frames));
@@ -299,7 +323,10 @@ public sealed class AudioGraph
         bool ToMaster,
         EdgeDelay MasterDelay,
         int BuiltLatency,
-        int DelayToMaster);
+        int DelayToMaster,
+        PluginNode.BlockConfiguration? Plugin,
+        float? Gain,
+        AudioClipEnvelope[]? ClipEnvelopes);
 
     internal sealed record StripEntry(
         MixerStripState State,
@@ -322,6 +349,9 @@ public sealed class AudioGraph
 public sealed class AudioGraphBuilder
 {
     private readonly List<AudioNode> _nodes = [];
+    private Dictionary<int, PluginNode.BlockConfiguration>? _pluginConfigurations;
+    private Dictionary<int, float>? _gains;
+    private Dictionary<int, AudioClipEnvelope[]>? _clipEnvelopes;
     private readonly List<(int From, int To, bool Sidechain)> _nodeEdges = [];
     private readonly List<(int From, int To, int DelayFrames)> _eventEdges = [];
     private readonly List<(int Node, int Strip)> _toStrips = [];
@@ -345,6 +375,12 @@ public sealed class AudioGraphBuilder
 
         return _nodes.Count - 1;
     }
+
+    internal void ConfigurePlugin(int node, PluginNode.BlockConfiguration configuration) => (_pluginConfigurations ??= []).Add(node, configuration);
+
+    internal void ConfigureGain(int node, float gain) => (_gains ??= []).Add(node, gain);
+
+    internal void ConfigureClip(int node, AudioClipEnvelope[] envelopes) => (_clipEnvelopes ??= []).Add(node, envelopes);
 
     public void Connect(int from, int to)
     {
@@ -495,7 +531,7 @@ public sealed class AudioGraphBuilder
         bool IsStrip(int vertex) => vertex >= nodeCount;
         int LocalIndex(int vertex) => IsStrip(vertex) ? vertex - nodeCount : vertex;
 
-        var built = _nodes.Select(n => n.LatencyFrames).ToArray();
+        var built = _nodes.Select((node, index) => _pluginConfigurations?.GetValueOrDefault(index)?.Latency ?? node.LatencyFrames).ToArray();
         var monitored = new bool[vertexCount];
         var inputLatency = new int[vertexCount];
         var outputLatency = new int[vertexCount];
@@ -561,7 +597,10 @@ public sealed class AudioGraphBuilder
                 toMaster,
                 masterDelay,
                 built[n],
-                delayToMaster[n]);
+                delayToMaster[n],
+                _pluginConfigurations?.GetValueOrDefault(n),
+                _gains is not null && _gains.TryGetValue(n, out var gain) ? gain : null,
+                _clipEnvelopes?.GetValueOrDefault(n));
         }
 
         var stripEntries = new AudioGraph.StripEntry[stripCount];

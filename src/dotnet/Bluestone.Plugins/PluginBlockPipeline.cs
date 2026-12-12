@@ -91,7 +91,8 @@ public sealed class PluginBlockPipeline
         ReadOnlySpan<PluginEvent> inputEvents,
         Span<PluginEvent> outputEvents,
         in TransportState transport,
-        ReadOnlySpan<float> sidechain = default)
+        ReadOnlySpan<float> sidechain = default,
+        long exchangeBlockOffset = 0)
     {
         var block = _nextBlock++;
         _depth = Volatile.Read(ref _requestedDepth);
@@ -107,7 +108,7 @@ public sealed class PluginBlockPipeline
             return Fail(ProcessOutcome.Unavailable, audio, collectIndex, frames);
         }
 
-        var submitted = exchange.TrySubmit(block, frames, transport, input, inputEvents, _pendingChanges.AsSpan(0, _pendingCount), sidechain);
+        var submitted = exchange.TrySubmit(exchangeBlockOffset + block, frames, transport, input, inputEvents, _pendingChanges.AsSpan(0, _pendingCount), sidechain);
         if (submitted != ExchangeStatus.Busy)
         {
             // Busy keeps the changes for the next block; anything else consumed or invalidated them.
@@ -124,7 +125,7 @@ public sealed class PluginBlockPipeline
         _lastCollected = collectIndex;
         // A thread with a deadline (a device callback) bounds every collect by it; a render-ahead thread may extend them.
         var wait = BoundedByCallback ? CollectWait : CollectBudget.Extend(CollectWait);
-        var collected = exchange.TryCollect(collectIndex, CollectBudget.Bound(wait), audio, outputEvents, out var result);
+        var collected = exchange.TryCollect(exchangeBlockOffset + collectIndex, CollectBudget.Bound(wait), audio, outputEvents, out var result);
         if (collected == ExchangeStatus.Ok && result.Frames == frames && result.Status is BlockStatus.Ok or BlockStatus.DeadlineMissed)
         {
             return new BlockOutcome(ProcessOutcome.Processed, result.OutputEventCount, false);

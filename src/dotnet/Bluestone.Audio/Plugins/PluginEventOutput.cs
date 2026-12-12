@@ -17,6 +17,9 @@ public interface IPluginEventListener
 /// </summary>
 public sealed class PluginEventOutput
 {
+    internal sealed record Selection(IPluginEventListener[] Listeners, HashSet<IPluginEventListener> Membership);
+
+    private Selection? _heldSelection;
     private readonly Lock _gate = new();
     private readonly PluginEvent[] _held;
     private IPluginEventListener[] _listeners = [];
@@ -63,7 +66,21 @@ public sealed class PluginEventOutput
             {
                 Volatile.Write(ref _listeners, [.. _listeners.Where(l => !ReferenceEquals(l, listener))]);
             }
+
         }
+    }
+
+    /// <summary>Prepares a replacement for a single control owner. Serialize all writes and invalidate stale edits before applying.</summary>
+    public Action PrepareReplace(IPluginEventListener? remove, IPluginEventListener? add)
+    {
+        var listeners = Volatile.Read(ref _listeners).Where(l => !ReferenceEquals(l, remove)).ToList();
+        if (add is not null && !listeners.Any(l => ReferenceEquals(l, add)))
+        {
+            listeners.Add(add);
+        }
+
+        var next = listeners.ToArray();
+        return () => Volatile.Write(ref _listeners, next);
     }
 
     /// <summary>
@@ -71,20 +88,25 @@ public sealed class PluginEventOutput
     /// with the context it was put out in; when the delay is switched off, what is still held goes out before this block's
     /// events, so nothing (a note-off above all) is lost on the switch.
     /// </summary>
-    public void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events)
+    public void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) =>
+        Publish(context, events, Volatile.Read(ref _delayBlocks));
+
+    internal void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, int delayBlocks, Selection? selection = null)
     {
-        var listeners = Volatile.Read(ref _listeners);
-        var delayed = Volatile.Read(ref _delayBlocks) != 0;
+        var listeners = selection?.Listeners ?? Volatile.Read(ref _listeners);
+        var delayed = delayBlocks != 0;
         if (delayed || _heldCount > 0)
         {
             var held = _held.AsSpan(0, _heldCount);
             var heldContext = _heldContext.Frames > 0 ? _heldContext : context;
             foreach (var listener in listeners)
             {
-                listener.Receive(heldContext, held);
+                // A delayed block may cross a graph publication, but it may not start notes on a new binding.
+                listener.Receive(heldContext, _heldSelection is null || _heldSelection.Membership.Contains(listener) ? held : []);
             }
 
             _heldCount = 0;
+            _heldSelection = null;
         }
 
         if (!delayed)
@@ -99,6 +121,7 @@ public sealed class PluginEventOutput
 
         _heldCount = Math.Min(events.Length, _held.Length);
         _heldContext = context;
+        _heldSelection = selection;
         events[.._heldCount].CopyTo(_held);
     }
 }

@@ -682,7 +682,8 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                 instance.CollectWait.Ticks,
                 instance.PluginLatencyFrames,
                 plane?.Path,
-                plane?.Generation ?? 0);
+                plane?.Generation ?? 0,
+                instance.Request.FailurePolicy == FailurePolicy.BypassInput);
         }
 
         private void OnStatus(object? sender, PluginStatusChangedEventArgs e) => owner.Resend(this);

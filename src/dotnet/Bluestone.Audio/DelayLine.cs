@@ -60,6 +60,18 @@ public sealed class LatencyCompensation
     private readonly Dictionary<(object Source, object Destination, int Kind), DelayLine> _lines = [];
     private readonly HashSet<(object Source, object Destination, int Kind)> _used = [];
 
+    // Fork only the control-side index. Matching edges keep the original audio-owned history.
+    internal LatencyCompensation Fork()
+    {
+        var copy = new LatencyCompensation();
+        foreach (var (key, line) in _lines)
+        {
+            copy._lines.Add(key, line);
+        }
+
+        return copy;
+    }
+
     /// <summary>Lines kept for the edges of the last graph built.</summary>
     public int Count => _lines.Count;
 

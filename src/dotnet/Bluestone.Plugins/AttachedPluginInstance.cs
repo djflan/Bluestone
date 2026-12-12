@@ -167,7 +167,7 @@ public sealed class AttachedPluginInstance : IPluginProcessor, IDisposable
                 throw new ProtocolException("The exchange's shape is not the instance's.");
             }
 
-            var next = plane is null ? null : HostBlockExchange.Open(plane.Path, plane.Generation, plane.Options);
+            var next = plane is null ? null : HostBlockExchange.Open(plane.Path, plane.Generation, plane.Options, continueBlockIndices: true);
             var previous = Interlocked.Exchange(ref _exchange, next);
             _plane = plane;
 
@@ -208,7 +208,8 @@ public sealed class AttachedPluginInstance : IPluginProcessor, IDisposable
 
         var live = _pipeline.PipelineDepth == 1;
 
-        var outcome = _pipeline.Process(Volatile.Read(ref _exchange), frames, input, output[..(Shape.OutputChannels * frames)], inputEvents, outputEvents, transport, sidechain);
+        var exchange = Volatile.Read(ref _exchange);
+        var outcome = _pipeline.Process(exchange, frames, input, output[..(Shape.OutputChannels * frames)], inputEvents, outputEvents, transport, sidechain, exchange?.FirstUnusedBlockIndex ?? 0);
         var block = _blocks++;
         if (live && outcome.Outcome == ProcessOutcome.Late)
         {

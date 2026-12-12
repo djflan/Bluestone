@@ -160,6 +160,23 @@ public sealed class PluginNodeEventOutputTests
         Assert.Equal(0, node.EventOutput.Count);
     }
 
+    [Fact]
+    public void DelayedEventsCrossPublicationOnlyForRetainedListeners()
+    {
+        var retained = new Recorder();
+        var detached = new Recorder();
+        var attached = new Recorder();
+        var output = new PluginEventOutput(16);
+        output.Publish(new AudioRenderContext(Block, 48_000, true, 0, true),
+            [PluginEvent.NoteOn(9, 0, 60, 100)], 1, new PluginEventOutput.Selection([retained, detached], [retained, detached]));
+        output.Publish(new AudioRenderContext(Block, 48_000, true, Block, false),
+            [PluginEvent.NoteOn(2, 0, 61, 100)], 0, new PluginEventOutput.Selection([retained, attached], [retained, attached]));
+
+        Assert.Empty(detached.Events);
+        Assert.Equal(61, Assert.Single(attached.Events).Event.Data1);
+        Assert.Equal([60, 61], retained.Events.Select(e => (int)e.Event.Data1));
+    }
+
     private static void Render(PluginNode node, long songFrame)
     {
         var input = new StereoBuffer(new float[Block], new float[Block]);

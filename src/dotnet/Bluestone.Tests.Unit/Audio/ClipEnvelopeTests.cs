@@ -111,4 +111,67 @@ public sealed class ClipEnvelopeTests : IDisposable
         driver.Render(48_000, Block);
         engine.Dispose();
     }
+
+    [Fact]
+    public void AbortingPreparedRegionChange_ClosesTheCandidateAndKeepsTheOldStream()
+    {
+        var path = Constant("retired.wav", 48_000, 0.5);
+        var original = new AudioClipRegion(path, 0, 48_000, 0);
+        var track = Guid.NewGuid();
+        using var realizer = new AudioGraphRealizer(Rate, Block, _ => null);
+        var initial = realizer.PrepareGraph(Describe(original));
+        initial.Commit();
+        var active = Assert.IsType<ClipPlayerNode>(Assert.Single(initial.Realization.Graph.Nodes));
+        var pending = realizer.PrepareGraph(Describe(original with { SongEndFrame = 47_999 }));
+        var candidate = Assert.IsType<ClipPlayerNode>(Assert.Single(pending.Realization.Graph.Nodes));
+        Assert.NotSame(active, candidate);
+        Assert.Same(active, Assert.Single(pending.RetiredClips));
+        pending.Abort();
+        Assert.True(candidate.IsClosed);
+        Assert.False(active.IsClosed);
+
+        using var engine = new AudioEngine(Rate, Block, streamFromDisk: false);
+        engine.Publish(initial.Realization.Graph);
+        engine.Transport.Play(0);
+        Assert.All(new OfflineAudioDriver(engine).Render(Block, Block), s => Assert.Equal(0.5f, s));
+
+        AudioGraphDescription Describe(AudioClipRegion region)
+        {
+            var builder = new AudioGraphDescriptionBuilder();
+            builder.ConnectToMaster(builder.AddNode(new DescribedNode(DescribedNodeKind.Clips, track, "Track") { Regions = [region] }));
+            return builder.Build(0, [track]);
+        }
+
+    }
+
+    [Fact]
+    public void PreparedEnvelopeChange_RetainsTheStreamAndDoesNotChangeTheOldBlock()
+    {
+        var path = Constant("retained.wav", 48_000, 0.5);
+        var original = new AudioClipRegion(path, 0, 48_000, 0);
+        var track = Guid.NewGuid();
+        using var realizer = new AudioGraphRealizer(Rate, Block, _ => null);
+        var previous = realizer.PrepareGraph(Describe(original));
+        previous.Commit();
+        var next = realizer.PrepareGraph(Describe(original with { Envelope = new AudioClipEnvelope(0.5f, 0, 0, false) }));
+        Assert.Same(Assert.Single(previous.Realization.Graph.Nodes), Assert.Single(next.Realization.Graph.Nodes));
+        Assert.Empty(next.RetiredClips);
+        next.Commit();
+        Assert.All(Render(previous.Realization.Graph), s => Assert.Equal(0.5f, s));
+        Assert.All(Render(next.Realization.Graph), s => Assert.Equal(0.25f, s));
+
+        AudioGraphDescription Describe(AudioClipRegion region)
+        {
+            var builder = new AudioGraphDescriptionBuilder();
+            builder.ConnectToMaster(builder.AddNode(new DescribedNode(DescribedNodeKind.Clips, track, "Track") { Regions = [region] }));
+            return builder.Build(0, [track]);
+        }
+
+        static float[] Render(AudioGraph graph)
+        {
+            var left = new float[Block];
+            graph.Render(new AudioRenderContext(Block, Rate, true, 0, true), new StereoBuffer(left, new float[Block]));
+            return left;
+        }
+    }
 }

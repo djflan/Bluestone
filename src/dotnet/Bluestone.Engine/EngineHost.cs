@@ -50,7 +50,8 @@ internal static class EngineHost
             using var midi = new MidiEngine(restarted, plugins: plugins, meter: meter);
             using var audio = new AudioHost(midi.Playback, testAudio && allowTestCommands ? new TestAudioBackend() : SystemAudioBackend.Instance, restarted, test: testAudio && allowTestCommands, plugins: plugins, meter: meter)
             {
-                InstrumentsChanged = midi.UseInstruments,
+                RouteOwner = midi,
+                InstrumentsRetired = midi.InstrumentsRetired,
                 PostLive = midi.PostLive,
             };
 

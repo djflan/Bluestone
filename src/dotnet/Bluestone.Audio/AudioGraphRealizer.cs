@@ -29,17 +29,18 @@ public sealed class AudioGraphRealizer : IDisposable
     private readonly int _sampleRate;
     private readonly int _blockFrames;
     private readonly Func<DescribedNode, IPluginProcessor?> _instances;
-    private readonly ConcurrentDictionary<Guid, MixerStripState> _strips = new();
+    private ConcurrentDictionary<Guid, MixerStripState> _strips = new();
     private readonly ConcurrentDictionary<Guid, AudioMeter> _junctions = new();
     private readonly Lock _watchGate = new();
     private readonly Lock _mixerMeterSettingsGate = new();
     private ImmutableHashSet<Guid> _watched = [];
     private MixerMeterSettings _mixerMeterSettings = MixerMeterSettings.Default;
-    private readonly Dictionary<Guid, PluginNode> _plugins = [];
-    private readonly Dictionary<Guid, GainNode> _gains = [];
-    private readonly Dictionary<Guid, (ImmutableArray<AudioClipRegion> Regions, ClipPlayerNode Node, IReadOnlyList<string> Problems)> _clips = [];
+    private Dictionary<Guid, PluginNode> _plugins = [];
+    private Dictionary<Guid, PluginSchedule> _schedules = [];
+    private Dictionary<Guid, GainNode> _gains = [];
+    private Dictionary<Guid, ClipEntry> _clips = [];
     private readonly List<ClipPlayerNode> _retired = [];
-    private readonly LatencyCompensation _compensation = new();
+    private LatencyCompensation _compensation = new();
 
     /// <param name="sampleRate">The engine's rate.</param>
     /// <param name="blockFrames">The engine's block size.</param>
@@ -63,7 +64,7 @@ public sealed class AudioGraphRealizer : IDisposable
     public event EventHandler? LatencyChanged;
 
     /// <summary>The meter and gain state of a strip, once a graph has included it. Any thread.</summary>
-    public MixerStripState? StripOf(Guid key) => _strips.GetValueOrDefault(key);
+    public MixerStripState? StripOf(Guid key) => Volatile.Read(ref _strips).GetValueOrDefault(key);
 
     /// <summary>
     /// Applies mixer meter settings to the Master and every current strip. The settings are retained for future strips.
@@ -76,7 +77,7 @@ public sealed class AudioGraphRealizer : IDisposable
         {
             _mixerMeterSettings = settings;
             Master.Meter.Settings = settings;
-            foreach (var state in _strips.Values)
+            foreach (var state in Volatile.Read(ref _strips).Values)
             {
                 state.Meter.Settings = settings;
             }
@@ -84,7 +85,7 @@ public sealed class AudioGraphRealizer : IDisposable
     }
 
     /// <summary>Every strip state kept, by its channel's key. Any thread (meters are read while graphs change).</summary>
-    public IEnumerable<KeyValuePair<Guid, MixerStripState>> Strips => _strips;
+    public IEnumerable<KeyValuePair<Guid, MixerStripState>> Strips => Volatile.Read(ref _strips);
 
     /// <summary>A chain junction's meter (by its <see cref="DescribedMeterPoint.Key"/>), once a graph has described it. Any thread.</summary>
     public AudioMeter? JunctionMeterOf(Guid key) => _junctions.GetValueOrDefault(key);
@@ -119,7 +120,73 @@ public sealed class AudioGraphRealizer : IDisposable
     public ImmutableDictionary<Guid, PluginNode> PluginNodes { get; private set; } = ImmutableDictionary<Guid, PluginNode>.Empty;
 
     /// <summary>Builds the graph <paramref name="description"/> describes, reusing what it can. Control thread.</summary>
-    public AudioGraphRealization Realize(AudioGraphDescription description)
+    public AudioGraphRealization Realize(AudioGraphDescription description) => Realize(description, null);
+
+    /// <summary>Prepares a graph without writing settings into retained render nodes.</summary>
+    public PreparedGraph PrepareGraph(AudioGraphDescription description, Func<DescribedNode, (int Latency, Action? Activate)>? configure = null)
+    {
+        var basis = _plugins;
+        var prepared = new Preparation(new(basis), new(_schedules), new(_gains), new(_clips), new(_strips), _compensation.Fork(), configure);
+        AudioGraphRealization realization;
+        try
+        {
+            realization = Realize(description, prepared);
+        }
+        catch
+        {
+            DisposeOpened();
+            throw;
+        }
+
+        var nodes = prepared.Nodes.ToImmutableDictionary();
+        return new PreparedGraph(realization, nodes, prepared.Retired, () =>
+        {
+            if (!ReferenceEquals(basis, _plugins))
+            {
+                throw new InvalidOperationException("The graph catalog was superseded.");
+            }
+
+            _plugins = prepared.Nodes;
+            _schedules = prepared.Schedules;
+            _gains = prepared.Gains;
+            _clips = prepared.Clips;
+            Volatile.Write(ref _strips, prepared.Strips);
+            _compensation = prepared.Compensation;
+            PluginNodes = nodes;
+        }, DisposeOpened);
+
+        void DisposeOpened()
+        {
+            foreach (var node in prepared.Opened)
+            {
+                node.Dispose();
+            }
+        }
+    }
+
+    public sealed record PreparedGraph(
+        AudioGraphRealization Realization,
+        ImmutableDictionary<Guid, PluginNode> PluginNodes,
+        IReadOnlyList<ClipPlayerNode> RetiredClips,
+        Action Commit,
+        Action Abort);
+
+    private sealed record ClipEntry(ImmutableArray<AudioClipRegion> Regions, ClipPlayerNode Node, IReadOnlyList<string> Problems);
+
+    private sealed record Preparation(
+        Dictionary<Guid, PluginNode> Nodes,
+        Dictionary<Guid, PluginSchedule> Schedules,
+        Dictionary<Guid, GainNode> Gains,
+        Dictionary<Guid, ClipEntry> Clips,
+        ConcurrentDictionary<Guid, MixerStripState> Strips,
+        LatencyCompensation Compensation,
+        Func<DescribedNode, (int Latency, Action? Activate)>? Configure)
+    {
+        public List<ClipPlayerNode> Opened { get; } = [];
+        public List<ClipPlayerNode> Retired { get; } = [];
+    }
+
+    private AudioGraphRealization Realize(AudioGraphDescription description, Preparation? preparation)
     {
         ArgumentNullException.ThrowIfNull(description);
         foreach (var node in _retired)
@@ -131,12 +198,13 @@ public sealed class AudioGraphRealizer : IDisposable
         var problems = ImmutableArray.CreateBuilder<string>();
         var latency = ImmutableDictionary.CreateBuilder<Guid, int>();
         var builder = new AudioGraphBuilder();
+        var strips = preparation?.Strips ?? _strips;
         foreach (var strip in description.Strips)
         {
             MixerStripState state;
             lock (_mixerMeterSettingsGate)
             {
-                state = _strips.GetOrAdd(strip.Key, _ => new MixerStripState());
+                state = strips.GetOrAdd(strip.Key, _ => new MixerStripState());
                 state.Meter.Settings = _mixerMeterSettings;
             }
 
@@ -145,9 +213,9 @@ public sealed class AudioGraphRealizer : IDisposable
         }
 
         var described = new HashSet<Guid>(description.Strips.Select(s => s.Key));
-        foreach (var gone in _strips.Keys.Where(key => !described.Contains(key)).ToList())
+        foreach (var gone in strips.Keys.Where(key => !described.Contains(key)).ToList())
         {
-            _strips.TryRemove(gone, out _);
+            strips.TryRemove(gone, out _);
         }
 
         // Builder node indices are the description's AddNode steps in order; nodes[i] is the description's node i.
@@ -160,9 +228,18 @@ public sealed class AudioGraphRealizer : IDisposable
             switch (step.Kind)
             {
                 case DescribedStepKind.AddNode:
-                    var added = NodeFor(description.Nodes[step.A], problems, latency);
+                    var added = NodeFor(description.Nodes[step.A], problems, latency, preparation);
                     nodes[step.A] = added;
                     indices[step.A] = builder.AddNode(added);
+                    if (preparation is not null && added is GainNode)
+                    {
+                        builder.ConfigureGain(indices[step.A], description.Nodes[step.A].Gain);
+                    }
+                    else if (preparation is not null && added is ClipPlayerNode clip)
+                    {
+                        builder.ConfigureClip(indices[step.A], clip.PrepareEnvelopes(description.Nodes[step.A].Regions));
+                    }
+
                     byIndex[indices[step.A]] = added;
                     break;
                 case DescribedStepKind.Connect:
@@ -212,9 +289,10 @@ public sealed class AudioGraphRealizer : IDisposable
         }
 
         var gains = description.Nodes.Where(n => n.Kind == DescribedNodeKind.Gain).Select(n => n.Key).ToHashSet();
-        foreach (var gone in _gains.Keys.Where(key => !gains.Contains(key)).ToList())
+        var gainNodes = preparation?.Gains ?? _gains;
+        foreach (var gone in gainNodes.Keys.Where(key => !gains.Contains(key)).ToList())
         {
-            _gains.Remove(gone);
+            gainNodes.Remove(gone);
         }
 
         lock (_watchGate)
@@ -234,10 +312,13 @@ public sealed class AudioGraphRealizer : IDisposable
             }
         }
 
-        LetGo(description.Retained);
-        foreach (var plugin in _plugins.Values)
+        LetGo(description.Retained, preparation);
+        if (preparation is null)
         {
-            plugin.EventOutput.DelayBlocks = DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0;
+            foreach (var plugin in _plugins.Values)
+            {
+                plugin.EventOutput.DelayBlocks = DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0;
+            }
         }
 
         // A source route that would close a loop is refused (ADR 0056): its events would arrive a block late.
@@ -256,17 +337,39 @@ public sealed class AudioGraphRealizer : IDisposable
             }
         }
 
-        foreach (var plugin in _plugins.Values)
+        if (preparation is null)
         {
-            plugin.LoopingSources = looping.TryGetValue(plugin, out var sources) ? [.. sources] : [];
+            foreach (var plugin in _plugins.Values)
+            {
+                plugin.LoopingSources = looping.TryGetValue(plugin, out var sources) ? [.. sources] : [];
+            }
+
+            PluginNodes = _plugins.ToImmutableDictionary();
+        }
+        else
+        {
+            for (var i = 0; i < nodes.Length; i++)
+            {
+                if (nodes[i] is PluginNode plugin)
+                {
+                    var describedNode = description.Nodes[i];
+                    var (frames, activate) = preparation.Configure?.Invoke(describedNode) ?? (plugin.LatencyFrames, null);
+                    latency[describedNode.Key] = frames;
+                    builder.ConfigurePlugin(indices[i], new PluginNode.BlockConfiguration(
+                        preparation.Schedules[describedNode.Key],
+                        looping.TryGetValue(plugin, out var sources) ? [.. sources] : [],
+                        DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0,
+                        frames,
+                        activate));
+                }
+            }
         }
 
-        PluginNodes = _plugins.ToImmutableDictionary();
         var graph = builder.Build(
             _blockFrames,
             Master,
             description.MasterGainDecibels,
-            _compensation,
+            preparation?.Compensation ?? _compensation,
             description.MasterPan,
             description.MasterMuted,
             description.MasterGainAutomation,
@@ -292,50 +395,62 @@ public sealed class AudioGraphRealizer : IDisposable
         _plugins.Clear();
     }
 
-    private AudioNode NodeFor(DescribedNode described, ImmutableArray<string>.Builder problems, ImmutableDictionary<Guid, int>.Builder latency) =>
+    private AudioNode NodeFor(DescribedNode described, ImmutableArray<string>.Builder problems, ImmutableDictionary<Guid, int>.Builder latency, Preparation? preparation) =>
         described.Kind switch
         {
-            DescribedNodeKind.Clips => ClipsFor(described, problems),
-            DescribedNodeKind.Plugin => PluginFor(described, problems, latency),
-            DescribedNodeKind.Gain => GainFor(described),
+            DescribedNodeKind.Clips => ClipsFor(described, problems, preparation),
+            DescribedNodeKind.Plugin => PluginFor(described, problems, latency, preparation),
+            DescribedNodeKind.Gain => GainFor(described, preparation),
             _ => throw new ArgumentException($"Unknown node kind {described.Kind}.", nameof(described)),
         };
 
-    private GainNode GainFor(DescribedNode described)
+    private GainNode GainFor(DescribedNode described, Preparation? preparation)
     {
-        if (_gains.TryGetValue(described.Key, out var node))
+        var gains = preparation?.Gains ?? _gains;
+        if (gains.TryGetValue(described.Key, out var node))
         {
-            node.Gain = described.Gain;
+            if (preparation is null)
+            {
+                node.Gain = described.Gain;
+            }
+
             return node;
         }
 
-        return _gains[described.Key] = new GainNode(described.Name, described.Gain);
+        return gains[described.Key] = new GainNode(described.Name, described.Gain);
     }
 
-    private ClipPlayerNode ClipsFor(DescribedNode described, ImmutableArray<string>.Builder problems)
+    private ClipPlayerNode ClipsFor(DescribedNode described, ImmutableArray<string>.Builder problems, Preparation? preparation)
     {
         var regions = described.Regions;
 
         // Only the gain or fades changed: the node keeps its streams. Anything else (or a node closed elsewhere) opens
         // the clips again.
-        if (_clips.TryGetValue(described.Key, out var entry) && !entry.Node.IsClosed && entry.Regions.Length == regions.Length && entry.Regions.Zip(regions).All(p => p.First.SameStream(p.Second)))
+        var clips = preparation?.Clips ?? _clips;
+        if (clips.TryGetValue(described.Key, out var entry) && !entry.Node.IsClosed &&
+            entry.Regions.Length == regions.Length && entry.Regions.Zip(regions).All(p => p.First.SameStream(p.Second)))
         {
             if (!entry.Regions.SequenceEqual(regions))
             {
-                entry.Node.UpdateEnvelopes(regions);
-                _clips[described.Key] = entry with { Regions = regions };
+                if (preparation is null)
+                {
+                    entry.Node.UpdateEnvelopes(regions);
+                }
+
+                clips[described.Key] = entry with { Regions = regions };
             }
         }
         else
         {
-            if (_clips.TryGetValue(described.Key, out var replaced))
+            if (clips.TryGetValue(described.Key, out var replaced))
             {
-                _retired.Add(replaced.Node);
+                (preparation?.Retired ?? _retired).Add(replaced.Node);
             }
 
             var node = ClipPlayerNode.Open(described.Name, regions, _sampleRate, _blockFrames, out var opened);
-            entry = (regions, node, opened);
-            _clips[described.Key] = entry;
+            preparation?.Opened.Add(node);
+            entry = new ClipEntry(regions, node, opened);
+            clips[described.Key] = entry;
         }
 
         foreach (var problem in entry.Problems)
@@ -346,7 +461,7 @@ public sealed class AudioGraphRealizer : IDisposable
         return entry.Node;
     }
 
-    private AudioNode PluginFor(DescribedNode described, ImmutableArray<string>.Builder problems, ImmutableDictionary<Guid, int>.Builder latency)
+    private AudioNode PluginFor(DescribedNode described, ImmutableArray<string>.Builder problems, ImmutableDictionary<Guid, int>.Builder latency, Preparation? preparation)
     {
         // The describing side only describes a plugin node for a running instance at this rate and block size; one
         // that stopped since plays silence until the graph is described again.
@@ -356,16 +471,31 @@ public sealed class AudioGraphRealizer : IDisposable
             return new SilentNode();
         }
 
-        if (!_plugins.TryGetValue(described.Key, out var node) || !ReferenceEquals(node.Processor, instance))
+        var plugins = preparation?.Nodes ?? _plugins;
+        if (!plugins.TryGetValue(described.Key, out var node) || !ReferenceEquals(node.Processor, instance))
         {
-            if (_plugins.TryGetValue(described.Key, out var replaced))
+            if (preparation is null && plugins.TryGetValue(described.Key, out var replaced))
             {
                 replaced.Processor.Changed -= OnPluginChanged;
             }
 
             node = new PluginNode(instance, described.Name, _blockFrames);
-            instance.Changed += OnPluginChanged;
-            _plugins[described.Key] = node;
+            if (preparation is null)
+            {
+                instance.Changed += OnPluginChanged;
+            }
+
+            plugins[described.Key] = node;
+        }
+
+        if (preparation is not null)
+        {
+            if (!preparation.Schedules.TryGetValue(described.Key, out var schedule) || !described.Schedule.HasSameContent(schedule))
+            {
+                preparation.Schedules[described.Key] = described.Schedule;
+            }
+
+            return node;
         }
 
         // The depth the description asks for (1 where its output is played in the same block, ADR 0056), before its latency.
@@ -384,18 +514,28 @@ public sealed class AudioGraphRealizer : IDisposable
         return node;
     }
 
-    private void LetGo(ImmutableHashSet<Guid> retained)
+    private void LetGo(ImmutableHashSet<Guid> retained, Preparation? preparation)
     {
-        foreach (var gone in _plugins.Keys.Where(key => !retained.Contains(key)).ToList())
+        var plugins = preparation?.Nodes ?? _plugins;
+        foreach (var gone in plugins.Keys.Where(key => !retained.Contains(key)).ToList())
         {
-            _plugins[gone].Processor.Changed -= OnPluginChanged;
-            _plugins.Remove(gone);
+            if (preparation is null)
+            {
+                plugins[gone].Processor.Changed -= OnPluginChanged;
+            }
+            else
+            {
+                preparation.Schedules.Remove(gone);
+            }
+
+            plugins.Remove(gone);
         }
 
-        foreach (var gone in _clips.Keys.Where(key => !retained.Contains(key)).ToList())
+        var clips = preparation?.Clips ?? _clips;
+        foreach (var gone in clips.Keys.Where(key => !retained.Contains(key)).ToList())
         {
-            _retired.Add(_clips[gone].Node);
-            _clips.Remove(gone);
+            (preparation?.Retired ?? _retired).Add(clips[gone].Node);
+            clips.Remove(gone);
         }
     }
 

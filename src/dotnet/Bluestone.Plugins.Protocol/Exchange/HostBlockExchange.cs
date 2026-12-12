@@ -22,17 +22,21 @@ public sealed class HostBlockExchange : IDisposable
     private long _inputEventsDropped;
     private long _parameterChangesDropped;
 
-    private HostBlockExchange(string path, MappedRegion region, ExchangeLayout layout, uint generation)
+    private HostBlockExchange(string path, MappedRegion region, ExchangeLayout layout, uint generation, long firstUnusedBlockIndex)
     {
         Path = path;
         _region = region;
         _layout = layout;
         Generation = generation;
+        FirstUnusedBlockIndex = firstUnusedBlockIndex;
     }
 
     public string Path { get; }
 
     public uint Generation { get; }
+
+    /// <summary>The first index above all slots that can still complete when the previous driver has stopped submitting.</summary>
+    public long FirstUnusedBlockIndex { get; }
 
     public ExchangeOptions Options => _layout.Options;
 
@@ -72,8 +76,9 @@ public sealed class HostBlockExchange : IDisposable
     /// <summary>
     /// Maps an exchange file that a worker created. The header must match <paramref name="expectedGeneration"/> and
     /// <paramref name="expectedOptions"/> exactly; anything else throws <see cref="ProtocolException"/>.
+    /// With <paramref name="continueBlockIndices"/>, the caller is taking over from a stopped host driver.
     /// </summary>
-    public static HostBlockExchange Open(string path, uint expectedGeneration, ExchangeOptions expectedOptions)
+    public static HostBlockExchange Open(string path, uint expectedGeneration, ExchangeOptions expectedOptions, bool continueBlockIndices = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         var layout = new ExchangeLayout(expectedOptions);
@@ -95,7 +100,21 @@ public sealed class HostBlockExchange : IDisposable
             Require(Int(header, ExchangeLayout.EventRecordBytesOffset) == PluginEvent.RecordBytes, "event record size differs");
             Require(Int(header, ExchangeLayout.SlotStrideOffset) == layout.SlotStride, "slot stride differs");
             Require(region.Length >= layout.TotalBytes, "file is shorter than its layout");
-            return new HostBlockExchange(path, region, layout, generation);
+            var firstUnusedBlockIndex = 0L;
+            for (var i = 0; continueBlockIndices && i < expectedOptions.SlotCount; i++)
+            {
+                var slot = layout.SlotOffset(i);
+                // No other host may be submitting while a driver attaches. A worker can advance a slot to Done,
+                // but cannot change its index or turn a Free slot into work.
+                if (Volatile.Read(ref region.Int32At(slot + ExchangeLayout.SlotStateOffset)) != (int)SlotState.Free)
+                {
+                    var index = Volatile.Read(ref region.Int64At(slot + ExchangeLayout.SlotBlockIndexOffset));
+                    Require(index is >= 0 and < long.MaxValue, "block index outside its range");
+                    firstUnusedBlockIndex = Math.Max(firstUnusedBlockIndex, index + 1);
+                }
+            }
+
+            return new HostBlockExchange(path, region, layout, generation, firstUnusedBlockIndex);
         }
         catch
         {
