@@ -5,7 +5,8 @@ using Bluestone.Plugins.Protocol;
 namespace Bluestone.Engine;
 
 /// <summary>One driver per mapped exchange. Candidates, published owners and retiring readers each pin their instance.</summary>
-internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>? beforeAttach = null, Action? beforeReclaim = null) : IDisposable
+internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>? beforeAttach = null, Action? beforeReclaim = null,
+    LeaseTiming? leaseTiming = null) : IDisposable
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _exchanges = new(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -117,9 +118,11 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
     }
 
     /// <summary>Disposes retired mappings off the executors, retaining the reservation until disposal completes.</summary>
-    public void Reclaim()
+    public void Reclaim() => Reclaim(int.MaxValue);
+
+    public void Reclaim(int budget)
     {
-        while (true)
+        for (var i = 0; i < budget; i++)
         {
             Entry entry;
             lock (_gate)
@@ -139,7 +142,9 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
             }
 
             beforeReclaim?.Invoke();
+            var detach = entry.Path is null ? 0 : leaseTiming.Start();
             entry.Instance!.Dispose();
+            var detached = detach == 0 ? 0 : leaseTiming.Start();
             lock (_gate)
             {
                 if (entry.Path is { } path)
@@ -152,6 +157,7 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
             }
 
             entry.Disposed.SetResult();
+            leaseTiming.Record(LeasePhase.MappedDetach, detach, detached, entry.Driver.Route ?? -1, 1);
         }
     }
 

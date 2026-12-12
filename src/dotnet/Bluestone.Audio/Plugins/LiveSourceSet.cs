@@ -16,6 +16,7 @@ public sealed class LiveSourceSet : ILiveEventSource
     // Audio thread: the sources it rendered last.
     private Selection _active = new([], 0);
     private long _observed;
+    private bool _detached;
 
     /// <summary>Sources in the set. Any thread.</summary>
     public int Count => Volatile.Read(ref _selection).Sources.Length;
@@ -143,6 +144,12 @@ public sealed class LiveSourceSet : ILiveEventSource
 
     private static readonly Selection Empty = new([], 0);
 
+    // The destination's last reader and release job have completed. This tracker is specific to one binding era.
+    internal void CompleteDetach() => Volatile.Write(ref _detached, true);
+
+    // The legacy adapter may reuse its set, so acknowledge only the selections that precede this notification.
+    internal void CompleteLegacyDetach() => Volatile.Write(ref _observed, Volatile.Read(ref _selection).Version);
+
     internal sealed record Selection(ILiveEventSource[] Sources, long Version,
         ILiveEventSource[]? Identities = null, HashSet<ILiveEventSource>? Membership = null);
 
@@ -157,6 +164,6 @@ public sealed class LiveSourceSet : ILiveEventSource
             _version = version;
         }
 
-        public bool IsComplete => _set is null || Volatile.Read(ref _set._observed) >= _version;
+        public bool IsComplete => _set is null || Volatile.Read(ref _set._detached) || Volatile.Read(ref _set._observed) >= _version;
     }
 }

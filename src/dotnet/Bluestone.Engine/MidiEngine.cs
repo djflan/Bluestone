@@ -36,7 +36,11 @@ internal sealed class MidiEngine : IDisposable
     private static readonly TimeSpan IdleStatusInterval = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan TimingInterval = TimeSpan.FromMilliseconds(250);
 
-    private readonly LinkedList<EngineRoute> _retiredRoutes = [];
+    internal const int RouteRetireBudget = 16;
+    private LinkedList<EngineRoute> _retirementInbox = [];
+    private LinkedList<EngineRoute> _retirementBatch = [];
+    private readonly LinkedList<EngineRoute> _waitingRetirements = [];
+    private readonly Lock _routeReclaim = new();
     private readonly Dictionary<int, object> _routeRequests = [];
     private readonly bool _restarted;
     private readonly SystemMonotonicClock _clock = SystemMonotonicClock.Instance;
@@ -48,13 +52,15 @@ internal sealed class MidiEngine : IDisposable
 
     // Live routes: the input callbacks, the live thread, and the control thread, under _routes.
     private readonly Lock _routes = new();
-    private RouteTable _routeTable = new([], []);
+    private RouteTable _routeTable = new([], [], []);
     private IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> _instruments = new Dictionary<Guid, (PluginNode, int)>();
     private long _bindingVersion;
     private GraphRouting? _graphRouting;
     private readonly PluginRegistry _plugins;
     private readonly bool _ownsPlugins;
     private readonly Action<int>? _beforeRouteCommit;
+    private readonly Action<int>? _beforeRouteRelease;
+    private readonly LeaseTiming? _leaseTiming;
     private Guid _thruTrack;
     private bool _hasThru;
     private readonly Thread? _liveThread;
@@ -88,12 +94,17 @@ internal sealed class MidiEngine : IDisposable
     /// <param name="plugins">The plugin instances the engine drives, shared with the audio graph (plugin MIDI effects on routes).</param>
     /// <param name="meter">Where live notes into plugin instruments are measured.</param>
     /// <param name="beforeRouteCommit">For deterministic tests: source and listener selections have been prepared but not published.</param>
-    public MidiEngine(bool restarted, bool startThreads = true, PluginRegistry? plugins = null, LiveMeter? meter = null, Action<int>? beforeRouteCommit = null)
+    /// <param name="beforeRouteRelease">For deterministic tests: immediately before an old route is released.</param>
+    /// <param name="leaseTiming">Optional control-side phase samples. Never called by receive or the live pump.</param>
+    public MidiEngine(bool restarted, bool startThreads = true, PluginRegistry? plugins = null, LiveMeter? meter = null, Action<int>? beforeRouteCommit = null,
+        Action<int>? beforeRouteRelease = null, LeaseTiming? leaseTiming = null)
     {
         _restarted = restarted;
         _ownsPlugins = plugins is null;
-        _plugins = plugins ?? new PluginRegistry(restarted);
+        _plugins = plugins ?? new PluginRegistry(restarted, leaseTiming: leaseTiming);
         _beforeRouteCommit = beforeRouteCommit;
+        _beforeRouteRelease = beforeRouteRelease;
+        _leaseTiming = leaseTiming;
         Meter = meter ?? new LiveMeter();
         Playback = new PlaybackEngine(_clock, _tempo);
         if (startThreads)
@@ -309,11 +320,6 @@ internal sealed class MidiEngine : IDisposable
         lock (_routes)
         {
             var now = _clock.Now;
-            for (var retiring = _retiredRoutes.First; retiring is not null; retiring = retiring.Next)
-            {
-                retiring.Value.CompleteRetirement();
-            }
-
             var tempo = Tempo();
             var stopped = StoppedTempo();
             foreach (var route in _routeTable.ById.Values)
@@ -349,33 +355,52 @@ internal sealed class MidiEngine : IDisposable
 
     internal Func<RoutingCommit> PrepareInstruments(AudioEngine? engine, AudioGraph? graph,
         IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> instruments, Action publish,
-        IReadOnlyDictionary<Guid, PluginNode.Retirement>? releases = null)
+        IReadOnlyDictionary<Guid, PluginNode.Retirement>? releases = null,
+        IReadOnlyDictionary<PluginNode, PluginNode.Retirement>? retiring = null, long graphId = -1)
     {
         var basis = Volatile.Read(ref _routeTable);
         var version = Volatile.Read(ref _bindingVersion);
         var prior = Volatile.Read(ref _graphRouting);
         var next = GraphRouting.Prepare(engine, graph, instruments, basis, prior, version + 1, releases);
+        if (retiring is not null)
+        {
+            foreach (var (node, job) in retiring)
+            {
+                job.SetDetachedTracker(prior?.Nodes.GetValueOrDefault(node)?.Tracker);
+            }
+        }
         return () =>
         {
             if (!_routes.TryEnter())
             {
+                _leaseTiming.Count(LeasePhase.GraphCommitBusy, graphId);
                 return RoutingCommit.Busy;
             }
 
+            var start = _leaseTiming.Start();
+            var outcome = RoutingCommit.Busy;
             try
             {
                 if (!ReferenceEquals(basis, _routeTable) || version != _bindingVersion)
                 {
-                    return RoutingCommit.Stale;
+                    return outcome = RoutingCommit.Stale;
                 }
 
                 PublishRouting(next);
                 publish();
-                return RoutingCommit.Published;
+                return outcome = RoutingCommit.Published;
             }
             finally
             {
                 _routes.Exit();
+                if (outcome == RoutingCommit.Published)
+                {
+                    _leaseTiming.Record(LeasePhase.GraphCommit, start, graphId);
+                }
+                else if (outcome == RoutingCommit.Stale)
+                {
+                    _leaseTiming.Count(LeasePhase.GraphCommitStale, graphId);
+                }
             }
         };
     }
@@ -388,59 +413,90 @@ internal sealed class MidiEngine : IDisposable
         Interlocked.Increment(ref _bindingVersion);
     }
 
-    // Audio control side, once a removed node can no longer be reached by an audio reader.
+    // Legacy observer used by the stand-in rigs. Production jobs signal their exact retired tracker directly.
     internal void InstrumentsRetired(IReadOnlyList<PluginNode> nodes)
     {
-        lock (_routes)
+        if (Volatile.Read(ref _graphRouting) is not null)
         {
-            foreach (var node in nodes)
+            return;
+        }
+
+        var active = Volatile.Read(ref _instruments).Values.Select(entry => entry.Node).ToHashSet();
+        foreach (var node in nodes)
+        {
+            if (!active.Contains(node) && node.LiveSource is LiveSourceSet set)
             {
-                if (_instruments.Values.Any(i => ReferenceEquals(i.Node, node)))
-                {
-                    continue;
-                }
-
-                foreach (var route in _routeTable.ById.Values)
-                {
-                    route.InstrumentRetired(node);
-                }
-
-                foreach (var route in _retiredRoutes)
-                {
-                    route.InstrumentRetired(node);
-                }
+                set.CompleteLegacyDetach();
             }
         }
     }
 
     internal void ReclaimRoutes()
     {
-        List<EngineRoute>? ready = null;
-        lock (_routes)
+        if (!_routeReclaim.TryEnter())
         {
-            var retiring = _retiredRoutes.First;
-            while (retiring is not null)
+            return;
+        }
+
+        try
+        {
+            if (!_running)
             {
-                var next = retiring.Next;
-                if (retiring.Value.CanReclaim)
+                return;
+            }
+
+            // Producers append preallocated nodes under the publication gate. Take ownership with a
+            // pointer swap; no route inspection, release, or allocation under that gate.
+            if (_retirementBatch.Count == 0 && _routes.TryEnter())
+            {
+                try
                 {
-                    _retiredRoutes.Remove(retiring);
-                    (ready ??= []).Add(retiring.Value);
+                    (_retirementBatch, _retirementInbox) = (_retirementInbox, _retirementBatch);
+                }
+                finally
+                {
+                    _routes.Exit();
+                }
+            }
+
+            for (var i = 0; i < RouteRetireBudget && _retirementBatch.First is { } incoming; i++)
+            {
+                _retirementBatch.RemoveFirst();
+                _waitingRetirements.AddLast(incoming);
+            }
+
+            var budget = Math.Min(RouteRetireBudget, _waitingRetirements.Count);
+            for (var i = 0; i < budget; i++)
+            {
+                var node = _waitingRetirements.First!;
+                _waitingRetirements.RemoveFirst();
+                var route = node.Value;
+                var poll = _leaseTiming.Start();
+                if (!route.CanCompleteRetirement())
+                {
+                    _waitingRetirements.AddLast(node);
+                    _leaseTiming.Record(LeasePhase.RouteReclaimPoll, poll, route.Id);
+                    continue;
                 }
 
-                retiring = next;
-            }
-        }
-
-        if (ready is not null)
-        {
-            foreach (var route in ready)
-            {
+                _leaseTiming.Record(LeasePhase.RouteReclaimPoll, poll, route.Id);
+                _leaseTiming.Record(LeasePhase.RouteRetireResidence, route.RetiredAt, route.Id);
+                _beforeRouteRelease?.Invoke(route.Id);
+                var release = _leaseTiming.Start();
+                route.CompleteRetirement();
+                _leaseTiming.Record(LeasePhase.RouteRelease, release, route.Id);
+                var reclaim = _leaseTiming.Start();
+                var count = route.Leases.Count;
                 route.DropLeases();
+                _leaseTiming.Record(LeasePhase.RouteReclaim, reclaim, route.Id, count);
             }
-        }
 
-        _plugins.Reclaim();
+            _plugins.Reclaim(RouteRetireBudget);
+        }
+        finally
+        {
+            _routeReclaim.Exit();
+        }
     }
 
     /// <summary>
@@ -502,19 +558,27 @@ internal sealed class MidiEngine : IDisposable
                 Retire(route);
             }
 
-            _routeTable = new([], []);
-            foreach (var route in _retiredRoutes)
+            _routeTable = new([], [], []);
+        }
+
+        lock (_routeReclaim)
+        {
+            foreach (var pending in new[] { _waitingRetirements, _retirementBatch, _retirementInbox })
             {
-                route.CompleteRetirement();
+                foreach (var route in pending)
+                {
+                    if (route.CanCompleteRetirement())
+                    {
+                        route.CompleteRetirement();
+                    }
+
+                    route.DropLeases();
+                }
+
+                pending.Clear();
             }
         }
 
-        foreach (var route in _retiredRoutes)
-        {
-            route.DropLeases();
-        }
-
-        _retiredRoutes.Clear();
         if (_ownsPlugins)
         {
             _plugins.Dispose();
@@ -635,14 +699,20 @@ internal sealed class MidiEngine : IDisposable
         if (_graphRouting is not null)
         {
             route.BeginRetirement();
-            _retiredRoutes.AddLast(route.Retirement);
+            QueueRetirement(route);
             return;
         }
 
         route.BeginRetirement();
         route.BindSource(null);
         route.Unbind();
-        _retiredRoutes.AddLast(route.Retirement);
+        QueueRetirement(route);
+    }
+
+    private void QueueRetirement(EngineRoute route)
+    {
+        route.RetiredAt = _leaseTiming.Start();
+        _retirementInbox.AddLast(route.Retirement);
     }
 
     private void Open(OpenOutput open, List<EngineProblem> problems)
@@ -756,6 +826,8 @@ internal sealed class MidiEngine : IDisposable
             _routeRequests[spec.Route] = request;
         }
 
+        var prepare = _leaseTiming.Start();
+        var preparePhase = LeasePhase.RoutePrepare;
         var leases = new List<PluginRegistry.Lease>();
         var acquired = new HashSet<Guid>();
         var driver = new PluginRegistry.Driver(spec.Route, spec.Instrument);
@@ -779,8 +851,11 @@ internal sealed class MidiEngine : IDisposable
                 var routing = Volatile.Read(ref _graphRouting);
                 var nextRouting = routing?.With(updated, bindingVersion + 1);
                 var binding = routing is null ? PrepareBinding(previous, route, instruments) : null;
+                _leaseTiming.Record(preparePhase, prepare, spec.Route);
                 _beforeRouteCommit?.Invoke(spec.Route);
-                EnterRouteCommit();
+                var busy = EnterRouteCommit();
+                var start = _leaseTiming.Start();
+                var stale = false;
                 try
                 {
                     if (!ReferenceEquals(_routeRequests.GetValueOrDefault(spec.Route), request))
@@ -790,6 +865,7 @@ internal sealed class MidiEngine : IDisposable
 
                     if (!ReferenceEquals(basis, _routeTable) || bindingVersion != _bindingVersion)
                     {
+                        stale = true;
                         continue;
                     }
 
@@ -799,13 +875,12 @@ internal sealed class MidiEngine : IDisposable
                         return;
                     }
 
+                    route.Predecessor = previous?.Completion ?? basis.RetiringById.GetValueOrDefault(spec.Route);
+                    CommitRouteBinding(previous, routing, nextRouting, binding);
                     if (previous is not null)
                     {
-                        route.Predecessor = previous;
-                        _retiredRoutes.AddLast(previous.Retirement);
+                        QueueRetirement(previous);
                     }
-
-                    CommitRouteBinding(previous, routing, nextRouting, binding);
                     Volatile.Write(ref _routeTable, updated);
                     committed = true;
                     return;
@@ -813,6 +888,18 @@ internal sealed class MidiEngine : IDisposable
                 finally
                 {
                     _routes.Exit();
+                    if (committed)
+                    {
+                        _leaseTiming.Record(LeasePhase.RouteCommit, start, spec.Route);
+                    }
+
+                    _leaseTiming.Count(LeasePhase.RouteCommitBusy, spec.Route, busy);
+                    if (stale)
+                    {
+                        _leaseTiming.Count(LeasePhase.RouteCommitStale, spec.Route);
+                        preparePhase = LeasePhase.RouteReprepare;
+                        prepare = _leaseTiming.Start();
+                    }
                 }
             }
         }
@@ -856,15 +943,21 @@ internal sealed class MidiEngine : IDisposable
             _routeRequests[id] = request;
         }
 
+        var preparePhase = LeasePhase.RoutePrepare;
         while (true)
         {
+            var prepare = _leaseTiming.Start();
             var basis = Volatile.Read(ref _routeTable);
             var updated = basis.With(id, null, out var previous);
             var bindingVersion = Volatile.Read(ref _bindingVersion);
             var routing = Volatile.Read(ref _graphRouting);
             var nextRouting = routing?.With(updated, bindingVersion + 1);
             var binding = routing is null ? PrepareBinding(previous, null, Volatile.Read(ref _instruments)) : null;
-            EnterRouteCommit();
+            _leaseTiming.Record(preparePhase, prepare, id);
+            var busy = EnterRouteCommit();
+            var start = _leaseTiming.Start();
+            var stale = false;
+            var committed = false;
             try
             {
                 if (!ReferenceEquals(_routeRequests.GetValueOrDefault(id), request))
@@ -874,6 +967,7 @@ internal sealed class MidiEngine : IDisposable
 
                 if (!ReferenceEquals(basis, _routeTable) || bindingVersion != _bindingVersion)
                 {
+                    stale = true;
                     continue;
                 }
 
@@ -881,8 +975,9 @@ internal sealed class MidiEngine : IDisposable
                 if (previous is not null)
                 {
                     CommitRouteBinding(previous, routing, nextRouting, binding);
-                    _retiredRoutes.AddLast(previous.Retirement);
+                    QueueRetirement(previous);
                     Volatile.Write(ref _routeTable, updated);
+                    committed = true;
                 }
 
                 return;
@@ -890,6 +985,17 @@ internal sealed class MidiEngine : IDisposable
             finally
             {
                 _routes.Exit();
+                if (committed)
+                {
+                    _leaseTiming.Record(LeasePhase.RouteCommit, start, id);
+                }
+
+                _leaseTiming.Count(LeasePhase.RouteCommitBusy, id, busy);
+                if (stale)
+                {
+                    _leaseTiming.Count(LeasePhase.RouteCommitStale, id);
+                    preparePhase = LeasePhase.RouteReprepare;
+                }
             }
         }
     }
@@ -984,15 +1090,20 @@ internal sealed class MidiEngine : IDisposable
     }
 
     // The control thread retries away from the commit. It never waits while holding the route gate.
-    private void EnterRouteCommit()
+    private int EnterRouteCommit()
     {
+        var busy = 0;
         while (!_routes.TryEnter())
         {
+            busy++;
             Thread.Yield();
         }
+
+        return busy;
     }
 
-    private sealed record RouteTable(Dictionary<int, EngineRoute> ById, Dictionary<Guid, EngineRoute[]> ByTrack)
+    private sealed record RouteTable(Dictionary<int, EngineRoute> ById, Dictionary<Guid, EngineRoute[]> ByTrack,
+        Dictionary<int, EngineRoute.ReleaseFence> RetiringById)
     {
         public RouteTable With(int id, EngineRoute? next, out EngineRoute? previous)
         {
@@ -1004,13 +1115,16 @@ internal sealed class MidiEngine : IDisposable
 
             Dictionary<int, EngineRoute> byId = new(ById);
             Dictionary<Guid, EngineRoute[]> byTrack = new(ByTrack);
+            var retiring = RetiringById.Where(p => !p.Value.IsComplete).ToDictionary();
             if (next is null)
             {
                 byId.Remove(id);
+                retiring[id] = previous!.Completion;
             }
             else
             {
                 byId[id] = next;
+                retiring.Remove(id);
                 Index(next.Track);
             }
 
@@ -1019,7 +1133,7 @@ internal sealed class MidiEngine : IDisposable
                 Index(previous.Track);
             }
 
-            return new RouteTable(byId, byTrack);
+            return new RouteTable(byId, byTrack, retiring);
 
             void Index(Guid track)
             {

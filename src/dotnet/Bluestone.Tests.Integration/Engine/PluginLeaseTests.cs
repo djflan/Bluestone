@@ -343,7 +343,8 @@ public sealed class PluginLeaseTests
         var ct = TestContext.Current.CancellationToken;
         using var entered = new ManualResetEventSlim();
         using var resume = new ManualResetEventSlim();
-        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        var samples = new List<LeaseSample>();
+        using var midi = new MidiEngine(restarted: false, startThreads: false, leaseTiming: new LeaseTiming(samples.Add));
         using var engine = new AudioEngine(48_000, 64, streamFromDisk: false, trackRetirements: true);
         var sourceId = Guid.NewGuid();
         var targetId = Guid.NewGuid();
@@ -371,6 +372,10 @@ public sealed class PluginLeaseTests
             resume.Set();
             await rendering.WaitAsync(Limit, ct);
         }
+
+        var rejected = Assert.Single(samples, s => s.Phase == LeasePhase.GraphCommitStale);
+        Assert.Equal((0L, 0L, 1), (rejected.Start, rejected.End, rejected.Count));
+        Assert.Equal(2, samples.Count(s => s.Phase == LeasePhase.GraphCommit));
 
         Assert.Collection(instrument.Blocks[0], e =>
         {
@@ -419,8 +424,10 @@ public sealed class PluginLeaseTests
         }
     }
 
-    [Fact]
-    public void SoftwareRetirement_ReleasesHeldNotesAfterPanicAndBeforeReplacementStarts()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SoftwareRetirement_ReleasesHeldNotesAfterPanicAndBeforeReplacementStarts(bool removeFirst)
     {
         using var midi = new MidiEngine(restarted: false, startThreads: false);
         var track = Guid.NewGuid();
@@ -434,18 +441,103 @@ public sealed class PluginLeaseTests
         Assert.Equal(new byte[] { 0x90, 60, 100 }, Assert.Single(sounded.Events).Bytes.ToArray());
 
         Assert.Empty(midi.Apply(new Panic()));
+        if (removeFirst)
+        {
+            Assert.Empty(midi.Apply(new RemoveRoute(route.Route)));
+        }
+
         Assert.Empty(midi.Apply(route));
         Assert.True(midi.PostLive(track, 0x90, 61, 100, SystemMonotonicClock.Instance.Now));
         midi.PumpRoutes();
         midi.Playback.Pump();
 
+        var panic = Assert.IsType<MidiBatch>(midi.Outbound.Drain());
+        var output = panic.Events.Where(e => e.Kind == MidiEventKind.Output && e.Bytes.Span[0] == 0xB0).Select(e => e.Bytes.ToArray()).ToArray();
+        Assert.All(panic.Events, e => Assert.Equal(0xB0, e.Bytes.Span[0] & 0xF0));
+        Assert.Collection(output,
+            bytes => Assert.Equal(new byte[] { 0xB0, 64, 0 }, bytes),
+            bytes => Assert.Equal(new byte[] { 0xB0, 123, 0 }, bytes),
+            bytes => Assert.Equal(new byte[] { 0xB0, 120, 0 }, bytes));
+
+        midi.ReclaimRoutes();
+        midi.PumpRoutes();
+        midi.Playback.Pump();
         var batch = Assert.IsType<MidiBatch>(midi.Outbound.Drain());
-        var output = batch.Events.Where(e => e.Kind == MidiEventKind.Output).Select(e => e.Bytes.ToArray()).ToArray();
-        Assert.Equal(new byte[] { 0xB0, 64, 0 }, output[0]);
-        Assert.Equal(new byte[] { 0xB0, 123, 0 }, output[1]);
-        Assert.Equal(new byte[] { 0xB0, 120, 0 }, output[2]);
-        Assert.Equal(new byte[] { 0x80, 60, 64 }, output[^2]);
-        Assert.Equal(new byte[] { 0x90, 61, 100 }, output[^1]);
+        Assert.Collection(batch.Events,
+            e => Assert.Equal(new byte[] { 0x80, 60, 64 }, e.Bytes.ToArray()),
+            e => Assert.Equal(new byte[] { 0x90, 61, 100 }, e.Bytes.ToArray()));
+    }
+
+    [Fact]
+    public async Task StalledRouteRelease_DoesNotBlockReceiveOrActivePump()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var entered = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        using var midi = new MidiEngine(restarted: false, startThreads: false, beforeRouteRelease: _ =>
+        {
+            entered.Set();
+            Assert.True(resume.Wait(Limit, ct));
+        });
+        var active = Guid.NewGuid();
+        Assert.Empty(midi.Apply(new OpenOutput(1, "test", "output", "Output", Forwarded: true, Scheduled: false)));
+        Assert.Empty(midi.Apply(new SetRoute(1, Guid.NewGuid(), 1, 960, [])));
+        Assert.Empty(midi.Apply(new SetRoute(2, active, 1, 960, [])));
+        Assert.Empty(midi.Apply(new SetThru(active)));
+        Assert.Empty(midi.Apply(new RemoveRoute(1)));
+        var input = midi.AddTestInput(1, "test", "Input");
+        var reclaim = Task.Run(() =>
+        {
+            midi.PumpRoutes();
+            midi.ReclaimRoutes();
+        }, ct);
+        Task? progress = null;
+        try
+        {
+            Assert.True(entered.Wait(Limit, ct));
+            progress = Task.Run(() =>
+            {
+                midi.Receive(input, [0x90, 67, 100], SystemMonotonicClock.Instance.Now);
+                midi.PumpRoutes();
+                midi.Playback.Pump();
+            }, ct);
+            await progress.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            var batch = Assert.IsType<MidiBatch>(midi.Outbound.Drain());
+            Assert.Contains(batch.Events, e => e.Kind == MidiEventKind.Output && e.Bytes.Span.SequenceEqual(new byte[] { 0x90, 67, 100 }));
+        }
+        finally
+        {
+            resume.Set();
+            await reclaim.WaitAsync(Limit, ct);
+            if (progress is not null)
+            {
+                await progress.WaitAsync(Limit, ct);
+            }
+        }
+    }
+
+    [Fact]
+    public void ARouteRetirementBacklog_IsDrainedInBoundedPasses()
+    {
+        const int routes = 40;
+        var releases = new List<int>();
+        using var midi = new MidiEngine(restarted: false, startThreads: false, beforeRouteRelease: releases.Add);
+        Assert.Empty(midi.Apply(new OpenOutput(1, "test", "output", "Output", Forwarded: true, Scheduled: false)));
+        for (var i = 0; i < routes; i++)
+        {
+            Assert.Empty(midi.Apply(new SetRoute(i, Guid.NewGuid(), 1, 960, [])));
+            Assert.Empty(midi.Apply(new RemoveRoute(i)));
+        }
+
+        midi.PumpRoutes();
+        midi.ReclaimRoutes();
+        Assert.Equal(16, releases.Count);
+        for (var i = 0; i < routes; i++)
+        {
+            midi.ReclaimRoutes();
+        }
+
+        Assert.Equal(Enumerable.Range(0, routes), releases);
     }
 
     [Fact]
@@ -608,12 +700,14 @@ public sealed class PluginLeaseTests
     public void ReplacingDestination_WaitsForReleaseAcknowledgmentOrAnExplicitWorkerFailure(bool workerDied)
     {
         using var folder = new ScratchFolder();
-        using var registry = new PluginRegistry(restarted: false);
-        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
-        using var host = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: true, startThread: false, plugins: registry)
+        var samples = new List<LeaseSample>();
+        var timing = new LeaseTiming(samples.Add);
+        using var registry = new PluginRegistry(restarted: false, leaseTiming: timing);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry, leaseTiming: timing);
+        using var host = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: true, startThread: false,
+            plugins: registry, leaseTiming: timing)
         {
             RouteOwner = midi,
-            InstrumentsRetired = midi.InstrumentsRetired,
         };
         var shape = new ExchangeOptions(64, 0, 2, slotCount: 2);
         var firstPath = Path.Combine(folder.Path, "first.bsx");
@@ -635,6 +729,10 @@ public sealed class PluginLeaseTests
         Assert.Equal(2, sounded.InputEventCount);
         first.CompleteBlock(ref sounded, BlockStatus.Ok);
 
+        // There is no render between route removal and destination replacement. The old selection's release
+        // watermark would never advance on its own; its retirement job must acknowledge this exact tracker.
+        Assert.Empty(midi.Apply(new SetRoute(2, Guid.NewGuid(), -1, 960, [], device)));
+        Assert.Empty(midi.Apply(new RemoveRoute(2)));
         Load(2, nextPath);
         Assert.True(midi.PostLive(track, 0x90, 61, 100, SystemMonotonicClock.Instance.Now));
         Render();
@@ -648,6 +746,9 @@ public sealed class PluginLeaseTests
         Render();
         Assert.False(next.TryBeginBlock(out _));
         Assert.True(oldProcessor.IsAttached);
+        midi.ReclaimRoutes();
+        Assert.DoesNotContain(samples, s => s.Phase == LeasePhase.RouteReclaim);
+        Assert.DoesNotContain(samples, s => s.Phase is LeasePhase.GraphReclaim or LeasePhase.MappedDetach);
         Assert.Throws<InvalidOperationException>(() => registry.Acquire(device, new PluginRegistry.Driver(2, null), "Conflicting", Link(firstPath), []));
 
         if (workerDied)
@@ -667,6 +768,18 @@ public sealed class PluginLeaseTests
         next.CompleteBlock(ref replacement, BlockStatus.Ok);
         Load(3, nextPath);
         Assert.False(oldProcessor.IsAttached);
+        midi.ReclaimRoutes();
+        Assert.Single(samples, s => s.Phase == LeasePhase.RouteReclaim && s.Key == 2 && s.Count == 0);
+        var prepare = Assert.Single(samples, s => s.Phase == LeasePhase.GraphPrepare && s.Key == 2);
+        var commit = Assert.Single(samples, s => s.Phase == LeasePhase.GraphCommit && s.Key == 2);
+        var residence = Assert.Single(samples, s => s.Phase == LeasePhase.GraphRetireResidence && s.Key == 1);
+        var reclaim = Assert.Single(samples, s => s.Phase == LeasePhase.GraphReclaim && s.Key == 1);
+        var detach = Assert.Single(samples, s => s.Phase == LeasePhase.MappedDetach);
+        Assert.True(0 < prepare.Start && prepare.End <= commit.Start && commit.End <= residence.Start);
+        Assert.True(residence.End <= reclaim.Start && reclaim.End <= detach.Start && detach.Start <= detach.End);
+        Assert.Equal(1, reclaim.Count);
+        Assert.Single(samples, s => s.Phase == LeasePhase.RoutePrepare && s.Key == 1);
+        Assert.Single(samples, s => s.Phase == LeasePhase.RouteCommit && s.Key == 1);
         var reports = new List<EngineMessage>();
         host.Report(reports.Add);
         Assert.Equal(workerDied, reports.OfType<EngineProblem>().Any(p => p.Message.Contains("could not acknowledge", StringComparison.Ordinal)));

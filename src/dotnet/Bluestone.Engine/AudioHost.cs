@@ -58,13 +58,13 @@ internal sealed class AudioHost : IDisposable
     private readonly EngineAudioClickSource _audioClick;
     private readonly List<string> _attachProblems = [];
     private readonly Action<LoadAudioGraph>? _beforeGraphCommit;
+    private readonly LeaseTiming? _leaseTiming;
     private Dictionary<Guid, PluginRegistry.Lease> _graphLeases = [];
     private Dictionary<Guid, (PluginNode Node, int Delay)> _graphInstruments = [];
     private readonly AudioEngine.PluginReleaseQueue _pluginReleases = new();
     private Dictionary<Guid, PluginNode.Retirement> _pendingPluginReleases = [];
     private Dictionary<Guid, PluginRegistry.Lease>? _preparingLeases;
-    private readonly List<(AudioEngine.RenderFence Fence, Dictionary<Guid, PluginRegistry.Lease> Leases, PluginNode[] Nodes,
-        IReadOnlyList<ClipPlayerNode> Clips, PluginNode.Retirement[] Releases)> _retiredGraphs = [];
+    private readonly Queue<RetiredGraph> _retiredGraphs = [];
     private readonly Lock _queues = new();
     private readonly Queue<EngineMessage> _work = new();
     private readonly Queue<EngineMessage> _outbox = new();
@@ -104,11 +104,14 @@ internal sealed class AudioHost : IDisposable
     /// <param name="plugins">The plugin instances the engine drives, shared with live routes.</param>
     /// <param name="meter">Live notes into plugin instruments, measured by the routes; reported with the meters.</param>
     /// <param name="beforeGraphCommit">For deterministic tests: preparation finished, validation and publication have not run.</param>
-    public AudioHost(PlaybackEngine playback, IAudioBackend backend, bool restarted, bool test, bool startThread = true, PluginRegistry? plugins = null, LiveMeter? meter = null, Action<LoadAudioGraph>? beforeGraphCommit = null)
+    /// <param name="leaseTiming">Optional control-side phase samples. Never called by the audio callback.</param>
+    public AudioHost(PlaybackEngine playback, IAudioBackend backend, bool restarted, bool test, bool startThread = true, PluginRegistry? plugins = null,
+        LiveMeter? meter = null, Action<LoadAudioGraph>? beforeGraphCommit = null, LeaseTiming? leaseTiming = null)
     {
         _ownsPlugins = plugins is null;
-        _plugins = plugins ?? new PluginRegistry(restarted);
+        _plugins = plugins ?? new PluginRegistry(restarted, leaseTiming: leaseTiming);
         _beforeGraphCommit = beforeGraphCommit;
+        _leaseTiming = leaseTiming;
         _meter = meter ?? new LiveMeter();
         _playback = playback;
         _audioClick = new EngineAudioClickSource(playback);
@@ -529,12 +532,12 @@ internal sealed class AudioHost : IDisposable
         var release = PrepareReleases(empty, engine?.BlockFrames ?? 0);
         if (RouteOwner is { } midi)
         {
-            var clear = midi.PrepareInstruments(null, null, empty, static () => { }, release.Pending);
+            var clear = midi.PrepareInstruments(null, null, empty, static () => { }, release.Pending, release.Jobs);
             while (clear() is { } result && result != MidiEngine.RoutingCommit.Published)
             {
                 if (result == MidiEngine.RoutingCommit.Stale)
                 {
-                    clear = midi.PrepareInstruments(null, null, empty, static () => { }, release.Pending);
+                    clear = midi.PrepareInstruments(null, null, empty, static () => { }, release.Pending, release.Jobs);
                 }
 
                 Thread.Yield();
@@ -664,6 +667,7 @@ internal sealed class AudioHost : IDisposable
             return;
         }
 
+        var prepare = _leaseTiming.Start();
         _attachProblems.Clear();
         var candidate = new Dictionary<Guid, PluginRegistry.Lease>();
         var commands = new Dictionary<Guid, DescribedPluginLink>();
@@ -694,6 +698,7 @@ internal sealed class AudioHost : IDisposable
         }
         catch (InvalidOperationException ex)
         {
+            _leaseTiming.Record(LeasePhase.GraphPrepareRejected, prepare, load.GraphId);
             Drop(candidate);
             if (acknowledge)
             {
@@ -720,6 +725,7 @@ internal sealed class AudioHost : IDisposable
 
         if (_preparingLeases is null)
         {
+            _leaseTiming.Record(LeasePhase.GraphPrepareRejected, prepare, load.GraphId);
             Drop(candidate);
             return;
         }
@@ -735,6 +741,7 @@ internal sealed class AudioHost : IDisposable
         }
         catch
         {
+            _leaseTiming.Record(LeasePhase.GraphPrepareRejected, prepare, load.GraphId);
             Drop(candidate);
             throw;
         }
@@ -761,7 +768,8 @@ internal sealed class AudioHost : IDisposable
             .ToDictionary(p => p.Value.Item1, p => release.Pending[p.Key]));
         engine.PreparePublication(realized.Graph);
         var committed = false;
-        var install = RouteOwner?.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending);
+        var install = RouteOwner?.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending, release.Jobs, load.GraphId);
+        _leaseTiming.Record(LeasePhase.GraphPrepare, prepare, load.GraphId);
         _beforeGraphCommit?.Invoke(load);
         while (true)
         {
@@ -794,7 +802,9 @@ internal sealed class AudioHost : IDisposable
 
             if (result == MidiEngine.RoutingCommit.Stale)
             {
-                install = RouteOwner!.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending);
+                var reprepare = _leaseTiming.Start();
+                install = RouteOwner!.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending, release.Jobs, load.GraphId);
+                _leaseTiming.Record(LeasePhase.GraphReprepare, reprepare, load.GraphId);
             }
 
             Thread.Yield();
@@ -833,37 +843,35 @@ internal sealed class AudioHost : IDisposable
     private AttachedPluginInstance? ProcessorFor(DescribedNode described) =>
         _preparingLeases?.GetValueOrDefault(described.Key)?.Instance;
 
-    private sealed record ReleasePlan(Dictionary<Guid, PluginNode.Retirement> Pending, PluginNode[] Removed, PluginNode.Retirement[] Jobs);
+    private sealed record ReleasePlan(Dictionary<Guid, PluginNode.Retirement> Pending, Dictionary<PluginNode, PluginNode.Retirement> Jobs);
 
     private ReleasePlan PrepareReleases(IReadOnlyDictionary<Guid, (PluginNode Node, int Delay)> instruments, int frames)
     {
         var pending = _pendingPluginReleases.Where(p => !p.Value.IsComplete).ToDictionary();
-        var removed = new List<PluginNode>();
-        var jobs = new List<PluginNode.Retirement>();
+        var jobs = new Dictionary<PluginNode, PluginNode.Retirement>();
         foreach (var (key, entry) in _graphInstruments)
         {
             if (!ReferenceEquals(entry.Node, instruments.GetValueOrDefault(key).Node))
             {
                 var job = new PluginNode.Retirement(entry.Node, frames, pending.GetValueOrDefault(key));
                 pending[key] = job;
-                removed.Add(entry.Node);
-                jobs.Add(job);
+                jobs.Add(entry.Node, job);
             }
         }
 
-        return new(pending, [.. removed], [.. jobs]);
+        return new(pending, jobs);
     }
 
     private void QueueReleases(ReleasePlan release, AudioEngine.RenderFence readers, IReadOnlyList<ClipPlayerNode> clips)
     {
         _pendingPluginReleases = release.Pending;
-        if (_graphLeases.Count == 0 && release.Jobs.Length == 0 && clips.Count == 0)
+        if (_graphLeases.Count == 0 && release.Jobs.Count == 0 && clips.Count == 0)
         {
             return;
         }
 
-        _retiredGraphs.Add((readers, _graphLeases, release.Removed, clips, release.Jobs));
-        foreach (var job in release.Jobs)
+        _retiredGraphs.Enqueue(new RetiredGraph(readers, _graphLeases, clips, release.Jobs, _lastGraph?.Load.GraphId ?? -1, _leaseTiming.Start()));
+        foreach (var job in release.Jobs.Values)
         {
             _pluginReleases.Add(job, readers);
         }
@@ -871,32 +879,50 @@ internal sealed class AudioHost : IDisposable
 
     private void ReclaimGraphs(bool abandoning = false)
     {
-        for (var i = _retiredGraphs.Count - 1; i >= 0; i--)
+        const int budget = 16;
+        var count = abandoning ? _retiredGraphs.Count : Math.Min(_retiredGraphs.Count, budget);
+        for (var i = 0; i < count; i++)
         {
-            var retired = _retiredGraphs[i];
-            if (abandoning || (retired.Fence.IsComplete && Array.TrueForAll(retired.Releases, static job => job.IsComplete)))
+            var retired = _retiredGraphs.Dequeue();
+            var poll = _leaseTiming.Start();
+            var ready = retired.Fence.IsComplete && retired.Releases.Values.All(static job => job.IsComplete);
+            _leaseTiming.Record(LeasePhase.GraphReclaimPoll, poll, retired.GraphId);
+            if (!abandoning && !ready)
             {
-                foreach (var job in retired.Releases)
-                {
-                    if (job.Failed)
-                    {
-                        Post(new EngineProblem(-1, Shorten($"{job.Name}: the old worker could not acknowledge its note releases."), EngineProblemArea.Audio));
-                    }
-                }
-
-                InstrumentsRetired?.Invoke(retired.Nodes);
-                Drop(retired.Leases);
-                foreach (var clip in retired.Clips)
-                {
-                    clip.Dispose();
-                }
-
-                _retiredGraphs.RemoveAt(i);
+                _retiredGraphs.Enqueue(retired);
+                continue;
             }
+
+            if (ready)
+            {
+                _leaseTiming.Record(LeasePhase.GraphRetireResidence, retired.QueuedAt, retired.GraphId);
+            }
+
+            foreach (var job in retired.Releases.Values)
+            {
+                if (job.Failed)
+                {
+                    Post(new EngineProblem(-1, Shorten($"{job.Name}: the old worker could not acknowledge its note releases."), EngineProblemArea.Audio));
+                }
+            }
+
+            var reclaim = _leaseTiming.Start();
+            InstrumentsRetired?.Invoke([.. retired.Releases.Keys]);
+            var leaseCount = retired.Leases.Count;
+            Drop(retired.Leases);
+            foreach (var clip in retired.Clips)
+            {
+                clip.Dispose();
+            }
+
+            _leaseTiming.Record(LeasePhase.GraphReclaim, reclaim, retired.GraphId, leaseCount);
         }
 
-        _plugins.Reclaim();
+        _plugins.Reclaim(abandoning ? int.MaxValue : budget);
     }
+
+    private sealed record RetiredGraph(AudioEngine.RenderFence Fence, Dictionary<Guid, PluginRegistry.Lease> Leases,
+        IReadOnlyList<ClipPlayerNode> Clips, Dictionary<PluginNode, PluginNode.Retirement> Releases, long GraphId, long QueuedAt);
 
     private static void Drop(Dictionary<Guid, PluginRegistry.Lease> leases)
     {

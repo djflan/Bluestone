@@ -21,7 +21,7 @@ internal static class EngineHost
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
-    public static async Task<int> RunAsync(string pipeName, string token, bool restarted, bool allowTestCommands, bool testAudio)
+    public static async Task<int> RunAsync(string pipeName, string token, bool restarted, bool allowTestCommands, bool testAudio, LeaseTiming? leaseTiming = null)
     {
         await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         try
@@ -45,13 +45,13 @@ internal static class EngineHost
                 return 4;
             }
 
-            using var plugins = new PluginRegistry(restarted);
+            using var plugins = new PluginRegistry(restarted, leaseTiming: leaseTiming);
             var meter = new LiveMeter();
-            using var midi = new MidiEngine(restarted, plugins: plugins, meter: meter);
-            using var audio = new AudioHost(midi.Playback, testAudio && allowTestCommands ? new TestAudioBackend() : SystemAudioBackend.Instance, restarted, test: testAudio && allowTestCommands, plugins: plugins, meter: meter)
+            using var midi = new MidiEngine(restarted, plugins: plugins, meter: meter, leaseTiming: leaseTiming);
+            using var audio = new AudioHost(midi.Playback, testAudio && allowTestCommands ? new TestAudioBackend() : SystemAudioBackend.Instance, restarted,
+                test: testAudio && allowTestCommands, plugins: plugins, meter: meter, leaseTiming: leaseTiming)
             {
                 RouteOwner = midi,
-                InstrumentsRetired = midi.InstrumentsRetired,
                 PostLive = midi.PostLive,
             };
 

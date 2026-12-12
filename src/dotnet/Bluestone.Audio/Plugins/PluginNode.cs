@@ -246,10 +246,14 @@ public sealed class PluginNode : AudioNode
         private bool _last;
         private long _submitted = -1;
         private int _completed;
+        private LiveSourceSet? _detachedTracker;
 
         public bool IsComplete => Volatile.Read(ref _completed) != 0;
         public string Name { get; } = destination.Name;
         public bool Failed { get; private set; }
+
+        // Control-side preparation; this job is not yet visible to the executor.
+        public void SetDetachedTracker(LiveSourceSet? tracker) => _detachedTracker = tracker;
 
         // Same driver as Render, but only releases: no starts, schedule, listener delivery, or wait on the worker.
         public void Advance()
@@ -318,6 +322,8 @@ public sealed class PluginNode : AudioNode
 
         private void Complete()
         {
+            _detachedTracker?.CompleteDetach();
+            _detachedTracker = null;
             _node = null;
             Volatile.Write(ref _completed, 1);
         }

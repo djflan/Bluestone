@@ -148,33 +148,15 @@ internal sealed class EngineRoute : ILiveEventSource
 
     public LinkedListNode<EngineRoute> Retirement { get; }
 
-    public EngineRoute? Predecessor { get; set; }
+    public ReleaseFence? Predecessor { get; set; }
 
     public bool Released => Volatile.Read(ref _released);
 
     private bool _released;
 
-    private bool _releaseComplete;
+    public ReleaseFence Completion { get; } = new();
 
-    public bool ReleaseComplete => Volatile.Read(ref _releaseComplete);
-
-    public bool CanReclaim
-    {
-        get
-        {
-            ForgetCompletedReleases();
-            return ReleaseComplete && _routeReaders.IsComplete && _releaseFences.Count == 0 && _finalRelease.Fence.IsComplete;
-        }
-    }
-
-    public void InstrumentRetired(PluginNode node)
-    {
-        _releaseFences.RemoveAll(f => ReferenceEquals(f.Node, node));
-        if (ReferenceEquals(_finalRelease.Node, node))
-        {
-            _finalRelease = default;
-        }
-    }
+    internal long RetiredAt { get; set; }
 
     public void DropLeases()
     {
@@ -500,33 +482,35 @@ internal sealed class EngineRoute : ILiveEventSource
     /// <summary>Ends every note a route to an output sounds, now; the route plays nothing after this. A route into an instrument is released by the audio thread instead.</summary>
     public void BeginRetirement() => Volatile.Write(ref _released, true);
 
+    public bool CanCompleteRetirement()
+    {
+        ForgetCompletedReleases();
+        return !Completion.IsComplete && _routeReaders.IsComplete && _finalRelease.Fence.IsComplete && _releaseFences.Count == 0 &&
+            _retiredDestination is not { IsComplete: false } && !WaitingForPredecessor();
+    }
+
     public void CompleteRetirement()
     {
-        if (ReleaseComplete || !_routeReaders.IsComplete || !_finalRelease.Fence.IsComplete ||
-            _retiredDestination is { IsComplete: false } || WaitingForPredecessor())
-        {
-            return;
-        }
-
         if (Instrument is null)
         {
             var start = _fixedFrames == 0 ? _pumpedTo : (long)_tick;
             ReleaseExternal(new LiveBlock(start, start, _fixedFrames));
         }
 
-        Volatile.Write(ref _releaseComplete, true);
+        Completion.Signal();
     }
 
-    private bool WaitingForPredecessor()
+    // A replacement or removal tombstone need not keep its predecessor's processors and buffers alive.
+    internal sealed class ReleaseFence
     {
-        if (Predecessor is { ReleaseComplete: false })
-        {
-            return true;
-        }
+        private bool _complete;
 
-        Predecessor = null;
-        return false;
+        public bool IsComplete => Volatile.Read(ref _complete);
+
+        public void Signal() => Volatile.Write(ref _complete, true);
     }
+
+    private bool WaitingForPredecessor() => Predecessor is { IsComplete: false };
 
     private void ForgetCompletedReleases()
     {
