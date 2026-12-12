@@ -98,6 +98,38 @@ public sealed class ClipEnvelopeTests : IDisposable
     }
 
     [Fact]
+    public void RepeatedStreams_KeepTheirEnvelopesByOccurrence()
+    {
+        var path = Constant("repeated.wav", Block * 2, 0.5);
+        var region = new AudioClipRegion(path, 0, Block, 0);
+        using var node = ClipPlayerNode.Open("Track", [region, region], Rate, Block, out var problems);
+        Assert.Empty(problems);
+        var envelopes = new[]
+        {
+            new AudioClipEnvelope(0.25f, 0, 0, false),
+            new AudioClipEnvelope(0.75f, 0, 0, false),
+        };
+        var updatedRegions = new[]
+        {
+            region with { Envelope = envelopes[0] },
+            region with { Envelope = envelopes[1] },
+        };
+        node.UpdateEnvelopes(updatedRegions);
+        var updatedOutput = new float[Block];
+        node.Render(new AudioRenderContext(Block, Rate, true, 0, true),
+            new StereoBuffer(updatedOutput, new float[Block]), null);
+
+        var prepared = node.PrepareEnvelopes(updatedRegions);
+        var output = new float[Block];
+        node.Render(new AudioRenderContext(Block, Rate, true, 0, true),
+            new StereoBuffer(output, new float[Block]), prepared);
+
+        Assert.Equal(envelopes, prepared);
+        Assert.Equal(0.5f, updatedOutput[0]);
+        Assert.Equal(0.5f, output[0]);
+    }
+
+    [Fact]
     public void AClosedNode_IsSilent_AndClosingTwiceIsHarmless()
     {
         var path = Constant("e.wav", 48_000, 0.5);

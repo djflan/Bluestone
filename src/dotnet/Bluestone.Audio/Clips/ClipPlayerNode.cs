@@ -66,11 +66,17 @@ public sealed class ClipPlayerNode : AudioNode, IStreamedSource, IDisposable
     {
         ArgumentNullException.ThrowIfNull(regions);
         var list = regions.ToList();
+        var matched = new bool[list.Count];
         foreach (var source in _sources)
         {
-            if (list.Find(source.Region.SameStream) is { } region)
+            for (var i = 0; i < list.Count; i++)
             {
-                source.Envelope = region.Envelope;
+                if (!matched[i] && source.Region.SameStream(list[i]))
+                {
+                    matched[i] = true;
+                    source.Envelope = list[i].Envelope;
+                    break;
+                }
             }
         }
     }
@@ -81,7 +87,24 @@ public sealed class ClipPlayerNode : AudioNode, IStreamedSource, IDisposable
     internal AudioClipEnvelope[] PrepareEnvelopes(IEnumerable<AudioClipRegion> regions)
     {
         var list = regions.ToList();
-        return [.. _sources.Select(s => list.Find(s.Region.SameStream)?.Envelope ?? s.Region.Envelope)];
+        var matched = new bool[list.Count];
+        var envelopes = new AudioClipEnvelope[_sources.Length];
+        for (var sourceIndex = 0; sourceIndex < _sources.Length; sourceIndex++)
+        {
+            var source = _sources[sourceIndex];
+            envelopes[sourceIndex] = source.Region.Envelope;
+            for (var regionIndex = 0; regionIndex < list.Count; regionIndex++)
+            {
+                if (!matched[regionIndex] && source.Region.SameStream(list[regionIndex]))
+                {
+                    matched[regionIndex] = true;
+                    envelopes[sourceIndex] = list[regionIndex].Envelope;
+                    break;
+                }
+            }
+        }
+
+        return envelopes;
     }
 
     internal void Render(in AudioRenderContext context, StereoBuffer output, AudioClipEnvelope[]? envelopes)

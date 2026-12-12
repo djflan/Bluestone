@@ -153,11 +153,12 @@ public sealed class PluginNode : AudioNode
 
     internal bool HasRendered(BlockConfiguration configuration) => ReferenceEquals(Volatile.Read(ref _renderedConfiguration), configuration);
 
-    internal void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer sidechain, StereoBuffer output, BlockConfiguration? configuration, Routing? routing = null)
+    internal void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer sidechain, StereoBuffer output, BlockConfiguration? configuration,
+        Routing? routing = null, object? binding = null)
     {
         if (_instance is AttachedPluginInstance attached)
         {
-            attached.BeginBinding(this);
+            attached.BeginBinding(binding ?? this);
         }
 
         if (!ReferenceEquals(_renderedConfiguration, configuration))

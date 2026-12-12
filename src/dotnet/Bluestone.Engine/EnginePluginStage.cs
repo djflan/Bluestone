@@ -25,6 +25,14 @@ internal sealed class EnginePluginStage : ILiveProcessor
     private readonly LiveReleaseLedger _emitted = new();
     private readonly LiveSystemExclusiveStore? _systemExclusive;
     private bool _failing;
+    private bool _retiring;
+    private bool _releaseStarted;
+    private bool _releaseComplete;
+    private bool _releaseOwed;
+    private int _releaseCount;
+    private int _releaseFrames;
+    private long _releaseSubmitted = -1;
+    private TransportState _releaseTransport;
     private long _songFrame;
 
     /// <param name="instance">The device's instance.</param>
@@ -44,6 +52,8 @@ internal sealed class EnginePluginStage : ILiveProcessor
     /// <summary>Blocks the instance did not deliver (the stage put out nothing).</summary>
     public long FailedBlocks { get; private set; }
 
+    public bool ReleasePending => Volatile.Read(ref _releaseStarted) && !Volatile.Read(ref _releaseComplete);
+
     /// <summary>
     /// The transport the next block is played at, set by the route before it runs (ADR 0056): the song position, tempo, and
     /// whether the transport plays. While the route does not know it, the live clock's own position at 120 BPM, stopped.
@@ -54,9 +64,16 @@ internal sealed class EnginePluginStage : ILiveProcessor
     {
     }
 
+    public void BeginRetirement() => Volatile.Write(ref _retiring, true);
+
     public void Process(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
     {
         ArgumentNullException.ThrowIfNull(output);
+        if (_instance is AttachedPluginInstance attached)
+        {
+            attached.BeginBinding(this);
+        }
+
         var frames = block.Frames;
 
         // Releases a failure could not fit in its block go out before anything else.
@@ -117,9 +134,115 @@ internal sealed class EnginePluginStage : ILiveProcessor
     /// whose output is dropped), so its own state does not keep a note held.
     /// </summary>
     public void Release(in LiveBlock block, LiveEventBuffer output)
+        => Release(block, [], output);
+
+    public void Release(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
     {
         ArgumentNullException.ThrowIfNull(output);
-        ReleaseEmitted(block.StartTick, output);
+        if (!Volatile.Read(ref _retiring))
+        {
+            Process(block, input, output);
+            ReleaseEmitted(block.StartTick, output);
+            ReleaseFedNotes(block);
+            return;
+        }
+
+        if (!Volatile.Read(ref _releaseStarted))
+        {
+            Volatile.Write(ref _releaseStarted, true);
+            ReleaseEmitted(block.StartTick, output);
+            _releaseFrames = Math.Clamp(block.Frames, 1, _instance.MaxBlockFrames);
+            _releaseTransport = TransportNow();
+            _releaseCount = 0;
+            foreach (var e in input)
+            {
+                if (_releaseCount < _input.Length && ToPlugin(e, block.OffsetOf(e)) is { } plugin)
+                {
+                    _input[_releaseCount++] = plugin;
+                    Track(_fed, e);
+                }
+            }
+
+            AddFedReleases();
+            _audioIn.AsSpan(0, _instance.InputChannels * _releaseFrames).Clear();
+            if (_releaseCount == 0 && !_releaseOwed)
+            {
+                Volatile.Write(ref _releaseComplete, true);
+                return;
+            }
+        }
+
+        AdvanceRetirementRelease();
+    }
+
+    public bool AdvanceRetirementRelease()
+    {
+        if (!Volatile.Read(ref _releaseStarted) || Volatile.Read(ref _releaseComplete))
+        {
+            return true;
+        }
+
+        if (_instance is not AttachedPluginInstance attached)
+        {
+            CompleteRetirementRelease();
+            return true;
+        }
+
+        if (_releaseSubmitted >= 0)
+        {
+            var polled = attached.AdvanceRelease(_releaseFrames, _audioIn.AsSpan(0, _instance.InputChannels * _releaseFrames),
+                _input.AsSpan(0, _releaseCount), _audioOut, _releaseTransport, ref _releaseSubmitted);
+            if (polled == AttachedPluginInstance.ReleaseStatus.Pending)
+            {
+                return false;
+            }
+
+            if (polled == AttachedPluginInstance.ReleaseStatus.Unavailable)
+            {
+                CompleteRetirementRelease();
+                return true;
+            }
+
+            _releaseSubmitted = -1;
+            _releaseCount = 0;
+            if (!_releaseOwed)
+            {
+                Volatile.Write(ref _releaseComplete, true);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (_releaseCount == 0 && _releaseOwed)
+        {
+            AddFedReleases();
+            if (_releaseCount == 0 && !_releaseOwed)
+            {
+                Volatile.Write(ref _releaseComplete, true);
+                return true;
+            }
+        }
+
+        if (_releaseCount == 0)
+        {
+            Volatile.Write(ref _releaseComplete, true);
+            return true;
+        }
+
+        var submitted = attached.AdvanceRelease(_releaseFrames, _audioIn.AsSpan(0, _instance.InputChannels * _releaseFrames),
+            _input.AsSpan(0, _releaseCount), _audioOut, _releaseTransport, ref _releaseSubmitted);
+        if (submitted == AttachedPluginInstance.ReleaseStatus.Unavailable)
+        {
+            CompleteRetirementRelease();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ReleaseFedNotes(in LiveBlock block)
+    {
         var count = 0;
         for (var slot = 0; slot < _fed.Length && count < _input.Length; slot++)
         {
@@ -133,9 +256,46 @@ internal sealed class EnginePluginStage : ILiveProcessor
         var frames = Math.Clamp(block.Frames, 1, _instance.MaxBlockFrames);
         if (count > 0 && !_failing)
         {
-            _instance.ProcessBlock(frames, _audioIn.AsSpan(0, _instance.InputChannels * frames), _audioOut.AsSpan(0, _instance.OutputChannels * frames), _input.AsSpan(0, count), _output, TransportNow());
+            _instance.ProcessBlock(frames, _audioIn.AsSpan(0, _instance.InputChannels * frames),
+                _audioOut.AsSpan(0, _instance.OutputChannels * frames), _input.AsSpan(0, count), _output, TransportNow());
             _songFrame += frames;
         }
+    }
+
+    private void AddFedReleases()
+    {
+        for (var slot = 0; slot < _fed.Length && _releaseCount < _input.Length; slot++)
+        {
+            if (_fed[slot])
+            {
+                _fed[slot] = false;
+                _input[_releaseCount++] = PluginEvent.NoteOff(0, slot >> 7, slot & 127);
+            }
+        }
+
+        _releaseOwed = HasFedNotes();
+    }
+
+    private bool HasFedNotes()
+    {
+        foreach (var fed in _fed)
+        {
+            if (fed)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void CompleteRetirementRelease()
+    {
+        Array.Clear(_fed);
+        _releaseOwed = false;
+        _releaseCount = 0;
+        _releaseSubmitted = -1;
+        Volatile.Write(ref _releaseComplete, true);
     }
 
     // Sustain pedals up and a release for every note-on not yet ended (counted per key); what does not fit stays owed.

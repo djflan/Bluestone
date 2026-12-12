@@ -6,6 +6,7 @@ using Bluestone.Midi.Timing;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Protocol.Exchange;
+using Bluestone.Signal.Live;
 using Bluestone.Tests.Integration.Plugins;
 
 namespace Bluestone.Tests.Integration.Engine;
@@ -280,6 +281,277 @@ public sealed class PluginLeaseTests
         set.Render(default, []);
         Assert.True(fence.IsComplete);
         Assert.Equal(1, source.Released);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RetiringRoute_KeepsItsEffectLeaseUntilReleaseIsAcknowledgedOrTheWorkerFails(bool workerFails)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
+        var shape = new ExchangeOptions(64, 0, 0, slotCount: 4, eventCapacity: 8, parameterChangeCapacity: 0);
+        var path = Path.Combine(folder.Path, "retiring-effect.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        var link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(100), false, 0, new PluginDataPlane(path, 1, shape));
+        var device = Guid.NewGuid();
+        var lease = registry.Acquire(device, new PluginRegistry.Driver(1, null), "Effect", link, []);
+        var instance = lease.Instance;
+        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
+            shape.ParameterChangeCapacity, 1, link.CollectWait.Ticks, 0, path, 1, false);
+        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), 0, 960,
+            [new RouteStageSpec("Effect", -1, [], effect)]), null, midi.Playback, midi.Meter, _ => instance, out _);
+        route.Leases.Add(lease);
+        route.Post(LiveEvent.NoteOn(0, 0, 60, 100), TimeSpan.Zero);
+
+        using var pumped = new ManualResetEventSlim();
+        Exception? pumpFailure = null;
+        var pumping = new Thread(() =>
+        {
+            try
+            {
+                route.Pump(TimeSpan.Zero, 120);
+            }
+            catch (Exception ex)
+            {
+                pumpFailure = ex;
+            }
+            finally
+            {
+                pumped.Set();
+            }
+        });
+        pumping.Start();
+        Assert.True(TryBegin(worker, out var first));
+        Assert.Equal(0, first.BlockIndex);
+        Assert.True(pumped.Wait(Limit, ct));
+        pumping.Join();
+        if (pumpFailure is not null)
+        {
+            throw new InvalidOperationException("The route failed while processing its input.", pumpFailure);
+        }
+
+        worker.CompleteBlock(ref first, BlockStatus.Ok);
+        route.BeginRetirement();
+
+        Assert.False(route.CanCompleteRetirement());
+        Assert.False(route.Completion.IsComplete);
+        Assert.True(instance.IsAttached);
+        Assert.True(TryBegin(worker, out var release));
+        Assert.Equal(1, release.BlockIndex);
+        Assert.Equal(1, release.InputEventCount);
+        var e = default(PluginEvent);
+        Assert.True(release.TryReadInputEvent(0, ref e));
+        Assert.Equal((PluginEventKind.NoteOff, 60), (e.Kind, (int)e.Data1));
+        Assert.False(route.CanCompleteRetirement());
+        Assert.False(route.Completion.IsComplete);
+
+        worker.CompleteBlock(ref release, workerFails ? BlockStatus.PluginError : BlockStatus.Ok);
+        Assert.True(route.CanCompleteRetirement());
+        route.CompleteRetirement();
+        route.DropLeases();
+        registry.Reclaim();
+
+        Assert.True(route.Completion.IsComplete);
+        Assert.False(instance.IsAttached);
+
+        static bool TryBegin(WorkerBlockExchange exchange, out WorkerBlock block)
+        {
+            for (var attempt = 0; attempt < 100_000; attempt++)
+            {
+                if (exchange.TryBeginBlock(out block))
+                {
+                    return true;
+                }
+
+                Thread.Yield();
+            }
+
+            block = default;
+            return false;
+        }
+    }
+
+    [Fact]
+    public void SuccessorRoute_WaitsForThePriorOwnerReleaseThenProcessesInput()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
+        var shape = new ExchangeOptions(64, 0, 0, slotCount: 4, eventCapacity: 8, parameterChangeCapacity: 0);
+        var path = Path.Combine(folder.Path, "handoff-effect.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        var link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(100), false, 0, new PluginDataPlane(path, 1, shape));
+        var device = Guid.NewGuid();
+        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
+            shape.ParameterChangeCapacity, 1, link.CollectWait.Ticks, 0, path, 1, false);
+        var firstLease = registry.Acquire(device, new PluginRegistry.Driver(1, null), "Effect", link, []);
+        var instance = firstLease.Instance;
+        var firstRoute = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), 0, 960,
+            [new RouteStageSpec("Effect", -1, [], effect)]), null, midi.Playback, midi.Meter, _ => instance, out _);
+        firstRoute.Leases.Add(firstLease);
+        firstRoute.Post(LiveEvent.NoteOn(0, 0, 60, 100), TimeSpan.Zero);
+
+        using var firstDone = new ManualResetEventSlim();
+        var firstPump = new Thread(() =>
+        {
+            firstRoute.Pump(TimeSpan.Zero, 120);
+            firstDone.Set();
+        });
+        firstPump.Start();
+        Assert.True(TryBegin(worker, out var first));
+        Assert.Equal(0, first.BlockIndex);
+        Assert.True(firstDone.Wait(Limit, ct));
+        firstPump.Join();
+        worker.CompleteBlock(ref first, BlockStatus.Ok);
+        firstRoute.BeginRetirement();
+        Assert.False(firstRoute.CanCompleteRetirement());
+
+        var superseded = registry.Acquire(device, new PluginRegistry.Driver(2, null), "Effect", link, []);
+        var nextLease = registry.Acquire(device, new PluginRegistry.Driver(3, null), "Effect", link, []);
+        superseded.Dispose();
+        Assert.Same(instance, nextLease.Instance);
+        Assert.False(nextLease.CanActivate);
+        var nextRoute = EngineRoute.Create(new SetRoute(3, Guid.NewGuid(), 0, 960,
+            [new RouteStageSpec("Effect", -1, [], effect)]), null, midi.Playback, midi.Meter, _ => instance, out _);
+        nextRoute.Leases.Add(nextLease);
+        nextRoute.Post(LiveEvent.NoteOn(0, 0, 62, 100), TimeSpan.Zero);
+        nextRoute.Pump(TimeSpan.Zero, 120);
+        Assert.False(nextLease.CanActivate);
+
+        Assert.True(TryBegin(worker, out var release));
+        Assert.Equal(1, release.BlockIndex);
+        var released = default(PluginEvent);
+        Assert.True(release.TryReadInputEvent(0, ref released));
+        Assert.Equal((PluginEventKind.NoteOff, 60), (released.Kind, (int)released.Data1));
+        Assert.False(firstRoute.CanCompleteRetirement());
+        worker.CompleteBlock(ref release, BlockStatus.Ok);
+        Assert.True(firstRoute.CanCompleteRetirement());
+        firstRoute.CompleteRetirement();
+        firstRoute.DropLeases();
+        Assert.True(nextLease.CanActivate);
+
+        using var nextDone = new ManualResetEventSlim();
+        var nextPump = new Thread(() =>
+        {
+            nextRoute.Pump(TimeSpan.Zero, 120);
+            nextDone.Set();
+        });
+        nextPump.Start();
+        Assert.True(TryBegin(worker, out var successor));
+        Assert.Equal(2, successor.BlockIndex);
+        Assert.Equal(1, successor.InputEventCount);
+        var started = default(PluginEvent);
+        Assert.True(successor.TryReadInputEvent(0, ref started));
+        Assert.Equal((PluginEventKind.NoteOn, 62), (started.Kind, (int)started.Data1));
+        Assert.True(nextDone.Wait(Limit, ct));
+        nextPump.Join();
+        worker.CompleteBlock(ref successor, BlockStatus.Ok);
+
+        static bool TryBegin(WorkerBlockExchange exchange, out WorkerBlock block)
+        {
+            for (var attempt = 0; attempt < 100_000; attempt++)
+            {
+                if (exchange.TryBeginBlock(out block))
+                {
+                    return true;
+                }
+
+                Thread.Yield();
+            }
+
+            block = default;
+            return false;
+        }
+    }
+
+    [Fact]
+    public void ReusedMidiEffect_PrimesItsNewBindingAfterDepthFallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var folder = new ScratchFolder();
+        var shape = new ExchangeOptions(64, 0, 0, slotCount: 4, eventCapacity: 4, parameterChangeCapacity: 0);
+        var path = Path.Combine(folder.Path, "effect.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        using var instance = new AttachedPluginInstance(shape, 1, TimeSpan.FromMilliseconds(50), bypassOnFailure: false);
+        instance.Attach(new PluginDataPlane(path, 1, shape));
+        var oldBinding = new EnginePluginStage(instance);
+        var events = new LiveEventBuffer(16);
+        var note = new[] { LiveEvent.NoteOn(0, 0, 60, 100) };
+
+        for (var i = 0; i < 3; i++)
+        {
+            var block = new LiveBlock(i * 64, (i + 1) * 64, 64);
+            RunAndComplete(oldBinding, block, i == 0 ? note : [], i);
+        }
+
+        Assert.True(instance.FellBack);
+        Assert.Equal(2, instance.PipelineDepth);
+
+        var delayed = new LiveBlock(192, 256, 64);
+        RunAndComplete(oldBinding, delayed, [], 3, PluginEvent.NoteOn(0, 0, 60, 100));
+
+        var next = new EnginePluginStage(instance);
+        events.Clear();
+        next.Process(new LiveBlock(256, 320, 64), [], events);
+
+        Assert.Empty(events.Events.ToArray());
+
+        void RunAndComplete(EnginePluginStage stage, LiveBlock block, LiveEvent[] input, int blockIndex, PluginEvent? result = null)
+        {
+            using var completed = new ManualResetEventSlim();
+            Exception? failure = null;
+            var processing = new Thread(() =>
+            {
+                try
+                {
+                    stage.Process(block, input, events);
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+                finally
+                {
+                    completed.Set();
+                }
+            });
+            processing.Start();
+            Assert.True(TryBegin(worker, out var pending), "The host did not submit the expected block.");
+            Assert.Equal(blockIndex, pending.BlockIndex);
+            Assert.True(completed.Wait(Limit, ct), "The plugin call did not meet its bounded collect deadline.");
+            processing.Join();
+            if (failure is not null)
+            {
+                throw new InvalidOperationException("The stage failed while processing a test block.", failure);
+            }
+
+            if (result is { } e)
+            {
+                Assert.True(pending.TryWriteOutputEvent(e));
+            }
+
+            worker.CompleteBlock(ref pending, BlockStatus.Ok);
+        }
+
+        static bool TryBegin(WorkerBlockExchange exchange, out WorkerBlock block)
+        {
+            for (var attempt = 0; attempt < 100_000; attempt++)
+            {
+                if (exchange.TryBeginBlock(out block))
+                {
+                    return true;
+                }
+
+                Thread.Yield();
+            }
+
+            block = default;
+            return false;
+        }
     }
 
     [Fact]
@@ -638,6 +910,7 @@ public sealed class PluginLeaseTests
         using var oldReader = registry.Acquire(id, default, "Source", link, []);
         var old = new PluginNode(oldReader.Instance, "Old binding", 64);
         var listener = new NoteListener();
+        old.EventOutput.Add(listener);
         var driver = new OfflineAudioDriver(engine);
         Publish(old, new BarrierNode(entered, resume, ct));
         var rendering = Task.Run(Render, ct);
@@ -652,9 +925,7 @@ public sealed class PluginLeaseTests
             Assert.False(engine.RetireReaders().IsComplete);
             readded = registry.Acquire(id, default, "Source", link, []);
             Assert.Same(oldReader.Instance, readded.Instance);
-            var next = new PluginNode(readded.Instance, "New binding", 64);
-            next.EventOutput.Add(listener);
-            Publish(next);
+            Publish(old);
             Assert.True(held.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 60, 100)));
             worker.CompleteBlock(ref held, BlockStatus.Ok);
         }

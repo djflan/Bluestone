@@ -15,6 +15,8 @@ public sealed class LiveSourceSet : ILiveEventSource
 
     // Audio thread: the sources it rendered last.
     private Selection _active = new([], 0);
+    private Selection? _pendingSelection;
+    private int _releaseIndex;
     private long _observed;
     private bool _detached;
 
@@ -74,20 +76,47 @@ public sealed class LiveSourceSet : ILiveEventSource
     internal int Render(Selection selection, in AudioRenderContext context, Span<PluginEvent> events)
     {
         var count = 0;
-        if (!ReferenceEquals(selection, _active))
+        if (_pendingSelection is null && !ReferenceEquals(selection, _active))
         {
-            for (var i = 0; i < _active.Sources.Length; i++)
+            _pendingSelection = selection;
+        }
+
+        if (_pendingSelection is { } pending)
+        {
+            for (var i = _releaseIndex; i < _active.Sources.Length; i++)
             {
                 var identity = (_active.Identities ?? _active.Sources)[i];
-                var retained = selection.Membership?.Contains(identity) ?? Array.IndexOf(selection.Sources, identity) >= 0;
-                if (!retained)
+                var retained = pending.Membership?.Contains(identity) ?? Array.IndexOf(pending.Sources, identity) >= 0;
+                if (retained)
                 {
-                    count += _active.Sources[i].Release(events[count..]);
+                    _releaseIndex = i + 1;
+                    continue;
                 }
+
+                if (events.Length > 0 && count == events.Length)
+                {
+                    return count;
+                }
+
+                var source = _active.Sources[i];
+                count += source.Release(events[count..]);
+                if (source is IReleaseProgress { ReleasePending: true })
+                {
+                    _releaseIndex = i;
+                    return count;
+                }
+
+                _releaseIndex = i + 1;
             }
 
-            _active = selection;
-            Volatile.Write(ref _observed, selection.Version);
+            _active = pending;
+            _pendingSelection = null;
+            _releaseIndex = 0;
+            Volatile.Write(ref _observed, pending.Version);
+            if (!ReferenceEquals(pending, selection))
+            {
+                return count;
+            }
         }
 
         foreach (var source in selection.Sources)
@@ -108,6 +137,8 @@ public sealed class LiveSourceSet : ILiveEventSource
         }
 
         _active = Empty;
+        _pendingSelection = null;
+        _releaseIndex = 0;
         Volatile.Write(ref _observed, selection.Version);
         return count;
     }

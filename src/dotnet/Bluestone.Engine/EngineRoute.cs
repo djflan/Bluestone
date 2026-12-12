@@ -99,6 +99,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private (PluginNode? Node, LiveSourceSet.Retirement Fence) _finalRelease;
     private AudioEngine.RenderFence _routeReaders;
     private PluginNode.Retirement? _retiredDestination;
+    private bool _retirementReleaseStarted;
 
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
     {
@@ -157,6 +158,27 @@ internal sealed class EngineRoute : ILiveEventSource
     public ReleaseFence Completion { get; } = new();
 
     internal long RetiredAt { get; set; }
+
+    internal bool ReleasePending
+    {
+        get
+        {
+            if (Volatile.Read(ref _releaseOwed))
+            {
+                return true;
+            }
+
+            foreach (var plugin in _plugins)
+            {
+                if (plugin.ReleasePending)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     public void DropLeases()
     {
@@ -480,23 +502,45 @@ internal sealed class EngineRoute : ILiveEventSource
     }
 
     /// <summary>Ends every note a route to an output sounds, now; the route plays nothing after this. A route into an instrument is released by the audio thread instead.</summary>
-    public void BeginRetirement() => Volatile.Write(ref _released, true);
+    public void BeginRetirement()
+    {
+        foreach (var plugin in _plugins)
+        {
+            plugin.BeginRetirement();
+        }
+
+        Volatile.Write(ref _released, true);
+    }
 
     public bool CanCompleteRetirement()
     {
         ForgetCompletedReleases();
-        return !Completion.IsComplete && _routeReaders.IsComplete && _finalRelease.Fence.IsComplete && _releaseFences.Count == 0 &&
-            _retiredDestination is not { IsComplete: false } && !WaitingForPredecessor();
+        if (Completion.IsComplete || !_routeReaders.IsComplete || !_finalRelease.Fence.IsComplete || _releaseFences.Count > 0 ||
+            _retiredDestination is { IsComplete: false } || WaitingForPredecessor())
+        {
+            return false;
+        }
+
+        if (Instrument is null)
+        {
+            if (!_retirementReleaseStarted)
+            {
+                _retirementReleaseStarted = true;
+                var start = _fixedFrames == 0 ? _pumpedTo : (long)_tick;
+                ReleaseExternal(new LiveBlock(start, start, _fixedFrames));
+            }
+
+            foreach (var plugin in _plugins)
+            {
+                plugin.AdvanceRetirementRelease();
+            }
+        }
+
+        return !ReleasePending;
     }
 
     public void CompleteRetirement()
     {
-        if (Instrument is null)
-        {
-            var start = _fixedFrames == 0 ? _pumpedTo : (long)_tick;
-            ReleaseExternal(new LiveBlock(start, start, _fixedFrames));
-        }
-
         Completion.Signal();
     }
 
@@ -510,7 +554,23 @@ internal sealed class EngineRoute : ILiveEventSource
         public void Signal() => Volatile.Write(ref _complete, true);
     }
 
-    private bool WaitingForPredecessor() => Predecessor is { IsComplete: false };
+    private bool WaitingForPredecessor()
+    {
+        if (Predecessor is { IsComplete: false })
+        {
+            return true;
+        }
+
+        foreach (var lease in Leases)
+        {
+            if (!lease.CanActivate)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private void ForgetCompletedReleases()
     {
@@ -637,10 +697,10 @@ internal sealed class EngineRoute : ILiveEventSource
         {
             // Rebound or unbound (what the old binding queued was not taken), not handed a block, or a release was lost.
             _activeGeneration = generation;
-            _releaseOwed |= _ledger.Any || lostRelease;
+            Volatile.Write(ref _releaseOwed, Volatile.Read(ref _releaseOwed) || _ledger.Any || lostRelease);
         }
 
-        var count = _releaseOwed ? Release(events, target) : 0;
+        var count = Volatile.Read(ref _releaseOwed) ? Release(events, target) : 0;
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         _input.Clear();
         foreach (var e in received)
@@ -673,7 +733,10 @@ internal sealed class EngineRoute : ILiveEventSource
             if ((e.IsNoteOn && i >= cut) || count == events.Length)
             {
                 Interlocked.Increment(ref _overflow);
-                _releaseOwed |= e.IsNoteOff;
+                if (e.IsNoteOff)
+                {
+                    Volatile.Write(ref _releaseOwed, true);
+                }
                 continue;
             }
 
@@ -707,7 +770,7 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         _releases.Clear();
-        _releaseOwed = !_ledger.Release(block.StartTick, _releases, events.Length - count);
+        Volatile.Write(ref _releaseOwed, !_ledger.Release(block.StartTick, _releases, events.Length - count));
         foreach (var e in _releases.Events)
         {
             events[count++] = EnginePluginStage.ToPlugin(e, 0)!.Value;
@@ -859,7 +922,7 @@ internal sealed class EngineRoute : ILiveEventSource
         public int Delay => delay;
         public int Generation => generation;
         public IPluginEventListener Listener => listener;
-        public bool ReleasePending => route._releaseOwed;
+        public bool ReleasePending => route.ReleasePending;
 
         public int Render(in AudioRenderContext context, Span<PluginEvent> events) =>
             route.RenderBound(context, events, target, delay, source, generation);

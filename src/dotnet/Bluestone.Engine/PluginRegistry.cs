@@ -44,7 +44,8 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
                 }
                 else
                 {
-                    if (current.Device != device || current.Driver != driver || current.Link.DataPlane!.Generation != plane!.Generation
+                    var routeHandoff = driver.Route is not null && current.Driver.Route is not null;
+                    if (current.Device != device || (current.Driver != driver && !routeHandoff) || current.Link.DataPlane!.Generation != plane!.Generation
                         || current.Link.Shape != link.Shape || current.Link.CollectWait != link.CollectWait || current.Link.BypassOnFailure != link.BypassOnFailure)
                     {
                         throw new InvalidOperationException($"{name}: its plugin exchange is still owned by an incompatible binding.");
@@ -56,7 +57,7 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
                     }
 
                     current.References++;
-                    return new Lease(this, current, link);
+                    return CreateLease(current, link, driver);
                 }
             }
 
@@ -94,13 +95,15 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
                 }
             }
 
+            Lease lease;
             lock (_gate)
             {
                 entry.Instance = instance;
                 _entries.Add(entry);
+                lease = CreateLease(entry, link, driver);
             }
 
-            return new Lease(this, entry, link);
+            return lease;
         }
         catch
         {
@@ -215,10 +218,21 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
         Reclaim();
     }
 
-    private void Release(Entry entry)
+    private void Release(Entry entry, Lease lease)
     {
         lock (_gate)
         {
+            if (lease.RouteNode is { } routeNode)
+            {
+                var wasOwner = ReferenceEquals(entry.RouteOwner, lease);
+                entry.RouteHandoffs.Remove(routeNode);
+                lease.RouteNode = null;
+                if (wasOwner)
+                {
+                    Volatile.Write(ref entry.RouteOwner, entry.RouteHandoffs.First?.Value);
+                }
+            }
+
             if (entry.References > 0 && --entry.References == 0)
             {
                 Enqueue(entry);
@@ -234,6 +248,23 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
         }
 
         return new Lease(this, entry, link);
+    }
+
+    private Lease CreateLease(Entry entry, DescribedPluginLink link, Driver driver)
+    {
+        if (driver.Route is null)
+        {
+            return new Lease(this, entry, link);
+        }
+
+        var lease = new Lease(this, entry, link, routeOwner: true);
+        lease.RouteNode = entry.RouteHandoffs.AddLast(lease);
+        if (entry.RouteOwner is null)
+        {
+            Volatile.Write(ref entry.RouteOwner, lease);
+        }
+
+        return lease;
     }
 
     private void Enqueue(Entry entry)
@@ -260,33 +291,59 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
         public int FallbacksSeen { get; set; }
         public bool Queued { get; set; }
         public bool Disposing { get; set; }
+        public LinkedList<Lease> RouteHandoffs { get; } = [];
+        public Lease? RouteOwner;
         public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    internal sealed class Lease(PluginRegistry registry, Entry entry, DescribedPluginLink link) : IDisposable
+    internal sealed class Lease : IDisposable
     {
-        private PluginRegistry? _registry = registry;
+        private readonly Entry _entry;
+        private readonly DescribedPluginLink _link;
+        private readonly bool _routeOwner;
+        private PluginRegistry? _registry;
 
-        public AttachedPluginInstance Instance => entry.Instance!;
+        internal LinkedListNode<Lease>? RouteNode { get; set; }
+
+        public Lease(PluginRegistry registry, Entry entry, DescribedPluginLink link, bool routeOwner = false)
+        {
+            _registry = registry;
+            _entry = entry;
+            _link = link;
+            _routeOwner = routeOwner;
+        }
+
+        public AttachedPluginInstance Instance => _entry.Instance!;
+
+        public bool CanActivate => !_routeOwner || ReferenceEquals(Volatile.Read(ref _entry.RouteOwner), this);
 
         public int PreparedLatency
         {
             get
             {
-                var depth = link.PipelineDepth == 1 && Instance.FellBack ? Instance.PipelineDepth : Math.Clamp(link.PipelineDepth, 1, link.Shape.SlotCount);
-                return PipelineLatency.ReportedLatencyFrames(IntrinsicLatency(link), depth, link.Shape.MaxFrames);
+                var depth = _link.PipelineDepth == 1 && Instance.FellBack ? Instance.PipelineDepth : Math.Clamp(_link.PipelineDepth, 1, _link.Shape.SlotCount);
+                return PipelineLatency.ReportedLatencyFrames(IntrinsicLatency(_link), depth, _link.Shape.MaxFrames);
             }
         }
 
         // The current graph keeps its lease throughout preparation; control-side only.
-        public Lease Retain() => (_registry ?? throw new ObjectDisposedException(nameof(Lease))).Retain(entry, link);
+        public Lease Retain() => (_registry ?? throw new ObjectDisposedException(nameof(Lease))).Retain(_entry, _link);
 
         public void Activate()
         {
-            Instance.PluginLatencyFrames = IntrinsicLatency(link);
-            Instance.RequestPipelineDepth(link.PipelineDepth);
+            Instance.PluginLatencyFrames = IntrinsicLatency(_link);
+            Instance.RequestPipelineDepth(_link.PipelineDepth);
         }
 
-        public void Dispose() => Interlocked.Exchange(ref _registry, null)?.Release(entry);
+        public void Dispose()
+        {
+            var registry = Interlocked.Exchange(ref _registry, null);
+            if (registry is null)
+            {
+                return;
+            }
+
+            registry.Release(_entry, this);
+        }
     }
 }

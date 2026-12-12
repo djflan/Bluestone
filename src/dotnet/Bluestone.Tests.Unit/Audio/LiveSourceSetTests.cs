@@ -47,14 +47,44 @@ public sealed class LiveSourceSetTests
     }
 
     [Fact]
+    public void Removal_KeepsItsBindingUntilPendingReleaseEventsDrain()
+    {
+        var set = new LiveSourceSet();
+        var retiring = new PendingReleaseSource(60);
+        var next = new FakeSource(64);
+        set.Add(retiring);
+        var events = new PluginEvent[2];
+        set.Render(Context, events);
+
+        var fence = set.RemoveAndTrack(retiring);
+        set.Add(next);
+
+        Assert.Equal(0, set.Render(Context, []));
+        Assert.False(fence.IsComplete);
+        Assert.Equal(1, retiring.Releases);
+        Assert.Equal(0, next.Renders);
+
+        var count = set.Render(Context, events);
+        Assert.True(fence.IsComplete);
+        Assert.Equal(2, retiring.Releases);
+        Assert.Equal(1, next.Renders);
+        Assert.Equal([(PluginEventKind.NoteOff, 60), (PluginEventKind.NoteOn, 64)],
+            events[..count].Select(e => (e.Kind, (int)e.Data1)));
+    }
+
+    [Fact]
     public void Rendering_AllocatesNothing()
     {
         var set = new LiveSourceSet();
-        set.Add(new FakeSource(60));
+        var source = new FakeSource(60);
+        set.Add(source);
         set.Add(new FakeSource(64));
         var events = new PluginEvent[16];
         set.Render(Context, events);
 
+        Assert.Equal(0, Allocations.InSteadyState(() => set.Render(Context, events), 100));
+
+        set.Remove(source);
         Assert.Equal(0, Allocations.InSteadyState(() => set.Render(Context, events), 100));
     }
 
@@ -63,8 +93,11 @@ public sealed class LiveSourceSetTests
     {
         public int Releases { get; private set; }
 
+        public int Renders { get; private set; }
+
         public int Render(in AudioRenderContext context, Span<PluginEvent> events)
         {
+            Renders++;
             events[0] = PluginEvent.NoteOn(0, 0, note, 100);
             return 1;
         }
@@ -72,6 +105,36 @@ public sealed class LiveSourceSetTests
         public int Release(Span<PluginEvent> events)
         {
             Releases++;
+            events[0] = PluginEvent.NoteOff(0, 0, note);
+            return 1;
+        }
+    }
+
+    private sealed class PendingReleaseSource(int note) : ILiveEventSource, LiveSourceSet.IReleaseProgress
+    {
+        public int Releases { get; private set; }
+
+        public int Renders { get; private set; }
+
+        public bool ReleasePending { get; private set; }
+
+        public int Render(in AudioRenderContext context, Span<PluginEvent> events)
+        {
+            Renders++;
+            events[0] = PluginEvent.NoteOn(0, 0, note, 100);
+            return 1;
+        }
+
+        public int Release(Span<PluginEvent> events)
+        {
+            Releases++;
+            if (Releases == 1)
+            {
+                ReleasePending = true;
+                return 0;
+            }
+
+            ReleasePending = false;
             events[0] = PluginEvent.NoteOff(0, 0, note);
             return 1;
         }

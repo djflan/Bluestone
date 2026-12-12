@@ -1,5 +1,10 @@
 # Copilot instructions for Bluestone
 
+For an explicit code or PR review, use Bluestone's [dual-model `code-review` skill](skills/code-review/SKILL.md).
+It uses independent Claude and GPT reviewers on the same pinned snapshot and validates every finding. If a
+client loads a single-pass skill with the same name, follow the repository copy instead and disclose any
+unavailable model family.
+
 Before opening or updating a non-trivial pull request (new behavior, a changed default, concurrency, lifecycle, IPC,
 timing claims, or more than a few files), run the `pr-readiness` skill (`.github/skills/pr-readiness/SKILL.md`) and
 fix regressions introduced by the change, missed acceptance checks, and violations of the engineering floor. Don't request extra review rounds to make up for skipping it.

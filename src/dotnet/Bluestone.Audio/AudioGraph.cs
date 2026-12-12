@@ -223,9 +223,9 @@ public sealed class AudioGraph
                 {
                     rendered.Clear();
                 }
-                else if (entry.Node is PluginNode plugin && (routing is not null || entry.Plugin is not null))
+                else if (entry.Node is PluginNode plugin)
                 {
-                    plugin.Render(context, input, sidechain, rendered, entry.Plugin, routing?.GetValueOrDefault(plugin));
+                    plugin.Render(context, input, sidechain, rendered, entry.Plugin, routing?.GetValueOrDefault(plugin), this);
                 }
                 else if (entry.ClipEnvelopes is { } envelopes)
                 {

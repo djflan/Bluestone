@@ -50,8 +50,8 @@ public readonly record struct LiveBlock(long StartTick, long EndTick, int Frames
 /// <summary>
 /// The real-time form of a device (ADR 0035): it turns live events into live events, block by block, as they are
 /// played. Built-in devices have one alongside their plan-time <see cref="ISignalProcessor"/>, and given the same
-/// input they put out the same notes (tested). <see cref="Process"/> and <see cref="Release"/> run on a real-time
-/// thread: no allocation, locking, I/O, or throwing.
+/// input they put out the same notes (tested). Processing and releasing run on a real-time thread: no allocation,
+/// locking, I/O, or throwing.
 /// </summary>
 public interface ILiveProcessor
 {
@@ -70,6 +70,13 @@ public interface ILiveProcessor
     /// the notes it holds. Used when the route changes, the device is bypassed or removed, or input stops.
     /// </summary>
     void Release(in LiveBlock block, LiveEventBuffer output);
+
+    /// <summary>Releases after the preceding stages' own releases; implementations may consume those events directly.</summary>
+    void Release(in LiveBlock block, ReadOnlySpan<LiveEvent> input, LiveEventBuffer output)
+    {
+        Process(block, input, output);
+        Release(block, output);
+    }
 }
 
 /// <summary>Creates the live processor for one device instance, at the sequence's resolution.</summary>
@@ -155,10 +162,13 @@ public sealed class LiveChain
         }
 
         _produced.Clear();
-        processor.Process(block, _handled.Events, _produced);
         if (release)
         {
-            processor.Release(block, _produced);
+            processor.Release(block, _handled.Events, _produced);
+        }
+        else
+        {
+            processor.Process(block, _handled.Events, _produced);
         }
 
         _produced.SortByTick();
