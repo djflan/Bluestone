@@ -1139,6 +1139,107 @@ public sealed class PluginLeaseTests
         }
     }
 
+    [Fact]
+    public void ExternalSourceRoute_ResumesItsEffectAfterAReboundSourceReleaseIsAcknowledged()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
+        var shape = new ExchangeOptions(64, 0, 0, slotCount: 4, eventCapacity: 8, parameterChangeCapacity: 0);
+        var path = Path.Combine(folder.Path, "rebound-external-effect.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        var link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(100), false, 0, new PluginDataPlane(path, 1, shape));
+        var device = Guid.NewGuid();
+        var lease = registry.Acquire(device, new PluginRegistry.Driver(1, null), "Effect", link, []);
+        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
+            shape.ParameterChangeCapacity, 1, link.CollectWait.Ticks, 0, path, 1, false);
+        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), 0, 960,
+            [new RouteStageSpec("Effect", -1, [], effect)], Source: Guid.NewGuid()), null, midi.Playback, midi.Meter, _ => lease.Instance, out _);
+        route.Leases.Add(lease);
+        var context = new AudioRenderContext(64, 48_000, true, 0, true);
+        var period = TimeSpan.FromSeconds(64.0 / 48_000);
+        var seen = new List<(PluginEventKind Kind, int Note)>();
+
+        route.BindSource(new PluginNode(new EventProcessor(), "Source A", 64));
+        route.SourceListener!.Receive(context, [PluginEvent.NoteOn(0, 0, 60, 100)]);
+        PumpAndServe(TimeSpan.Zero);
+        Assert.Contains((PluginEventKind.NoteOn, 60), seen);
+
+        // A new source binding releases what the effect was fed; the worker acknowledges that release.
+        route.BindSource(new PluginNode(new EventProcessor(), "Source B", 64));
+        PumpAndServe(period);
+        Assert.Contains((PluginEventKind.NoteOff, 60), seen);
+
+        route.SourceListener!.Receive(context, [PluginEvent.NoteOn(0, 0, 61, 100)]);
+        PumpAndServe(period * 2);
+        PumpAndServe(period * 3);
+        Assert.Contains((PluginEventKind.NoteOn, 61), seen);
+        Assert.True(seen.IndexOf((PluginEventKind.NoteOff, 60)) < seen.IndexOf((PluginEventKind.NoteOn, 61)));
+
+        route.BeginRetirement();
+        route.DropLeases();
+
+        void PumpAndServe(TimeSpan now)
+        {
+            using var pumped = new ManualResetEventSlim();
+            Exception? pumpFailure = null;
+            var pumping = new Thread(() =>
+            {
+                try
+                {
+                    route.Pump(now, 120);
+                }
+                catch (Exception ex)
+                {
+                    pumpFailure = ex;
+                }
+                finally
+                {
+                    pumped.Set();
+                }
+            });
+            pumping.Start();
+            var deadline = System.Diagnostics.Stopwatch.GetTimestamp() + (System.Diagnostics.Stopwatch.Frequency * (long)Limit.TotalSeconds);
+            while (!pumped.IsSet && System.Diagnostics.Stopwatch.GetTimestamp() < deadline)
+            {
+                ServeOne();
+                Thread.Yield();
+            }
+
+            Assert.True(pumped.Wait(Limit, ct));
+            pumping.Join();
+            while (ServeOne())
+            {
+            }
+
+            if (pumpFailure is not null)
+            {
+                throw new InvalidOperationException("The route failed while processing its input.", pumpFailure);
+            }
+        }
+
+        bool ServeOne()
+        {
+            if (!worker.TryBeginBlock(out var block))
+            {
+                return false;
+            }
+
+            var e = default(PluginEvent);
+            for (var i = 0; i < block.InputEventCount; i++)
+            {
+                if (block.TryReadInputEvent(i, ref e))
+                {
+                    seen.Add((e.Kind, (int)e.Data1));
+                }
+            }
+
+            worker.CompleteBlock(ref block, BlockStatus.Ok);
+            return true;
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

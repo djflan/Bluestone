@@ -936,6 +936,15 @@ internal sealed class EngineRoute : ILiveEventSource
     {
         // A pumped block frees the system exclusive messages of the block before, as Render does.
         _systemExclusive.BeginBlock();
+        // A stage released for a rebound or silent source resumes only after its worker acknowledges that release.
+        foreach (var plugin in _plugins)
+        {
+            if (plugin.ReleasePending)
+            {
+                plugin.AdvanceRetirementRelease();
+            }
+        }
+
         _input.Clear();
         if (_ring is { } ring)
         {
