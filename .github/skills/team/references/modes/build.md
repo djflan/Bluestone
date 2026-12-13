@@ -26,7 +26,10 @@ applied at the depth the option sets. Canonical policy: `.github/skills/team/ref
    discard them.
    - The request names an existing PR or branch: work on that branch (`gh pr checkout <n>`, or `git switch <branch>`
      and `git pull --ff-only`) and update that PR at ship. Never open a second PR for the same work.
-   - Otherwise: `git fetch origin`, then `git switch -c team/<slug> origin/main`.
+   - Otherwise: `git fetch origin`, then `git switch -c team/<slug> origin/<base>`, and open the PR against `<base>`.
+     `<base>` is `main` unless the issue belongs to an epic with an integration branch (for example
+     `epic/208-single-engine-graph`). Then the story branches from and targets that branch, and links its issue with
+     `Refs #n`, not `Fixes #n`.
 6. For non-Direct work, write the run log with the picked option, elapsed and aggregate estimates, real start
    timestamp, prioritized subtasks, and cut list. Direct uses only the one-line scope/estimate and final report.
 
@@ -91,7 +94,8 @@ before the PR is opened or updated. Routine UI has no automatic user stop.
 
 ## 5. Ship
 
-1. Lucas reads the whole diff once (`git --no-pager diff origin/main...HEAD`) for leftovers: debug output, temporary
+1. Lucas reads the whole diff once (`git --no-pager diff origin/<base>...HEAD`, where `<base>` is the PR's target
+   branch) for leftovers: debug output, temporary
    CI changes, experiment switches, TODOs, files that should be ignored.
 2. Apply the `pr-readiness` steps that fit the option; reuse results already recorded.
 3. Update docs only where the change makes them wrong. Sabrina joins only for substantial docs or release material.

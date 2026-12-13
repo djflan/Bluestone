@@ -9,7 +9,9 @@ Before opening or updating a non-trivial pull request (new behavior, a changed d
 timing claims, or more than a few files), run the `pr-readiness` skill (`.github/skills/pr-readiness/SKILL.md`) and
 fix regressions introduced by the change, missed acceptance checks, and violations of the engineering floor. Don't request extra review rounds to make up for skipping it.
 
-Build, test, and contribution rules are in [CONTRIBUTING.md](../CONTRIBUTING.md). Visible UI follows the design language,
+Build, test, and contribution rules are in [CONTRIBUTING.md](../CONTRIBUTING.md). Work under an epic with an integration
+branch (for example `epic/208-single-engine-graph`) follows CONTRIBUTING's epic rule and its tracking issue's execution
+rules. Review findings are triaged as in `.github/skills/team/references/governance.md` ("Review triage and rounds"). Visible UI follows the design language,
 "Signal & Surface", in [docs/design-language.md](../docs/design-language.md): tokens by key, never raw values.
 Platform support tiers and their engineering obligations are defined in [docs/platform-support.md](../docs/platform-support.md).
 
