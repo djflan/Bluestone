@@ -24,6 +24,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
     private readonly bool[] _fed = new bool[LiveEvent.NoteSlots];
     private readonly LiveReleaseLedger _emitted = new();
     private readonly LiveSystemExclusiveStore? _systemExclusive;
+    private object? _bindingIdentity;
     private bool _failing;
     private bool _retiring;
     private bool _releaseStarted;
@@ -45,6 +46,7 @@ internal sealed class EnginePluginStage : ILiveProcessor
         _output = new PluginEvent[instance.EventCapacity];
         _audioIn = new float[instance.InputChannels * instance.MaxBlockFrames];
         _audioOut = new float[instance.OutputChannels * instance.MaxBlockFrames];
+        BeginBinding(this);
     }
 
     public IPluginProcessor Instance => _instance;
@@ -55,6 +57,22 @@ internal sealed class EnginePluginStage : ILiveProcessor
     public bool ReleasePending => Volatile.Read(ref _releaseStarted) && !Volatile.Read(ref _releaseComplete);
 
     public bool ReleaseComplete => Volatile.Read(ref _releaseStarted) && Volatile.Read(ref _releaseComplete);
+
+    public bool HasFedNotes
+    {
+        get
+        {
+            foreach (var fed in _fed)
+            {
+                if (fed)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>
     /// The transport the next block is played at, set by the route before it runs (ADR 0056): the song position, tempo, and
@@ -67,6 +85,20 @@ internal sealed class EnginePluginStage : ILiveProcessor
     }
 
     public void BeginRetirement() => Volatile.Write(ref _retiring, true);
+
+    public void BeginBinding(object bindingIdentity)
+    {
+        if (ReferenceEquals(_bindingIdentity, bindingIdentity))
+        {
+            return;
+        }
+
+        _bindingIdentity = bindingIdentity;
+        if (_instance is AttachedPluginInstance attached)
+        {
+            attached.BeginBinding(bindingIdentity);
+        }
+    }
 
     public void ResumeAfterRetirement()
     {
@@ -89,11 +121,6 @@ internal sealed class EnginePluginStage : ILiveProcessor
             }
 
             ResumeAfterRetirement();
-        }
-
-        if (_instance is AttachedPluginInstance attached)
-        {
-            attached.BeginBinding(this);
         }
 
         var frames = block.Frames;
@@ -295,10 +322,10 @@ internal sealed class EnginePluginStage : ILiveProcessor
             }
         }
 
-        _releaseOwed = HasFedNotes();
+        _releaseOwed = AnyFedNotes();
     }
 
-    private bool HasFedNotes()
+    private bool AnyFedNotes()
     {
         foreach (var fed in _fed)
         {

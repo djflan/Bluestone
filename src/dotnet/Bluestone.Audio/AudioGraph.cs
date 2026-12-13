@@ -18,6 +18,7 @@ public sealed class AudioGraph
     private readonly float[] _delayed;
     private readonly float[] _metered;
     private IReadOnlyDictionary<PluginNode, PluginNode.Routing>? _routing;
+    private AudioGraph? _bindingPredecessor;
 
     // Engine graphs pin one routing snapshot for the whole block, including nodes shared with a successor graph.
     internal void SetRouting(IReadOnlyDictionary<PluginNode, PluginNode.Routing> routing) => Volatile.Write(ref _routing, routing);
@@ -147,25 +148,39 @@ public sealed class AudioGraph
 
     internal IReadOnlyList<IStreamedSource> Streams { get; }
 
-    internal void PreservePluginBindingsFrom(AudioGraph previous)
+    internal void PreparePluginBindingsFrom(AudioGraph previous)
     {
+        _bindingPredecessor = previous;
+        if (ReferenceEquals(this, previous))
+        {
+            return;
+        }
+
+        var priorBindings = new Dictionary<PluginNode, object>();
+        foreach (var old in previous._nodes)
+        {
+            if (old.Node is PluginNode plugin && old.BindingIdentity is { } identity)
+            {
+                priorBindings[plugin] = identity;
+            }
+        }
+
         foreach (var node in _nodes)
         {
-            if (node.Node is not PluginNode)
+            if (node.Node is not PluginNode plugin)
             {
                 continue;
             }
 
-            foreach (var old in previous._nodes)
+            node.BindingIdentity = new object();
+            if (priorBindings.TryGetValue(plugin, out var identity))
             {
-                if (ReferenceEquals(node.Node, old.Node))
-                {
-                    node.BindingIdentity = old.BindingIdentity;
-                    break;
-                }
+                node.BindingIdentity = identity;
             }
         }
     }
+
+    internal bool IsPreparedFrom(AudioGraph predecessor) => ReferenceEquals(_bindingPredecessor, predecessor);
 
     public static AudioGraph Silent(int blockFrames) => new AudioGraphBuilder().Build(blockFrames, new MixerStripState());
 

@@ -768,7 +768,8 @@ internal sealed class AudioHost : IDisposable
             .ToDictionary(p => p.Value.Item1, p => release.Pending[p.Key]));
         engine.PreparePublication(realized.Graph);
         var committed = false;
-        var install = RouteOwner?.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending, release.Jobs, load.GraphId);
+        var install = RouteOwner?.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending, release.Jobs, load.GraphId,
+            () => engine.IsPreparedPublicationCurrent(realized.Graph));
         _leaseTiming.Record(LeasePhase.GraphPrepare, prepare, load.GraphId);
         _beforeGraphCommit?.Invoke(load);
         while (true)
@@ -803,7 +804,9 @@ internal sealed class AudioHost : IDisposable
             if (result == MidiEngine.RoutingCommit.Stale)
             {
                 var reprepare = _leaseTiming.Start();
-                install = RouteOwner!.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending, release.Jobs, load.GraphId);
+                engine.PreparePublication(realized.Graph);
+                install = RouteOwner!.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending, release.Jobs, load.GraphId,
+                    () => engine.IsPreparedPublicationCurrent(realized.Graph));
                 _leaseTiming.Record(LeasePhase.GraphReprepare, reprepare, load.GraphId);
             }
 

@@ -1125,6 +1125,122 @@ public sealed class PluginLeaseTests
         }
     }
 
+    [Fact]
+    public void ResumingAnEffectRoute_WithNoFedNotes_PrimesASeparateCollectionEpoch()
+    {
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
+        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2, eventCapacity: 8, parameterChangeCapacity: 0);
+        var path = Path.Combine(folder.Path, "zero-release-epoch.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        var link = new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, 0, new PluginDataPlane(path, 1, shape));
+        var device = Guid.NewGuid();
+        var instrument = Guid.NewGuid();
+        var oldSourceId = Guid.NewGuid();
+        var newSourceId = Guid.NewGuid();
+        using var lease = registry.Acquire(device, new PluginRegistry.Driver(1, instrument), "Effect", link, []);
+        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
+            shape.ParameterChangeCapacity, 2, link.CollectWait.Ticks, 0, path, 1, false);
+        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), -1, 960,
+            [new RouteStageSpec("Effect", -1, [], effect)], Instrument: instrument, Source: oldSourceId),
+            null, midi.Playback, midi.Meter, _ => lease.Instance, out _);
+        var target = new PluginNode(new EventProcessor(), "Instrument", 64);
+        var first = route.PrepareGraphBinding(null, target, 0, new PluginNode(new EventProcessor(), "Old source", 64));
+        var events = new PluginEvent[8];
+        var context = new AudioRenderContext(64, 48_000, true, 0, true);
+
+        first.Listener.Receive(context, []);
+        first.Render(context, events);
+        Assert.True(worker.TryBeginBlock(out var pending));
+        Assert.Equal(0, pending.InputEventCount);
+        Assert.True(pending.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 65, 100)));
+        worker.CompleteBlock(ref pending, BlockStatus.Ok);
+
+        var successor = route.PrepareGraphBinding(first, target, 0, new PluginNode(new EventProcessor(), "New source", 64));
+        successor.Listener.Receive(context with { SongFrame = 64, Jumped = false }, [PluginEvent.NoteOn(0, 0, 67, 100)]);
+        first.Release(events);
+        Assert.False(first.ReleasePending);
+        Assert.Equal(0, successor.Render(context with { SongFrame = 64, Jumped = false }, events));
+        Assert.DoesNotContain(events, e => e.Kind == PluginEventKind.NoteOn && e.Data1 == 65);
+
+        Assert.True(worker.TryBeginBlock(out var fresh));
+        var firstInput = default(PluginEvent);
+        Assert.True(fresh.TryReadInputEvent(0, ref firstInput));
+        Assert.Equal((PluginEventKind.NoteOn, 67), (firstInput.Kind, (int)firstInput.Data1));
+        worker.CompleteBlock(ref fresh, BlockStatus.Ok);
+    }
+
+    [Fact]
+    public void ReboundSourceEvents_WaitInTheInboxUntilEffectReleaseIsAcknowledged()
+    {
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
+        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2, eventCapacity: 8, parameterChangeCapacity: 0);
+        var path = Path.Combine(folder.Path, "rebound-input.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        var link = new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, 0, new PluginDataPlane(path, 1, shape));
+        var device = Guid.NewGuid();
+        var instrument = Guid.NewGuid();
+        using var lease = registry.Acquire(device, new PluginRegistry.Driver(1, instrument), "Effect", link, []);
+        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
+            shape.ParameterChangeCapacity, 2, link.CollectWait.Ticks, 0, path, 1, false);
+        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), -1, 960,
+            [new RouteStageSpec("Effect", -1, [], effect)], Instrument: instrument, Source: Guid.NewGuid()),
+            null, midi.Playback, midi.Meter, _ => lease.Instance, out _);
+        var target = new PluginNode(new EventProcessor(), "Instrument", 64);
+        var first = route.PrepareGraphBinding(null, target, 0, new PluginNode(new EventProcessor(), "Old source", 64));
+        var successor = route.PrepareGraphBinding(first, target, 0, new PluginNode(new EventProcessor(), "New source", 64));
+        var events = new PluginEvent[8];
+        var context = new AudioRenderContext(64, 48_000, true, 0, true);
+
+        first.Listener.Receive(context, [PluginEvent.NoteOn(0, 0, 60, 100)]);
+        first.Render(context, events);
+        Assert.True(worker.TryBeginBlock(out var original));
+        Assert.Equal((PluginEventKind.NoteOn, 60), (ReadEvent(original).Kind, (int)ReadEvent(original).Data1));
+        worker.CompleteBlock(ref original, BlockStatus.Ok);
+
+        successor.Listener.Receive(context with { SongFrame = 64, Jumped = false }, [PluginEvent.NoteOn(0, 0, 62, 100)]);
+        successor.Render(context with { SongFrame = 64, Jumped = false }, events);
+        Assert.True(first.ReleasePending);
+
+        Assert.True(worker.TryBeginBlock(out var release));
+        Assert.Equal((PluginEventKind.NoteOff, 60), (ReadEvent(release).Kind, (int)ReadEvent(release).Data1));
+        worker.CompleteBlock(ref release, BlockStatus.Ok);
+
+        successor.Render(context with { SongFrame = 128, Jumped = false }, events);
+        Assert.True(worker.TryBeginBlock(out var resumed));
+        Assert.Equal((PluginEventKind.NoteOn, 62), (ReadEvent(resumed).Kind, (int)ReadEvent(resumed).Data1));
+        worker.CompleteBlock(ref resumed, BlockStatus.Ok);
+
+        static PluginEvent ReadEvent(WorkerBlock block)
+        {
+            var e = default(PluginEvent);
+            Assert.True(block.TryReadInputEvent(0, ref e));
+            return e;
+        }
+    }
+
+    [Fact]
+    public void CommitRejectsGraphPreparedAgainstAStalePredecessor()
+    {
+        using var engine = new AudioEngine(48_000, 64, streamFromDisk: false);
+        var node = new PluginNode(new EventProcessor(), "Retained", 64);
+        var builder = new AudioGraphBuilder();
+        builder.ConnectToMaster(builder.AddNode(node));
+        var initial = builder.Build(64, new MixerStripState());
+        engine.Publish(initial);
+
+        var candidateBuilder = new AudioGraphBuilder();
+        candidateBuilder.ConnectToMaster(candidateBuilder.AddNode(node));
+        var candidate = candidateBuilder.Build(64, new MixerStripState());
+        engine.PreparePublication(candidate);
+        engine.Publish(AudioGraph.Silent(64));
+
+        Assert.Throws<InvalidOperationException>(() => engine.CommitPublication(candidate));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

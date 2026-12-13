@@ -135,13 +135,15 @@ public sealed class LiveSourceSet : ILiveEventSource
             return count;
         }
 
-        for (var i = 0; i < _active.Sources.Length && count < events.Length; i++)
+        var activeIdentities = _active.Identities ?? _active.Sources;
+        var currentIdentities = selection.Identities ?? selection.Sources;
+        for (var i = 0; i < selection.Sources.Length && count < events.Length; i++)
         {
-            var identity = (_active.Identities ?? _active.Sources)[i];
-            var retained = selection.Membership?.Contains(identity) ?? Array.IndexOf(selection.Sources, identity) >= 0;
+            var identity = currentIdentities[i];
+            var retained = _active.Membership?.Contains(identity) ?? Array.IndexOf(activeIdentities, identity) >= 0;
             if (retained)
             {
-                count += _active.Sources[i].Render(context, events[count..]);
+                count += selection.Sources[i].Render(context, events[count..]);
             }
         }
 

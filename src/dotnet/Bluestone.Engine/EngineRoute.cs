@@ -84,6 +84,7 @@ internal sealed class EngineRoute : ILiveEventSource
     private PluginNode? _node;
     private PluginNode? _sourceNode;
     private readonly SourceEventInbox? _received;
+    private object? _activeBindingIdentity;
     private readonly LiveEventRing? _ring;
     private SourceTap? _tap;
     private int _generation;
@@ -626,13 +627,25 @@ internal sealed class EngineRoute : ILiveEventSource
 
     /// <summary>The live events for this audio block, into the instrument. The device callback.</summary>
     public int Render(in AudioRenderContext context, Span<PluginEvent> events)
-        => RenderBound(context, events, _node, Volatile.Read(ref _delayToMaster), Volatile.Read(ref _sourceNode), Volatile.Read(ref _generation));
+        => RenderBound(context, events, _node, Volatile.Read(ref _delayToMaster), Volatile.Read(ref _sourceNode), Volatile.Read(ref _generation), this);
 
-    private int RenderBound(in AudioRenderContext context, Span<PluginEvent> events, PluginNode? node, int delay, PluginNode? source, int generation)
+    private int RenderBound(in AudioRenderContext context, Span<PluginEvent> events, PluginNode? node, int delay, PluginNode? source, int generation,
+        object bindingIdentity)
     {
-        if (Released || WaitingForPredecessor() || !ResumeAfterBindingRelease())
+        if (Released || WaitingForPredecessor())
         {
             return 0;
+        }
+
+        var count = 0;
+        if (_activeBindingIdentity is not null && !ReferenceEquals(bindingIdentity, _activeBindingIdentity) && !_bindingReleasePending)
+        {
+            count = Release(events, node);
+        }
+
+        if (!ResumeAfterBindingRelease(bindingIdentity, generation))
+        {
+            return count;
         }
 
         ActivateConfiguration();
@@ -645,7 +658,7 @@ internal sealed class EngineRoute : ILiveEventSource
 
         if (_received is { } received)
         {
-            return RenderFromSource(context, received, tempo, events, node, source, generation);
+            return RenderFromSource(context, received, tempo, events, node, source, generation, bindingIdentity, count);
         }
 
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
@@ -680,28 +693,52 @@ internal sealed class EngineRoute : ILiveEventSource
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
-        return Emit(block, events, 0);
+        return Emit(block, events, count);
     }
 
     // A route from a source: a release it owes first, then what the source put out this block, at its frames.
-    private int RenderFromSource(in AudioRenderContext context, SourceEventInbox inbox, double tempo, Span<PluginEvent> events, PluginNode? target, PluginNode? source, int generation)
+    private int RenderFromSource(in AudioRenderContext context, SourceEventInbox inbox, double tempo, Span<PluginEvent> events, PluginNode? target,
+        PluginNode? source, int generation, object bindingIdentity, int count)
     {
-        var received = inbox.Take(generation, out var heard, out var lostRelease);
-        if (source is not null && target is not null && target.Loops(source))
+        inbox.Peek(generation, out var heard, out var lostRelease);
+        var loops = source is not null && target is not null && target.Loops(source);
+        if (loops)
         {
             // A route that would close a loop is refused (ADR 0056): nothing it queued is played.
-            received = default;
             heard = false;
         }
 
-        if (generation != _activeGeneration || !heard || lostRelease)
+        var generationChanged = generation != _activeGeneration;
+        if (generationChanged || !heard || lostRelease)
         {
             // Rebound or unbound (what the old binding queued was not taken), not handed a block, or a release was lost.
             _activeGeneration = generation;
             Volatile.Write(ref _releaseOwed, Volatile.Read(ref _releaseOwed) || _ledger.Any || lostRelease);
         }
 
-        var count = Volatile.Read(ref _releaseOwed) ? Release(events, target) : 0;
+        var releaseRequired = generationChanged || lostRelease || Volatile.Read(ref _releaseOwed)
+            || (!heard && HasFedNotes());
+        if (releaseRequired)
+        {
+            count += Release(events[count..], target);
+        }
+
+        if (_bindingReleasePending && !ResumeAfterBindingRelease(bindingIdentity, generation))
+        {
+            return count;
+        }
+
+        if (lostRelease)
+        {
+            inbox.AcknowledgeLostRelease(generation);
+        }
+
+        var received = inbox.Take(generation, out _, out _);
+        if (loops)
+        {
+            received = default;
+        }
+
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         _input.Clear();
         foreach (var e in received)
@@ -789,36 +826,62 @@ internal sealed class EngineRoute : ILiveEventSource
         return count;
     }
 
-    private bool ResumeAfterBindingRelease()
+    private bool ResumeAfterBindingRelease(object bindingIdentity, int generation)
     {
-        if (!_bindingReleasePending)
+        if (_bindingReleasePending)
         {
-            return true;
-        }
-
-        var complete = true;
-        foreach (var plugin in _plugins)
-        {
-            if (!plugin.ReleaseComplete)
+            var complete = true;
+            foreach (var plugin in _plugins)
             {
-                plugin.AdvanceRetirementRelease();
+                if (!plugin.ReleaseComplete)
+                {
+                    plugin.AdvanceRetirementRelease();
+                }
+
+                complete &= plugin.ReleaseComplete;
             }
 
-            complete &= plugin.ReleaseComplete;
+            if (!complete)
+            {
+                return false;
+            }
+
+            foreach (var plugin in _plugins)
+            {
+                plugin.ResumeAfterRetirement();
+            }
+
+            _bindingReleasePending = false;
         }
 
-        if (!complete)
+        if (!ReferenceEquals(_activeBindingIdentity, bindingIdentity))
         {
-            return false;
+            foreach (var plugin in _plugins)
+            {
+                plugin.BeginBinding(bindingIdentity);
+            }
+
+            _activeBindingIdentity = bindingIdentity;
+            if (_received is not null)
+            {
+                _activeGeneration = generation;
+            }
         }
 
+        return true;
+    }
+
+    private bool HasFedNotes()
+    {
         foreach (var plugin in _plugins)
         {
-            plugin.ResumeAfterRetirement();
+            if (plugin.HasFedNotes)
+            {
+                return true;
+            }
         }
 
-        _bindingReleasePending = false;
-        return true;
+        return false;
     }
 
     private static uint? Find(RouteStageSpec stage, uint id)
@@ -967,7 +1030,7 @@ internal sealed class EngineRoute : ILiveEventSource
         public bool ReleasePending => route.ReleasePending;
 
         public int Render(in AudioRenderContext context, Span<PluginEvent> events) =>
-            route.RenderBound(context, events, target, delay, source, generation);
+            route.RenderBound(context, events, target, delay, source, generation, this);
 
         public int Release(Span<PluginEvent> events) => route.Release(events, target);
     }

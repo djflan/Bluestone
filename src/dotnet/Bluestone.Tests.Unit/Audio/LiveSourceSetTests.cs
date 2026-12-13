@@ -99,6 +99,27 @@ public sealed class LiveSourceSetTests
     }
 
     [Fact]
+    public void PendingRemoval_RendersTheCurrentWrapperForARetainedIdentity()
+    {
+        var set = new LiveSourceSet();
+        var retiring = new AcknowledgedReleaseSource(60);
+        var oldWrapper = new FakeSource(61);
+        var currentWrapper = new FakeSource(62);
+        var identity = new FakeSource(63);
+        var active = new LiveSourceSet.Selection(
+            [retiring, oldWrapper], 1, [retiring, identity], [retiring, identity]);
+        var current = new LiveSourceSet.Selection([currentWrapper], 2, [identity], [identity]);
+        var events = new PluginEvent[4];
+        set.Render(active, Context, events);
+
+        var count = set.Render(current, Context, events);
+
+        Assert.Equal(1, oldWrapper.Renders);
+        Assert.Equal(1, currentWrapper.Renders);
+        Assert.Equal((PluginEventKind.NoteOn, 62), (events[count - 1].Kind, (int)events[count - 1].Data1));
+    }
+
+    [Fact]
     public void Rendering_AllocatesNothing()
     {
         var set = new LiveSourceSet();

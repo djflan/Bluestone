@@ -356,7 +356,8 @@ internal sealed class MidiEngine : IDisposable
     internal Func<RoutingCommit> PrepareInstruments(AudioEngine? engine, AudioGraph? graph,
         IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> instruments, Action publish,
         IReadOnlyDictionary<Guid, PluginNode.Retirement>? releases = null,
-        IReadOnlyDictionary<PluginNode, PluginNode.Retirement>? retiring = null, long graphId = -1)
+        IReadOnlyDictionary<PluginNode, PluginNode.Retirement>? retiring = null, long graphId = -1,
+        Func<bool>? isPreparedCurrent = null)
     {
         var basis = Volatile.Read(ref _routeTable);
         var version = Volatile.Read(ref _bindingVersion);
@@ -382,6 +383,11 @@ internal sealed class MidiEngine : IDisposable
             try
             {
                 if (!ReferenceEquals(basis, _routeTable) || version != _bindingVersion)
+                {
+                    return outcome = RoutingCommit.Stale;
+                }
+
+                if (isPreparedCurrent is not null && !isPreparedCurrent())
                 {
                     return outcome = RoutingCommit.Stale;
                 }

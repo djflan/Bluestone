@@ -185,14 +185,21 @@ public sealed class AudioEngine : IAudioRenderer, IDisposable
         }
 
         graph.PrepareMeters(SampleRate);
+        graph.PreparePluginBindingsFrom(Volatile.Read(ref _graph));
     }
 
     /// <summary>Publishes a prepared graph. A renderer already in a block keeps its old graph.</summary>
     public void CommitPublication(AudioGraph graph)
     {
-        graph.PreservePluginBindingsFrom(Volatile.Read(ref _graph));
+        if (!graph.IsPreparedFrom(Volatile.Read(ref _graph)))
+        {
+            throw new InvalidOperationException("The graph was prepared against a superseded predecessor.");
+        }
+
         Volatile.Write(ref _graph, graph);
     }
+
+    internal bool IsPreparedPublicationCurrent(AudioGraph graph) => graph.IsPreparedFrom(Volatile.Read(ref _graph));
 
     /// <summary>Notifies the optional disk reader after publication, outside the publishing transaction.</summary>
     public void WakeDiskReader() => _streamer?.Wake();
