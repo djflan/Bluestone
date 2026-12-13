@@ -7,6 +7,8 @@ description: Review a Bluestone branch or pull request using independent Claude 
 
 Use this skill for a code or PR review. The goal is to catch lifecycle and cross-layer regressions in one pass, not
 to count how many findings two reviewers return. The lead reviewer owns verification and the final verdict.
+Under `/team`, [review mode](../team/references/modes/review.md) runs this procedure and adds specialist reviewers for
+the touched paths; Lucas is the lead.
 
 ## 1. Pin the snapshot
 
@@ -22,6 +24,14 @@ to count how many findings two reviewers return. The lead reviewer owns verifica
   reviewers with them. Use [GitHub review mechanics](references/github-review-mechanics.md).
 - Read the applicable repository instructions and [Bluestone context](references/repo.md). Record the expected
   behavior and the paths the issue explicitly requires. A missing path is a lead to investigate, not proof by itself.
+- For a story in a multi-phase plan (for example, an epic with an integration branch), give both reviewers a **context
+  packet** as part of the intent:
+  - the plan's execution rules;
+  - the story's scope, exclusions and later stories;
+  - the lifetime of the touched code (permanent, adaptable, or transitional: removed by a named later step);
+  - the governing ADR sections.
+
+  The packet describes the plan, not the implementer's reasoning.
 
 ## 2. Run two independent reviews
 
@@ -80,7 +90,10 @@ with location, concrete failure sequence, evidence level, origin, and a fix or d
 acceptance criteria are satisfied, failed, or unproven, which prior comments were cleared, and what was not verified.
 
 Severity: **P0** data loss, security, or outage; **P1** user-visible regression or broken acceptance criterion;
-**P2** reachable edge-case defect; **P3** quality issue. Do not pad the report with P3s.
+**P2** reachable edge-case defect; **P3** quality issue. Do not pad the report with P3s. Severity describes the defect.
+What to do about it is decided by the triage classes in
+[team governance](../team/references/governance.md#review-triage-and-rounds) (Blocking, Required, Deferred, Out of
+scope), using the code's lifetime when a context packet supplies it.
 
 The review is read-only. Report in the conversation unless the user authorizes posting. Neither fix production code
 nor post, dismiss, or resolve GitHub threads as part of an assessment alone.
