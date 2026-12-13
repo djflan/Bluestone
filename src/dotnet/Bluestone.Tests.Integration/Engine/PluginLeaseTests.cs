@@ -3,6 +3,7 @@ using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
 using Bluestone.Engine;
 using Bluestone.Engine.Protocol;
+using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
@@ -15,6 +16,87 @@ namespace Bluestone.Tests.Integration.Engine;
 public sealed class PluginLeaseTests
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+
+    [Fact]
+    public void ForwardedStarts_ReserveSpaceForPedalUpAndNoteOffWhenTheRingIsOtherwiseFull()
+    {
+        using var ring = new OutboundRing(17 + EngineLimits.MaxMidiMessageBytes);
+        var endpoint = new EndpointDescriptor(new EndpointId("test", "local"), "Local", EndpointDirection.Output, EndpointTransport.Software, EndpointCapabilities.None);
+        using var output = new ForwardingOutput(3, endpoint, ring);
+
+        Assert.Equal(SendResult.Sent, output.Send([0xB0, 64, 127], MidiTimestamp.Immediate));
+        Assert.Equal(SendResult.Sent, output.Send([0x90, 60, 100], MidiTimestamp.Immediate));
+        Assert.Equal(SendResult.QueueFull, output.Send(new byte[EngineLimits.MaxMidiMessageBytes], MidiTimestamp.Immediate));
+        Assert.Equal(SendResult.Sent, output.Send([0xB0, 64, 0], MidiTimestamp.Immediate));
+        Assert.Equal(SendResult.Sent, output.Send([0x80, 60, 0], MidiTimestamp.Immediate));
+
+        var events = new List<MidiEvent>();
+        while (ring.Drain() is { } batch)
+        {
+            events.AddRange(batch.Events);
+        }
+
+        Assert.Equal(["B0407F", "903C64", "B04000", "803C00"], events.Select(e => Convert.ToHexString(e.Bytes.Span)));
+        Assert.Equal(1, ring.Dropped);
+    }
+
+    [Theory]
+    [InlineData(120)]
+    [InlineData(123)]
+    public void ChannelAllNotesOff_ConsumesOnlyNoteReservationsAndPreservesSustain(int controller)
+    {
+        using var ring = new OutboundRing(17 + EngineLimits.MaxMidiMessageBytes);
+        var endpoint = new EndpointDescriptor(new EndpointId("test", "reset"), "Reset", EndpointDirection.Output, EndpointTransport.Software, EndpointCapabilities.None);
+        using var output = new ForwardingOutput(4, endpoint, ring);
+        var large = new byte[EngineLimits.MaxMidiMessageBytes];
+
+        Assert.Equal(SendResult.Sent, output.Send([0xB0, 64, 127], MidiTimestamp.Immediate));
+        Assert.Equal(SendResult.Sent, output.Send([0x90, 60, 100], MidiTimestamp.Immediate));
+        Assert.Equal(SendResult.QueueFull, output.Send(large, MidiTimestamp.Immediate));
+        Assert.Equal(SendResult.Sent, output.Send([0xB0, (byte)controller, 0], MidiTimestamp.Immediate));
+        Drain();
+        Assert.Equal(SendResult.QueueFull, output.Send(large, MidiTimestamp.Immediate));
+
+        Assert.Equal(SendResult.Sent, output.Send([0xB0, 64, 0], MidiTimestamp.Immediate));
+        Drain();
+        Assert.Equal(SendResult.Sent, output.Send(large, MidiTimestamp.Immediate));
+
+        void Drain()
+        {
+            while (ring.Drain() is not null)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public void AStalledRelease_IsRetriedAfterTheRingDrains_WithoutForgettingTheHeldNote()
+    {
+        using var ring = new OutboundRing(17 + EngineLimits.MaxMidiMessageBytes);
+        var endpoint = new EndpointDescriptor(new EndpointId("test", "retry"), "Retry", EndpointDirection.Output, EndpointTransport.Software, EndpointCapabilities.None);
+        using var output = new ForwardingOutput(5, endpoint, ring);
+        Assert.Equal(SendResult.Sent, output.Send([0x90, 60, 100], MidiTimestamp.Immediate));
+
+        // Model a previously mis-accounted terminal message: the start is still tracked, but its token has been consumed.
+        Assert.True(ring.TryWrite(MidiEventKind.Output, 5, 0, [0xB0, 123, 0], 0, 17 + 3));
+        while (ring.TryWrite(MidiEventKind.Output, 6, 0, [0xF8, 0xF8, 0xF8]))
+        {
+        }
+
+        Assert.Equal(0, output.ReleaseOutstanding(1, out var complete));
+        Assert.False(complete);
+        Drain();
+        Assert.Equal(1, output.ReleaseOutstanding(1, out complete));
+        Assert.True(complete);
+        Assert.Contains(Assert.IsType<MidiBatch>(ring.Drain()).Events, e => e.Bytes.Span.SequenceEqual(new byte[] { 0x80, 60, 0 }));
+
+        void Drain()
+        {
+            while (ring.Drain() is not null)
+            {
+            }
+        }
+    }
 
     [Fact]
     public async Task AConflictingGraphPolicy_DoesNotDetachTheActiveExchange()
@@ -357,6 +439,91 @@ public sealed class PluginLeaseTests
 
         Assert.True(route.Completion.IsComplete);
         Assert.False(instance.IsAttached);
+
+        static bool TryBegin(WorkerBlockExchange exchange, out WorkerBlock block)
+        {
+            for (var attempt = 0; attempt < 100_000; attempt++)
+            {
+                if (exchange.TryBeginBlock(out block))
+                {
+                    return true;
+                }
+
+                Thread.Yield();
+            }
+
+            block = default;
+            return false;
+        }
+    }
+
+    [Fact]
+    public void RetiringEffectRoute_ReleasesSustainEvenWhenItsNotesHaveEnded()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var folder = new ScratchFolder();
+        using var registry = new PluginRegistry(restarted: false);
+        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
+        var shape = new ExchangeOptions(64, 0, 0, slotCount: 4, eventCapacity: 8, parameterChangeCapacity: 0);
+        var path = Path.Combine(folder.Path, "retiring-sustain.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        var link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(100), false, 0,
+            new PluginDataPlane(path, 1, shape));
+        var device = Guid.NewGuid();
+        var lease = registry.Acquire(device, new PluginRegistry.Driver(1, null), "Effect", link, []);
+        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
+            shape.ParameterChangeCapacity, 1, link.CollectWait.Ticks, 0, path, 1, false);
+        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), -1, 960,
+            [new RouteStageSpec("Effect", -1, [], effect)]), null, midi.Playback, midi.Meter, _ => lease.Instance, out _);
+        route.Leases.Add(lease);
+        Assert.True(LiveEvent.TryFromMidi(0, 0xB0, 64, 127, out var pedalDown));
+        Assert.True(LiveEvent.TryFromMidi(0, 0x90, 60, 100, out var noteOn));
+        Assert.True(LiveEvent.TryFromMidi(0, 0x80, 60, 0, out var noteOff));
+        route.Post(pedalDown, TimeSpan.Zero);
+        route.Post(noteOn, TimeSpan.Zero);
+        route.Post(noteOff, TimeSpan.Zero);
+
+        using var pumped = new ManualResetEventSlim();
+        Exception? pumpFailure = null;
+        var pumping = new Thread(() =>
+        {
+            try
+            {
+                route.Pump(TimeSpan.Zero, 120);
+            }
+            catch (Exception ex)
+            {
+                pumpFailure = ex;
+            }
+            finally
+            {
+                pumped.Set();
+            }
+        });
+        pumping.Start();
+        Assert.True(TryBegin(worker, out var original));
+        Assert.Equal(3, original.InputEventCount);
+        worker.CompleteBlock(ref original, BlockStatus.Ok);
+        Assert.True(pumped.Wait(Limit, ct));
+        pumping.Join();
+        if (pumpFailure is not null)
+        {
+            throw new InvalidOperationException("The route failed while processing its input.", pumpFailure);
+        }
+
+        route.BeginRetirement();
+        Assert.False(route.CanCompleteRetirement());
+        Assert.True(TryBegin(worker, out var release));
+        Assert.Equal(1, release.InputEventCount);
+        var released = default(PluginEvent);
+        Assert.True(release.TryReadInputEvent(0, ref released));
+        Assert.Equal((PluginEventKind.ControlChange, 64, 0), (released.Kind, (int)released.Data1, (int)released.Data2));
+        Assert.False(route.CanCompleteRetirement());
+        worker.CompleteBlock(ref release, BlockStatus.Ok);
+        Assert.True(route.CanCompleteRetirement());
+        route.CompleteRetirement();
+        route.DropLeases();
+        registry.Reclaim();
 
         static bool TryBegin(WorkerBlockExchange exchange, out WorkerBlock block)
         {
@@ -1426,6 +1593,57 @@ public sealed class PluginLeaseTests
             host.Apply(new LoadAudioGraph(id, path, 48_000, 64));
             host.RunPending();
         }
+    }
+
+    [Fact]
+    public void FreshRouteId_WaitsForThePriorRouteOnTheSameTrackAndOutput()
+    {
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        var track = Guid.NewGuid();
+        Assert.Empty(midi.Apply(new OpenOutput(1, "test", "output", "Output", Forwarded: true, Scheduled: false)));
+        Assert.Empty(midi.Apply(new SetRoute(1, track, 1, 960, [])));
+        Assert.True(midi.PostLive(track, 0x90, 60, 100, SystemMonotonicClock.Instance.Now));
+        midi.PumpRoutes();
+        midi.Playback.Pump();
+        Assert.Contains(Assert.IsType<MidiBatch>(midi.Outbound.Drain()).Events,
+            e => e.Bytes.Span.SequenceEqual(new byte[] { 0x90, 60, 100 }));
+
+        Assert.Empty(midi.Apply(new RemoveRoute(1)));
+        Assert.Empty(midi.Apply(new SetRoute(2, track, 1, 960, [])));
+        Assert.True(midi.PostLive(track, 0x90, 62, 100, SystemMonotonicClock.Instance.Now));
+        midi.PumpRoutes();
+        midi.Playback.Pump();
+        Assert.Null(midi.Outbound.Drain());
+
+        midi.ReclaimRoutes();
+        midi.PumpRoutes();
+        midi.Playback.Pump();
+        var events = Assert.IsType<MidiBatch>(midi.Outbound.Drain()).Events;
+        Assert.Collection(events,
+            e => Assert.Equal(new byte[] { 0x80, 60, 64 }, e.Bytes.ToArray()),
+            e => Assert.Equal(new byte[] { 0x90, 62, 100 }, e.Bytes.ToArray()));
+    }
+
+    [Fact]
+    public void ClosingOutput_RetiresTheActiveRouteAndBlocksLaterStartsBeforeDispatchingItsRelease()
+    {
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        var track = Guid.NewGuid();
+        Assert.Empty(midi.Apply(new OpenOutput(1, "test", "output", "Output", Forwarded: true, Scheduled: false)));
+        Assert.Empty(midi.Apply(new SetRoute(1, track, 1, 960, [])));
+        Assert.True(midi.PostLive(track, 0x90, 60, 100, SystemMonotonicClock.Instance.Now));
+        midi.PumpRoutes();
+        midi.Playback.Pump();
+        Assert.Contains(Assert.IsType<MidiBatch>(midi.Outbound.Drain()).Events,
+            e => e.Bytes.Span.SequenceEqual(new byte[] { 0x90, 60, 100 }));
+
+        Assert.Empty(midi.Apply(new CloseOutput(1)));
+        Assert.False(midi.PostLive(track, 0x90, 61, 100, SystemMonotonicClock.Instance.Now));
+        midi.ReclaimRoutes();
+        midi.Playback.Pump();
+
+        var release = Assert.Single(Assert.IsType<MidiBatch>(midi.Outbound.Drain()).Events);
+        Assert.Equal(new byte[] { 0x80, 60, 64 }, release.Bytes.ToArray());
     }
 
     private sealed class NoteListener : IPluginEventListener

@@ -156,9 +156,17 @@ C# NativeAOT engine ([0026](0026-native-technology-policy.md)).
    arrangement events can sound again.
 
 During the transition P1a/P1b introduce this lifecycle while the legacy owners still exist:
-their access is by lease and not a second right to drive any plugin exchange. P2c removes the
-engine's route tables; the snapshot, not a new shadow registry of live routes, owns their
-resources and dispatch topology.
+their access is by lease and not a second right to drive any plugin exchange. P1a's route-held
+output lease protects the engine-side output through route retirement; it does not by itself
+protect a forwarded output's Bluestone-side endpoint and local output through the final
+`MidiBatch`. P1b completes that close lifecycle: `CloseOutput` blocks new starts and retires
+all routes targeting the sink; the engine retains the output through final release dispatch
+and sends `OutputClosed(handle)` only after the ordered report path has sent the final batches.
+Bluestone retains the forwarded endpoint and local output until it synchronously handles those
+batches and then the acknowledgement, disposing the local output only afterward. The
+acknowledgement means dispatch through `IMidiOutput.Send`, not physical receiver delivery.
+P2c removes the engine's route tables; the snapshot, not a new shadow registry of live routes,
+owns their resources and dispatch topology.
 
 ### Time, dispatch and overload
 
@@ -213,7 +221,10 @@ resources and dispatch topology.
   a sustain-up), latch a reserved, out-of-band release obligation on the affected binding.
   Stop accepting starts there until the owner invalidates stale queued starts, emits
   counted note-offs and pedal-up/reset as appropriate, and acknowledges that work in
-  bounded chunks. Release state cannot depend on space in the saturated normal queue.
+  bounded chunks. Release state cannot depend on space in the saturated normal queue. A
+  forwarded-output close cannot acknowledge while a final-release obligation is outstanding
+  or a release was dropped from the outbound path; reserve capacity and drain the obligation
+  before `OutputClosed` is eligible.
   Reserve/validate ledger capacity before accepting an additional start. Track delivery at
   the destination as well as at sources, including generated notes and overlapping sends;
   never clear a ledger merely because the input queue was dropped. On a lost endpoint, no

@@ -20,6 +20,9 @@ public sealed partial class EngineChannel
             case CloseOutput close:
                 writer.Int32(close.Handle);
                 break;
+            case OutputClosed closed:
+                writer.Int32(closed.Handle);
+                break;
             case SetSlots slots:
                 WriteCount(ref writer, slots.Handles.Length, EngineLimits.MaxSlots);
                 foreach (var handle in slots.Handles)
@@ -231,6 +234,8 @@ public sealed partial class EngineChannel
                 return new OpenOutput(Handle(ref reader), Name(ref reader), Name(ref reader), reader.String(), reader.Bool(), reader.Bool());
             case EngineMessageType.CloseOutput:
                 return new CloseOutput(Handle(ref reader));
+            case EngineMessageType.OutputClosed:
+                return new OutputClosed(Handle(ref reader));
             case EngineMessageType.SetSlots:
                 {
                     var handles = ImmutableArray.CreateBuilder<int>(reader.Count(EngineLimits.MaxSlots));

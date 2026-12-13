@@ -108,6 +108,7 @@ internal sealed class EngineRoute : ILiveEventSource
         _systemExclusive = systemExclusive;
         Id = spec.Route;
         Track = spec.Track;
+        OutputHandle = spec.Output;
         Instrument = spec.Instrument;
         Source = spec.Source;
         Output = output;
@@ -137,6 +138,8 @@ internal sealed class EngineRoute : ILiveEventSource
 
     public Guid Track { get; }
 
+    public int OutputHandle { get; }
+
 
     /// <summary>The plugin device whose output the route starts from (ADR 0056), or null for a route from the track's input.</summary>
     public Guid? Source { get; }
@@ -146,6 +149,8 @@ internal sealed class EngineRoute : ILiveEventSource
 
     /// <summary>The output the route plays to, or null for a plugin instrument.</summary>
     public IMidiOutput? Output { get; }
+
+    public IDisposable? OutputLease { get; set; }
 
     public List<PluginRegistry.Lease> Leases { get; } = [];
 
@@ -190,6 +195,8 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         Leases.Clear();
+        OutputLease?.Dispose();
+        OutputLease = null;
     }
 
     /// <summary>The instrument node the route is the live source of now, if any. Under the route lock.</summary>
@@ -717,7 +724,7 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         var releaseRequired = generationChanged || lostRelease || Volatile.Read(ref _releaseOwed)
-            || (!heard && HasFedNotes());
+            || (!heard && HasFedState());
         if (releaseRequired)
         {
             count += Release(events[count..], target);
@@ -871,11 +878,11 @@ internal sealed class EngineRoute : ILiveEventSource
         return true;
     }
 
-    private bool HasFedNotes()
+    private bool HasFedState()
     {
         foreach (var plugin in _plugins)
         {
-            if (plugin.HasFedNotes)
+            if (plugin.HasFedState)
             {
                 return true;
             }

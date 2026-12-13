@@ -25,6 +25,12 @@ public sealed record CloseOutput(int Handle) : EngineMessage
     public override EngineMessageType Type => EngineMessageType.CloseOutput;
 }
 
+/// <summary>Engine → Bluestone: the output under <paramref name="Handle"/> is closed and its final MIDI batches were sent.</summary>
+public sealed record OutputClosed(int Handle) : EngineMessage
+{
+    public override EngineMessageType Type => EngineMessageType.OutputClosed;
+}
+
 /// <summary>Bluestone → engine: the output for each slot the plan refers to, by handle; -1 for none.</summary>
 public sealed record SetSlots(ImmutableArray<int> Handles) : EngineMessage
 {

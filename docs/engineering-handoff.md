@@ -273,7 +273,9 @@ follow-ups.
    input limitations remain deferred; see the [platform support policy](platform-support.md#current-linux-follow-ups)
    for the tracked follow-ups and technical details. Linux desktop notes pressed during a pending Caps Lock state
    read are reported and discarded rather than recorded with incorrect timing; an event-time Caps Lock observation
-   is needed to preserve them.
+   is needed to preserve them. A plugin worker whose DSP stops advancing can leave route retirement pending
+   indefinitely while control pings continue; release `PluginError` diagnostics also need verification. Bounded
+   failure handling and diagnostics are tracked in [#225](https://github.com/djflan/Bluestone/issues/225).
 3. **Tier 2 Linux validation:** proportionate compatibility checks on Ubuntu 24.04 LTS with GNOME Wayland and
    XWayland, including native ALSA device, MIDI, and timing evidence on x86-64 and AArch64 where available. The
    default PipeWire route is not yet qualified; editor, input, and reduced-motion follow-ups remain listed in the

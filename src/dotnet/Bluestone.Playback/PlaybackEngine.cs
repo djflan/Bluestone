@@ -40,6 +40,8 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     private readonly PlaybackOptions _options;
     private readonly ConcurrentQueue<Command> _commands = new();
     private readonly ConcurrentQueue<ImmediateMessage> _immediateSends = new();
+    private readonly ConcurrentQueue<IDisposable> _afterImmediateSends = new();
+    private readonly ConcurrentQueue<IDisposable> _dispatchedDisposals = new();
     private readonly AutoResetEvent _workSignal = new(false);
     private readonly ActiveNote[] _active;
     private int _activeCount;
@@ -299,6 +301,25 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     }
 
     /// <summary>
+    /// Schedules a resource for disposal on the caller's control path after the playback thread has
+    /// dispatched all immediate sends queued before this request.
+    /// </summary>
+    public void DisposeAfterImmediateSends(IDisposable resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        Enqueue(new DisposeAfterSendsCommand(resource));
+    }
+
+    /// <summary>Disposes resources whose immediate-send barriers have completed. Call from a control thread.</summary>
+    public void DisposeDispatchedResources()
+    {
+        while (_dispatchedDisposals.TryDequeue(out var resource))
+        {
+            resource.Dispose();
+        }
+    }
+
+    /// <summary>
     /// Maps a clock time (such as a MIDI input timestamp) to the song position playing at that moment,
     /// following loops and seeks. Times during a count-in map to the bars before the start position.
     /// Safe to call from any thread.
@@ -480,6 +501,11 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
                 Record(Send(immediate.Output, immediate.Message, MidiTimestamp.Immediate), TimeSpan.Zero);
             }
 
+            while (_afterImmediateSends.TryDequeue(out var resource))
+            {
+                _dispatchedDisposals.Enqueue(resource);
+            }
+
             if (!_playing)
             {
                 return Timeout.InfiniteTimeSpan;
@@ -619,6 +645,9 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
             case PanicCommand:
                 ReleaseAll(now);
                 SweepAllChannels();
+                break;
+            case DisposeAfterSendsCommand disposal:
+                _afterImmediateSends.Enqueue(disposal.Resource);
                 break;
             case NudgeCommand nudge when _playing:
                 _immediate.AnchorTime -= nudge.Amount;
@@ -1174,6 +1203,8 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     private sealed record LoopCommand(LoopRegion? Loop, ChaseMessage[] WrapChase) : Command;
 
     private sealed record PanicCommand : Command;
+
+    private sealed record DisposeAfterSendsCommand(IDisposable Resource) : Command;
 
     private sealed record NudgeCommand(TimeSpan Amount) : Command;
 

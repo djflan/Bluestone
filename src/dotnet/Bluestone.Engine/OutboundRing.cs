@@ -24,6 +24,7 @@ internal sealed class OutboundRing : IDisposable
     private readonly AutoResetEvent _signal = new(false);
     private long _head;
     private long _tail;
+    private long _reservedBytes;
     private long _dropped;
 
     public OutboundRing(int capacity = 1 << 20)
@@ -41,9 +42,16 @@ internal sealed class OutboundRing : IDisposable
 
     /// <summary>Copies one message in. Allocation-free; any thread.</summary>
     public bool TryWrite(MidiEventKind kind, int handle, long timestamp, ReadOnlySpan<byte> bytes)
+        => TryWrite(kind, handle, timestamp, bytes, 0, 0);
+
+    /// <summary>
+    /// Copies one message in while reserving space for its eventual release, or consuming space reserved by an earlier
+    /// accepted start. Reservations stay held after a drain until their release is written.
+    /// </summary>
+    public bool TryWrite(MidiEventKind kind, int handle, long timestamp, ReadOnlySpan<byte> bytes, int reserveBytes, int releaseReserveBytes)
     {
         var size = EntryHeader + bytes.Length;
-        if (bytes.Length is 0 or > EngineLimits.MaxMidiMessageBytes)
+        if (bytes.Length is 0 or > EngineLimits.MaxMidiMessageBytes || reserveBytes < 0 || releaseReserveBytes < 0)
         {
             Interlocked.Increment(ref _dropped);
             return false;
@@ -56,7 +64,11 @@ internal sealed class OutboundRing : IDisposable
         BinaryPrimitives.WriteInt32LittleEndian(header[13..], bytes.Length);
         lock (_gate)
         {
-            if (_head - _tail + size > _buffer.Length)
+            // If an obligation lost its token, let it use genuinely free capacity without stealing another output's
+            // reservation. The caller retains the obligation when this write still cannot fit.
+            var consumedReservation = releaseReserveBytes <= _reservedBytes ? releaseReserveBytes : 0;
+            var remainingReservations = _reservedBytes - consumedReservation;
+            if (remainingReservations < 0 || _head - _tail + size + remainingReservations + reserveBytes > _buffer.Length)
             {
                 Interlocked.Increment(ref _dropped);
                 return false;
@@ -65,6 +77,7 @@ internal sealed class OutboundRing : IDisposable
             Copy(header, _head);
             Copy(bytes, _head + EntryHeader);
             _head += size;
+            _reservedBytes = remainingReservations + reserveBytes;
         }
 
         _signal.Set();

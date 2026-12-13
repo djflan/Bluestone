@@ -8,10 +8,11 @@ namespace Bluestone.Tests.Unit.Engine;
 public sealed class EngineChannelTests
 {
     [Fact]
-    public void Protocol16_RejectsProtocolsWithoutRoutePluginFailurePolicy()
+    public void Protocol17_RejectsProtocolsWithoutAcknowledgedOutputClose()
     {
-        Assert.Equal(16, EngineLimits.Version);
-        Assert.True(EngineLimits.IsCompatible(16));
+        Assert.Equal(17, EngineLimits.Version);
+        Assert.True(EngineLimits.IsCompatible(17));
+        Assert.False(EngineLimits.IsCompatible(16));
         Assert.False(EngineLimits.IsCompatible(15));
         Assert.False(EngineLimits.IsCompatible(14));
         Assert.False(EngineLimits.IsCompatible(13));
@@ -29,6 +30,7 @@ public sealed class EngineChannelTests
         new Shutdown(),
         new Fault("Plugin node threw: Ünïcode ♪"),
         new TestCommand(TestAction.Hang),
+        new OutputClosed(12),
     ];
 
     [Theory]
@@ -81,6 +83,7 @@ public sealed class EngineChannelTests
     [InlineData(new byte[] { 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02 }, "not a boolean")]
     [InlineData(new byte[] { 0x08, 0x00, 0x02, 0x00, 0xC3, 0x28 }, "not UTF-8")]
     [InlineData(new byte[] { 0x09, 0x00, 0x09 }, "Unknown test action")]
+    [InlineData(new byte[] { 0x29, 0x00, 0xFF, 0xFF, 0xFF, 0xFF }, "outside")]
     public void MalformedBodies_AreProtocolErrors(byte[] body, string why)
     {
         var error = Assert.Throws<EngineProtocolException>(() => EngineChannel.Decode(body));

@@ -3,7 +3,8 @@
 - Status: Accepted (after the ahead-of-time compilation spike, step 2 of the migration below); applies ADR 0043;
   amended 2026-11-24 (one compacting collection before Ready, with the move to .NET 11);
   audio-metronome protocol amendment implemented 2026-11-27; amended by [0056](0056-plugin-event-output.md)
-  (graph image version 7); amended by [0057](0057-single-engine-graph.md) phase P1a (engine protocol 16)
+  (graph image version 7); amended by [0057](0057-single-engine-graph.md) phase P1a (engine protocol 16);
+  P1b forwarded-output close-ack implemented 2026-12-13 (engine protocol 17)
 - Date: 2026-11-03
 
 > **Accepted migration decision (2026-12-06; implementation phased):** [ADR 0057](0057-single-engine-graph.md) defines the successor to the
@@ -99,6 +100,19 @@ Its own assembly, message set, version number, and limits. The design is similar
 - **Shared building blocks:** framing and the bounds-checked mapped region are generic. They move into a small
   neutral library that both protocols use, or are copied if extracting them costs more (decided in step 4). Neither
   protocol depends on the other.
+
+### Amendment: forwarded MIDI output close acknowledgement (P1b; accepted 2026-12-13)
+
+Before P1b the engine protocol was **version 16**. P1b adds `OutputClosed(handle)` as the engine's completion
+response to `CloseOutput(handle)` and bumps the engine protocol to **version 17** so the existing exact-version
+handshake rejects peers that do not understand the acknowledgement.
+
+`CloseOutput` is authoritative: the engine blocks new starts to that output and retires every route using it.
+Route-held output leases remain until final releases and any release obligations complete. The engine's ordered
+report path sends every resulting `MidiBatch` before `OutputClosed`. Bluestone retains the forwarded endpoint
+mapping and its local output while close is pending; its reader handles each preceding batch synchronously through
+`Local.Send`, then disposes the local output only when it handles `OutputClosed`. This acknowledgement marks the
+dispatch-to-`Local.Send` boundary, not delivery to a physical receiver.
 
 ### Amendment: audio metronome control (2026-11-27; implemented)
 

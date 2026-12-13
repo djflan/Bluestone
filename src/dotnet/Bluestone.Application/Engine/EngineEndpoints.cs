@@ -52,6 +52,7 @@ internal sealed class EngineOutput(EnginePlayback owner, int handle, EndpointDes
 internal sealed class ForwardedOutput : IMidiOutput, IEngineEndpoint
 {
     private readonly EnginePlayback _owner;
+    private int _closeRequested;
     private int _disposed;
 
     public ForwardedOutput(EnginePlayback owner, int handle, IMidiOutput local)
@@ -68,18 +69,28 @@ internal sealed class ForwardedOutput : IMidiOutput, IEngineEndpoint
 
     public EndpointDescriptor Endpoint => Local.Endpoint;
 
-    public EndpointState State => Local.State;
+    public EndpointState State => Volatile.Read(ref _closeRequested) != 0 ? EndpointState.Closed : Local.State;
 
     public event EventHandler<EndpointStateChangedEventArgs>? StateChanged;
 
-    public SendResult Send(ReadOnlySpan<byte> message, MidiTimestamp timestamp) => Local.Send(message, timestamp);
+    public SendResult Send(ReadOnlySpan<byte> message, MidiTimestamp timestamp) =>
+        Volatile.Read(ref _closeRequested) != 0 ? SendResult.Closed : Local.Send(message, timestamp);
 
     public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _closeRequested, 1) == 0)
+        {
+            _owner.Close(this);
+        }
+    }
+
+    internal bool CloseRequested => Volatile.Read(ref _closeRequested) != 0;
+
+    internal void CompleteClose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
             Local.StateChanged -= OnLocalStateChanged;
-            _owner.Close(this);
             Local.Dispose();
         }
     }

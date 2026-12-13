@@ -302,11 +302,22 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
     /// <summary>Deletes the plan files.</summary>
     public void Dispose()
     {
+        ForwardedOutput[] closing;
         lock (_gate)
         {
             _link = null;
             NotReady();
             _planFiles.Clear();
+            closing = [.. _endpoints.Values.OfType<ForwardedOutput>().Where(output => output.CloseRequested)];
+            foreach (var output in closing)
+            {
+                _endpoints.Remove(output.Handle);
+            }
+        }
+
+        foreach (var output in closing)
+        {
+            output.CompleteClose();
         }
 
         try
@@ -359,6 +370,14 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
 
     void IEngineClient.Received(IEngineLink link, EngineMessage message)
     {
+        lock (_gate)
+        {
+            if (!ReferenceEquals(link, _link))
+            {
+                return;
+            }
+        }
+
         switch (message)
         {
             case MidiBatch batch:
@@ -380,6 +399,19 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
                     }
                 }
 
+                break;
+            case OutputClosed closed:
+                ForwardedOutput? closing = null;
+                lock (_gate)
+                {
+                    if (_endpoints.GetValueOrDefault(closed.Handle) is ForwardedOutput forwarded && forwarded.CloseRequested)
+                    {
+                        _endpoints.Remove(closed.Handle);
+                        closing = forwarded;
+                    }
+                }
+
+                closing?.CompleteClose();
                 break;
             case TransportStatus status:
                 lock (_gate)
@@ -452,6 +484,7 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
 
     void IEngineClient.Disconnected(IEngineLink link)
     {
+        ForwardedOutput[] closing;
         lock (_gate)
         {
             if (!ReferenceEquals(link, _link))
@@ -462,6 +495,16 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
             _link = null;
             NotReady();
             Volatile.Write(ref _mirror, Mirror.Stopped(_mirror.LoopWraps));
+            closing = [.. _endpoints.Values.OfType<ForwardedOutput>().Where(output => output.CloseRequested)];
+            foreach (var output in closing)
+            {
+                _endpoints.Remove(output.Handle);
+            }
+        }
+
+        foreach (var output in closing)
+        {
+            output.CompleteClose();
         }
 
         TransportChanged?.Invoke(this, EventArgs.Empty);
@@ -499,9 +542,9 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
             var route = remote.Spec();
             _routes[route.Route] = route;
             _link?.Send(route);
+            remote.Watch();
         }
 
-        remote.Watch();
         return remote.Id;
     }
 
@@ -540,6 +583,12 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
 
     internal void Close(IEngineEndpoint endpoint)
     {
+        if (endpoint is ForwardedOutput forwarded)
+        {
+            CloseForwardedOutput(forwarded);
+            return;
+        }
+
         lock (_gate)
         {
             _endpoints.Remove(endpoint.Handle);
@@ -552,6 +601,54 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
             {
                 _link?.Send(Inputs());
             }
+        }
+    }
+
+    private void CloseForwardedOutput(ForwardedOutput output)
+    {
+        var stopped = new List<RemoteRoute>();
+        var complete = false;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_endpoints.GetValueOrDefault(output.Handle), output))
+            {
+                complete = true;
+            }
+            else
+            {
+                _openOutputs.Remove(output.Handle);
+                _slots = new SetSlots([.. _slots.Handles.Select(handle => handle == output.Handle ? -1 : handle)]);
+                var link = _link;
+                link?.Send(_slots);
+                var closeSent = link?.Send(new CloseOutput(output.Handle)) == true;
+                var routeIds = _routes.Where(pair => pair.Value.Output == output.Handle).Select(pair => pair.Key).ToArray();
+                foreach (var routeId in routeIds)
+                {
+                    _routes.Remove(routeId);
+                    if (_remoteRoutes.Remove(routeId, out var remote))
+                    {
+                        stopped.Add(remote);
+                    }
+
+                    link?.Send(new RemoveRoute(routeId));
+                }
+
+                if (link is null || !closeSent)
+                {
+                    _endpoints.Remove(output.Handle);
+                    complete = true;
+                }
+            }
+        }
+
+        foreach (var remote in stopped)
+        {
+            remote.Unwatch();
+        }
+
+        if (complete)
+        {
+            output.CompleteClose();
         }
     }
 

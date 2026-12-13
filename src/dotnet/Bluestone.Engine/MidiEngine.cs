@@ -37,6 +37,7 @@ internal sealed class MidiEngine : IDisposable
     private static readonly TimeSpan TimingInterval = TimeSpan.FromMilliseconds(250);
 
     internal const int RouteRetireBudget = 16;
+    private const int OutputReleaseBudgetPerReport = 64;
     private LinkedList<EngineRoute> _retirementInbox = [];
     private LinkedList<EngineRoute> _retirementBatch = [];
     private readonly LinkedList<EngineRoute> _waitingRetirements = [];
@@ -46,13 +47,16 @@ internal sealed class MidiEngine : IDisposable
     private readonly SystemMonotonicClock _clock = SystemMonotonicClock.Instance;
     private readonly PlaybackThread? _thread;
     private readonly ConcurrentDictionary<int, OutputEntry> _outputs = new();
+    private readonly ConcurrentDictionary<int, OutputEntry> _closingOutputs = new();
+    private readonly ConcurrentDictionary<OutputEntry, byte> _pendingOutputDisposals = new();
+    private int[] _slotHandles = [];
     private readonly Dictionary<int, InputEntry> _inputs = [];
     private IMidiEndpointProvider? _provider;
     private bool _providerTried;
 
     // Live routes: the input callbacks, the live thread, and the control thread, under _routes.
     private readonly Lock _routes = new();
-    private RouteTable _routeTable = new([], [], []);
+    private RouteTable _routeTable = new([], [], [], []);
     private IReadOnlyDictionary<Guid, (PluginNode Node, int DelayToMaster)> _instruments = new Dictionary<Guid, (PluginNode, int)>();
     private long _bindingVersion;
     private GraphRouting? _graphRouting;
@@ -138,14 +142,10 @@ internal sealed class MidiEngine : IDisposable
                     Open(open, problems);
                     break;
                 case CloseOutput close:
-                    if (_outputs.TryRemove(close.Handle, out var closing))
-                    {
-                        closing.Output.Dispose();
-                    }
-
+                    CloseOutput(close.Handle);
                     break;
                 case SetSlots slots:
-                    Playback.SetOutputs([.. slots.Handles.Select(h => h >= 0 && _outputs.TryGetValue(h, out var o) ? o.Output : null)]);
+                    SetSlots(slots);
                     break;
                 case LoadPlan load:
                     Load(load);
@@ -228,9 +228,38 @@ internal sealed class MidiEngine : IDisposable
     public void Report(Action<EngineMessage> send)
     {
         ReclaimRoutes();
+        Playback.DisposeDispatchedResources();
         while (Outbound.Drain() is { } batch)
         {
             send(batch);
+        }
+
+        foreach (var output in _pendingOutputDisposals.Keys)
+        {
+            var disposed = output.AdvanceDisposal(OutputReleaseBudgetPerReport, out var reportFailure);
+            while (Outbound.Drain() is { } batch)
+            {
+                send(batch);
+            }
+
+            if (reportFailure)
+            {
+                send(new EngineProblem(output.Handle, "Forwarded MIDI releases remain pending after repeated bounded close attempts."));
+            }
+
+            if (disposed)
+            {
+                _pendingOutputDisposals.TryRemove(output, out _);
+            }
+        }
+
+        foreach (var (handle, output) in _closingOutputs)
+        {
+            if (output.IsDisposed)
+            {
+                send(new OutputClosed(handle));
+                _closingOutputs.TryRemove(handle, out _);
+            }
         }
 
         // Which transport commands the playback thread has applied, read before the transport so the report reflects them.
@@ -564,7 +593,7 @@ internal sealed class MidiEngine : IDisposable
                 Retire(route);
             }
 
-            _routeTable = new([], [], []);
+            _routeTable = new([], [], [], []);
         }
 
         lock (_routeReclaim)
@@ -591,6 +620,18 @@ internal sealed class MidiEngine : IDisposable
         }
 
         Playback.Stop();
+        foreach (var output in _outputs.Values)
+        {
+            output.Close();
+        }
+
+        _outputs.Clear();
+        foreach (var output in _closingOutputs.Values)
+        {
+            output.Close();
+        }
+
+        _closingOutputs.Clear();
         if (_thread is not null)
         {
             _thread.Dispose();
@@ -600,12 +641,13 @@ internal sealed class MidiEngine : IDisposable
             Playback.Pump();
         }
 
-        foreach (var output in _outputs.Values)
+        Playback.DisposeDispatchedResources();
+        foreach (var output in _pendingOutputDisposals.Keys)
         {
-            output.Output.Dispose();
+            output.ForceDispose();
         }
 
-        _outputs.Clear();
+        _pendingOutputDisposals.Clear();
         lock (_plans)
         {
             foreach (var (plan, _) in _retiring)
@@ -723,10 +765,23 @@ internal sealed class MidiEngine : IDisposable
 
     private void Open(OpenOutput open, List<EngineProblem> problems)
     {
-        if (_outputs.TryRemove(open.Handle, out var replaced))
+        if (_closingOutputs.ContainsKey(open.Handle))
         {
-            replaced.Output.Dispose();
+            problems.Add(new EngineProblem(open.Handle, "The output handle is still closing."));
+            return;
         }
+
+        OutputEntry? replaced;
+        lock (_routes)
+        {
+            _outputs.TryRemove(open.Handle, out replaced);
+            if (replaced is not null)
+            {
+                UpdatePlaybackSlots();
+            }
+        }
+
+        replaced?.Close();
 
         var id = new EndpointId(open.Provider, open.Key);
         IMidiOutput output;
@@ -750,8 +805,54 @@ internal sealed class MidiEngine : IDisposable
             Sweep(output);
         }
 
-        _outputs[open.Handle] = new OutputEntry(output);
+        lock (_routes)
+        {
+            _outputs[open.Handle] = new OutputEntry(open.Handle, output, Playback, entry => _pendingOutputDisposals.TryAdd(entry, 0));
+            UpdatePlaybackSlots();
+        }
     }
+
+    private void CloseOutput(int handle)
+    {
+        OutputEntry? closing;
+        int[] routes;
+        lock (_routes)
+        {
+            if (!_outputs.TryRemove(handle, out closing))
+            {
+                return;
+            }
+
+            closing.RequestClose();
+            _closingOutputs[handle] = closing;
+            routes = [.. _routeTable.ById.Values.Where(route => route.OutputHandle == handle).Select(route => route.Id)];
+            UpdatePlaybackSlots();
+        }
+
+        try
+        {
+            foreach (var route in routes)
+            {
+                RemoveRoute(route);
+            }
+        }
+        finally
+        {
+            closing.Close();
+        }
+    }
+
+    private void SetSlots(SetSlots slots)
+    {
+        lock (_routes)
+        {
+            _slotHandles = [.. slots.Handles];
+            UpdatePlaybackSlots();
+        }
+    }
+
+    private void UpdatePlaybackSlots() =>
+        Playback.SetOutputs([.. _slotHandles.Select(h => h >= 0 && _outputs.TryGetValue(h, out var entry) ? entry.Output : null)]);
 
     // All Notes Off before anything else: hardware does not release notes when a port closes (ADR 0044).
     private static void Sweep(IMidiOutput output)
@@ -815,6 +916,7 @@ internal sealed class MidiEngine : IDisposable
     private void SetRoute(SetRoute spec, List<EngineProblem> problems)
     {
         IMidiOutput? output = null;
+        OutputEntry.OutputLease? outputLease = null;
         var request = new object();
         lock (_routes)
         {
@@ -827,6 +929,7 @@ internal sealed class MidiEngine : IDisposable
                 }
 
                 output = entry.Output;
+                outputLease = entry.Acquire();
             }
 
             _routeRequests[spec.Route] = request;
@@ -842,6 +945,7 @@ internal sealed class MidiEngine : IDisposable
         {
             var route = EngineRoute.Create(spec, output, Playback, Meter, Acquire, out var unknown);
             route.Leases.AddRange(leases);
+            route.OutputLease = outputLease;
             route.StoppedTempo = StoppedTempo();
             if (unknown is not null)
             {
@@ -881,7 +985,9 @@ internal sealed class MidiEngine : IDisposable
                         return;
                     }
 
-                    route.Predecessor = previous?.Completion ?? basis.RetiringById.GetValueOrDefault(spec.Route);
+                    route.Predecessor = previous?.Completion
+                        ?? basis.RetiringById.GetValueOrDefault(spec.Route)
+                        ?? (output is null ? null : basis.RetiringByOutput.GetValueOrDefault((route.Track, route.OutputHandle)));
                     CommitRouteBinding(previous, routing, nextRouting, binding);
                     if (previous is not null)
                     {
@@ -889,6 +995,7 @@ internal sealed class MidiEngine : IDisposable
                     }
                     Volatile.Write(ref _routeTable, updated);
                     committed = true;
+                    outputLease = null;
                     return;
                 }
                 finally
@@ -925,6 +1032,8 @@ internal sealed class MidiEngine : IDisposable
                 {
                     lease.Dispose();
                 }
+
+                outputLease?.Dispose();
             }
         }
 
@@ -1109,7 +1218,7 @@ internal sealed class MidiEngine : IDisposable
     }
 
     private sealed record RouteTable(Dictionary<int, EngineRoute> ById, Dictionary<Guid, EngineRoute[]> ByTrack,
-        Dictionary<int, EngineRoute.ReleaseFence> RetiringById)
+        Dictionary<int, EngineRoute.ReleaseFence> RetiringById, Dictionary<(Guid Track, int OutputHandle), EngineRoute.ReleaseFence> RetiringByOutput)
     {
         public RouteTable With(int id, EngineRoute? next, out EngineRoute? previous)
         {
@@ -1121,16 +1230,22 @@ internal sealed class MidiEngine : IDisposable
 
             Dictionary<int, EngineRoute> byId = new(ById);
             Dictionary<Guid, EngineRoute[]> byTrack = new(ByTrack);
-            var retiring = RetiringById.Where(p => !p.Value.IsComplete).ToDictionary();
+            var retiringById = RetiringById.Where(p => !p.Value.IsComplete).ToDictionary();
+            var retiringByOutput = RetiringByOutput.Where(p => !p.Value.IsComplete).ToDictionary();
+            if (previous?.Output is not null)
+            {
+                retiringByOutput[(previous.Track, previous.OutputHandle)] = previous.Completion;
+            }
+
             if (next is null)
             {
                 byId.Remove(id);
-                retiring[id] = previous!.Completion;
+                retiringById[id] = previous!.Completion;
             }
             else
             {
                 byId[id] = next;
-                retiring.Remove(id);
+                retiringById.Remove(id);
                 Index(next.Track);
             }
 
@@ -1139,7 +1254,7 @@ internal sealed class MidiEngine : IDisposable
                 Index(previous.Track);
             }
 
-            return new RouteTable(byId, byTrack, retiring);
+            return new RouteTable(byId, byTrack, retiringById, retiringByOutput);
 
             void Index(Guid track)
             {
@@ -1318,7 +1433,201 @@ internal sealed class MidiEngine : IDisposable
         }
     }
 
-    private sealed record OutputEntry(IMidiOutput Output);
+    private sealed class OutputEntry : IMidiOutput, IDisposable
+    {
+        private readonly object _gate = new();
+        private readonly IMidiOutput _physicalOutput;
+        private readonly PlaybackEngine _playback;
+        private readonly Action<OutputEntry> _onDisposalReady;
+        private int _leases;
+        private bool _disposeQueued;
+        private bool _disposeReady;
+        private bool _releaseProblemReported;
+        private int _releaseStalls;
+        private int _closeState;
+
+        public OutputEntry(int handle, IMidiOutput output, PlaybackEngine playback, Action<OutputEntry> onDisposalReady)
+        {
+            Handle = handle;
+            _physicalOutput = output;
+            _playback = playback;
+            _onDisposalReady = onDisposalReady;
+        }
+
+        public int Handle { get; }
+
+        public OutputEntry Output => this;
+
+        public EndpointDescriptor Endpoint => _physicalOutput.Endpoint;
+
+        public EndpointState State => _physicalOutput.State;
+
+        public event EventHandler<EndpointStateChangedEventArgs>? StateChanged
+        {
+            add => _physicalOutput.StateChanged += value;
+            remove => _physicalOutput.StateChanged -= value;
+        }
+
+        public bool IsDisposed => Volatile.Read(ref _closeState) == 2;
+
+        public SendResult Send(ReadOnlySpan<byte> message, MidiTimestamp timestamp)
+        {
+            var state = Volatile.Read(ref _closeState);
+            if (state == 2 || state == 1 && !IsTerminal(message))
+            {
+                return SendResult.Closed;
+            }
+
+            return _physicalOutput.Send(message, timestamp);
+        }
+
+        public OutputLease Acquire()
+        {
+            lock (_gate)
+            {
+                if (Volatile.Read(ref _closeState) != 0)
+                {
+                    throw new InvalidOperationException("The MIDI output is closing.");
+                }
+
+                _leases++;
+                return new OutputLease(this);
+            }
+        }
+
+        public void RequestClose()
+        {
+            lock (_gate)
+            {
+                if (_closeState == 0)
+                {
+                    Volatile.Write(ref _closeState, 1);
+                }
+            }
+        }
+
+        public void Close()
+        {
+            RequestClose();
+            QueueDisposalIfReady();
+        }
+
+        private void Release()
+        {
+            lock (_gate)
+            {
+                if (_leases > 0)
+                {
+                    _leases--;
+                }
+            }
+
+            QueueDisposalIfReady();
+        }
+
+        private void QueueDisposalIfReady()
+        {
+            lock (_gate)
+            {
+                if (_closeState == 0 || _leases != 0 || _disposeQueued)
+                {
+                    return;
+                }
+
+                _disposeQueued = true;
+            }
+
+            _playback.DisposeAfterImmediateSends(this);
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_closeState == 2 || _disposeReady)
+                {
+                    return;
+                }
+
+                _disposeReady = true;
+            }
+
+            _onDisposalReady(this);
+        }
+
+        public bool AdvanceDisposal(int releaseBudget, out bool reportFailure)
+        {
+            reportFailure = false;
+            lock (_gate)
+            {
+                if (!_disposeReady || _closeState == 2)
+                {
+                    return _closeState == 2;
+                }
+
+                if (_physicalOutput is ForwardingOutput forwarded)
+                {
+                    var sent = forwarded.ReleaseOutstanding(releaseBudget, out var complete);
+                    if (!complete)
+                    {
+                        if (sent == 0)
+                        {
+                            _releaseStalls++;
+                            if (_releaseStalls >= 3 && !_releaseProblemReported)
+                            {
+                                _releaseProblemReported = true;
+                                reportFailure = true;
+                            }
+                        }
+                        else
+                        {
+                            _releaseStalls = 0;
+                        }
+
+                        return false;
+                    }
+                }
+
+                _physicalOutput.Dispose();
+                Volatile.Write(ref _closeState, 2);
+                return true;
+            }
+        }
+
+        public void ForceDispose()
+        {
+            lock (_gate)
+            {
+                if (_closeState == 2)
+                {
+                    return;
+                }
+
+                _physicalOutput.Dispose();
+                Volatile.Write(ref _closeState, 2);
+            }
+        }
+
+        private static bool IsTerminal(ReadOnlySpan<byte> message)
+        {
+            if (message.Length < 3 || message[0] is < 0x80 or >= 0xF0)
+            {
+                return false;
+            }
+
+            var command = message[0] & 0xF0;
+            return command == 0x80
+                || command == 0x90 && message[2] == 0
+                || command == 0xB0 && (message[1] == 64 && message[2] < 64 || message[1] is 120 or 123);
+        }
+
+        public sealed class OutputLease(OutputEntry entry) : IDisposable
+        {
+            private OutputEntry? _entry = entry;
+
+            public void Dispose() => Interlocked.Exchange(ref _entry, null)?.Release();
+        }
+    }
 
     /// <summary>An open input, and for each channel and note the route its held note went to.</summary>
     internal sealed class InputEntry(int handle, IMidiInput? input, string provider, string name)

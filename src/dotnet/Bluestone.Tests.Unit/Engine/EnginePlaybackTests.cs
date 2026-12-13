@@ -38,6 +38,62 @@ public sealed class EnginePlaybackTests : IAsyncDisposable
     }
 
     [Fact]
+    public void ForwardedOutput_CloseWaitsForAcknowledgementAfterDeliveringEarlierBatches()
+    {
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        var local = new RecordingOutput();
+        var output = Assert.IsType<ForwardedOutput>(_playback.Forward(local));
+        var handle = output.Handle;
+
+        output.Dispose();
+        Assert.False(local.IsDisposed);
+        Assert.Equal(EndpointState.Closed, output.State);
+        Assert.Contains(link.Sent, message => message is CloseOutput { Handle: var closing } && closing == handle);
+
+        Client.Received(link, new MidiBatch([
+            new MidiEvent(MidiEventKind.Output, handle, 0, new byte[] { 0xB0, 64, 127 }),
+            new MidiEvent(MidiEventKind.Output, handle, 0, new byte[] { 0x90, 60, 100 }),
+            new MidiEvent(MidiEventKind.Output, handle, 0, new byte[] { 0xB0, 64, 0 }),
+            new MidiEvent(MidiEventKind.Output, handle, 0, new byte[] { 0x80, 60, 0 }),
+        ]));
+        Assert.False(local.IsDisposed);
+
+        Client.Received(link, new OutputClosed(handle));
+        Client.Received(link, new OutputClosed(handle));
+        output.Dispose();
+
+        Assert.Equal(["B0407F", "903C64", "B04000", "803C00", "dispose"], local.Events);
+        Assert.True(local.IsDisposed);
+        Assert.Equal(1, local.DisposeCount);
+    }
+
+    [Fact]
+    public void ADisconnectedCloseDisposesLocally_AndAnOldAcknowledgementCannotCloseAReopenedOutput()
+    {
+        var oldLink = new RecordingLink();
+        Client.Connected(oldLink, restarted: false);
+        var oldLocal = new RecordingOutput();
+        var oldOutput = Assert.IsType<ForwardedOutput>(_playback.Forward(oldLocal));
+        oldOutput.Dispose();
+        Assert.False(oldLocal.IsDisposed);
+
+        Client.Disconnected(oldLink);
+        Assert.True(oldLocal.IsDisposed);
+        var currentLink = new RecordingLink();
+        Client.Connected(currentLink, restarted: true);
+        var currentLocal = new RecordingOutput();
+        var currentOutput = Assert.IsType<ForwardedOutput>(_playback.Forward(currentLocal));
+
+        Client.Received(oldLink, new OutputClosed(oldOutput.Handle));
+        oldOutput.Dispose();
+
+        Assert.False(currentLocal.IsDisposed);
+        Assert.Equal(EndpointState.Open, currentOutput.State);
+        Assert.Contains(currentLink.Sent, message => message is OpenOutput);
+    }
+
+    [Fact]
     public void TheMirroredTransport_MapsTimesToPositions_AsTheEngineDoes_AcrossTempoChangesLoopWrapsAndSeeks()
     {
         var tempo = new TempoMap(Resolution, [new TempoChange(Tick.Zero, Tempo.FromBeatsPerMinute(120)), new TempoChange(new Tick(1920), Tempo.FromBeatsPerMinute(90))]);
@@ -317,6 +373,35 @@ public sealed class EnginePlaybackTests : IAsyncDisposable
         {
             Sent.Add(message);
             return Accepts;
+        }
+    }
+
+    private sealed class RecordingOutput : IMidiOutput
+    {
+        public EndpointDescriptor Endpoint { get; } = new(new EndpointId("test", Guid.NewGuid().ToString("N")), "Local", EndpointDirection.Output, EndpointTransport.Software, EndpointCapabilities.None);
+
+        public List<string> Events { get; } = [];
+
+        public bool IsDisposed { get; private set; }
+
+        public int DisposeCount { get; private set; }
+
+        public EndpointState State => IsDisposed ? EndpointState.Closed : EndpointState.Open;
+
+        public event EventHandler<EndpointStateChangedEventArgs>? StateChanged;
+
+        public SendResult Send(ReadOnlySpan<byte> message, MidiTimestamp timestamp)
+        {
+            Events.Add(Convert.ToHexString(message));
+            return IsDisposed ? SendResult.Closed : SendResult.Sent;
+        }
+
+        public void Dispose()
+        {
+            DisposeCount++;
+            IsDisposed = true;
+            Events.Add("dispose");
+            StateChanged?.Invoke(this, new EndpointStateChangedEventArgs(EndpointState.Closed, "closed"));
         }
     }
 }
