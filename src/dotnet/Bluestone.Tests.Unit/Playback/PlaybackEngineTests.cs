@@ -128,6 +128,32 @@ public sealed class PlaybackEngineTests
     }
 
     [Fact]
+    public void Panic_DropsImmediateNoteOnsQueuedBeforeIt_AndSendsThoseQueuedAfter()
+    {
+        using var f = new PlaybackFixture(null, Immediate);
+        var output = f.Outputs[0];
+
+        // Both queued before the Panic, drained in the same pump that applies it.
+        f.Engine.SendNow(output, ChannelMessage.NoteOn(One, new NoteNumber(60), new Velocity(90)));
+        f.Engine.SendNow(output, ChannelMessage.NoteOff(One, new NoteNumber(59), new Velocity(64)));
+        f.Engine.Panic();
+        f.Engine.SendNow(output, ChannelMessage.NoteOn(One, new NoteNumber(62), new Velocity(90)));
+        f.PumpAt(1);
+
+        var sent = f.Sent();
+        Assert.DoesNotContain("903C5A@1", sent);
+        Assert.Contains("803B40@1", sent);
+        Assert.Equal("903E5A@1", sent[^1]);
+        Assert.True(sent.IndexOf("BF7800@1") < sent.IndexOf("903E5A@1"));
+        Assert.Equal((16 * 3) + 2, sent.Count);
+
+        f.Engine.SendNow(output, ChannelMessage.NoteOn(One, new NoteNumber(64), new Velocity(90)));
+        f.PumpAt(2);
+
+        Assert.Equal("90405A@2", f.Sent()[^1]);
+    }
+
+    [Fact]
     public void Play_ChasesControllersButNotNotesOrSystemExclusive()
     {
         using var f = new PlaybackFixture();
