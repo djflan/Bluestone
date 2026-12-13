@@ -25,7 +25,8 @@ known limitations and drop speculative ones. Report the outcome in the PR's Veri
 
 ### 1. Diff review
 
-1. Read the whole diff against the merge base (`git --no-pager diff origin/main...HEAD`), not just the last commit.
+1. Read the whole diff against the merge base (`git --no-pager diff origin/<base>...HEAD`, where `<base>` is the PR's
+   target branch: `main`, or an epic integration branch), not just the last commit.
 2. Run the `code-review` agent on the branch diff and fix the findings this change caused. (Under `/team`, Grace's risk-proportional
    review is this review; see `.github/skills/team/references/modes/build.md`.) If it raises a class of problem (a
    race, an unhandled state), go to step 3 for the whole class.
