@@ -1030,7 +1030,7 @@ internal sealed class EngineRoute : ILiveEventSource
         public bool ReleasePending => route.ReleasePending;
 
         public int Render(in AudioRenderContext context, Span<PluginEvent> events) =>
-            route.RenderBound(context, events, target, delay, source, generation, this);
+            route.RenderBound(context, events, target, delay, source, generation, listener);
 
         public int Release(Span<PluginEvent> events) => route.Release(events, target);
     }

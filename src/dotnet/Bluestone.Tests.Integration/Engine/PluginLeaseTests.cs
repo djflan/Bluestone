@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
 using Bluestone.Engine;
@@ -466,6 +467,40 @@ public sealed class PluginLeaseTests
             block = default;
             return false;
         }
+    }
+
+    [Fact]
+    public void PreparingAReplacementEffect_DoesNotDropTheActiveStagesReplyOrParameters()
+    {
+        using var folder = new ScratchFolder();
+        var shape = new ExchangeOptions(64, 0, 0, slotCount: 4, eventCapacity: 8, parameterChangeCapacity: 1);
+        var path = Path.Combine(folder.Path, "unpublished-effect.bsx");
+        using var worker = WorkerBlockExchange.Create(path, shape, 1);
+        using var instance = new AttachedPluginInstance(shape, 2, TimeSpan.Zero, bypassOnFailure: false);
+        instance.Attach(new PluginDataPlane(path, 1, shape));
+        var active = new EnginePluginStage(instance);
+        var events = new LiveEventBuffer(8);
+
+        active.Process(new LiveBlock(0, 64, 64), [LiveEvent.NoteOn(0, 0, 60, 100)], events);
+        Assert.True(worker.TryBeginBlock(out var first));
+        Assert.True(first.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 60, 100)));
+        worker.CompleteBlock(ref first, BlockStatus.Ok);
+
+        active.Process(new LiveBlock(64, 128, 64), [LiveEvent.NoteOff(64, 0, 60)], events);
+        Assert.True(Assert.Single(events.Events.ToArray()).IsNoteOn);
+        Assert.True(worker.TryBeginBlock(out var second));
+        Assert.True(second.TryWriteOutputEvent(PluginEvent.NoteOff(0, 0, 60)));
+        worker.CompleteBlock(ref second, BlockStatus.Ok);
+        Assert.True(instance.QueueParameterChange(1, 0.5, 0));
+
+        _ = new EnginePluginStage(instance);
+
+        events.Clear();
+        active.Process(new LiveBlock(128, 192, 64), [], events);
+        Assert.True(Assert.Single(events.Events.ToArray()).IsNoteOff);
+        Assert.True(worker.TryBeginBlock(out var third));
+        Assert.Equal(1, third.ParameterChangeCount);
+        worker.CompleteBlock(ref third, BlockStatus.Ok);
     }
 
     [Fact]
@@ -1223,6 +1258,30 @@ public sealed class PluginLeaseTests
     }
 
     [Fact]
+    public void DelayOnlyGraphBindingChange_KeepsTheRoutesNotesAndPedalHeld()
+    {
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), -1, 960, [], Instrument: Guid.NewGuid()),
+            null, midi.Playback, midi.Meter, _ => new EventProcessor(), out _);
+        var target = new PluginNode(new EventProcessor(), "Instrument", 64);
+        var first = route.PrepareGraphBinding(null, target, 0, null);
+        var events = new PluginEvent[8];
+        var context = new AudioRenderContext(64, 48_000, true, 0, true);
+
+        Assert.True(LiveEvent.TryFromMidi(0, 0xB0, 64, 127, out var sustain));
+        route.Post(sustain, TimeSpan.Zero);
+        route.Post(LiveEvent.NoteOn(0, 0, 60, 100), TimeSpan.Zero);
+        Assert.Equal(2, first.Render(context, events));
+
+        var delayed = route.PrepareGraphBinding(first, target, 64, null);
+        Assert.Equal(0, delayed.Render(context with { SongFrame = 64, Jumped = false }, events));
+
+        route.Post(LiveEvent.NoteOff(0, 0, 60), TimeSpan.Zero);
+        Assert.Equal(1, delayed.Render(context with { SongFrame = 128, Jumped = false }, events));
+        Assert.Equal((PluginEventKind.NoteOff, 60), (events[0].Kind, (int)events[0].Data1));
+    }
+
+    [Fact]
     public void CommitRejectsGraphPreparedAgainstAStalePredecessor()
     {
         using var engine = new AudioEngine(48_000, 64, streamFromDisk: false);
@@ -1239,6 +1298,27 @@ public sealed class PluginLeaseTests
         engine.Publish(AudioGraph.Silent(64));
 
         Assert.Throws<InvalidOperationException>(() => engine.CommitPublication(candidate));
+    }
+
+    [Fact]
+    public void PublishedGraphs_DoNotKeepTheirPredecessorsAlive()
+    {
+        using var engine = new AudioEngine(48_000, 64, streamFromDisk: false);
+        var predecessor = ReplaceGraph(engine);
+        engine.Publish(AudioGraph.Silent(64));
+
+        GC.Collect();
+
+        Assert.False(predecessor.TryGetTarget(out _));
+        GC.KeepAlive(engine);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference<AudioGraph> ReplaceGraph(AudioEngine engine)
+        {
+            var old = new WeakReference<AudioGraph>(engine.Graph);
+            engine.Publish(AudioGraph.Silent(64));
+            return old;
+        }
     }
 
     [Theory]

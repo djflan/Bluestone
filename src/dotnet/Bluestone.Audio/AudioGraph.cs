@@ -17,8 +17,9 @@ public sealed class AudioGraph
     private readonly float[] _silence;
     private readonly float[] _delayed;
     private readonly float[] _metered;
+    private readonly object _publicationIdentity = new();
     private IReadOnlyDictionary<PluginNode, PluginNode.Routing>? _routing;
-    private AudioGraph? _bindingPredecessor;
+    private object? _preparedFrom;
 
     // Engine graphs pin one routing snapshot for the whole block, including nodes shared with a successor graph.
     internal void SetRouting(IReadOnlyDictionary<PluginNode, PluginNode.Routing> routing) => Volatile.Write(ref _routing, routing);
@@ -150,7 +151,7 @@ public sealed class AudioGraph
 
     internal void PreparePluginBindingsFrom(AudioGraph previous)
     {
-        _bindingPredecessor = previous;
+        _preparedFrom = previous._publicationIdentity;
         if (ReferenceEquals(this, previous))
         {
             return;
@@ -180,7 +181,7 @@ public sealed class AudioGraph
         }
     }
 
-    internal bool IsPreparedFrom(AudioGraph predecessor) => ReferenceEquals(_bindingPredecessor, predecessor);
+    internal bool IsPreparedFrom(AudioGraph predecessor) => ReferenceEquals(_preparedFrom, predecessor._publicationIdentity);
 
     public static AudioGraph Silent(int blockFrames) => new AudioGraphBuilder().Build(blockFrames, new MixerStripState());
 

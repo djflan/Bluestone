@@ -46,7 +46,6 @@ internal sealed class EnginePluginStage : ILiveProcessor
         _output = new PluginEvent[instance.EventCapacity];
         _audioIn = new float[instance.InputChannels * instance.MaxBlockFrames];
         _audioOut = new float[instance.OutputChannels * instance.MaxBlockFrames];
-        BeginBinding(this);
     }
 
     public IPluginProcessor Instance => _instance;
@@ -132,6 +131,11 @@ internal sealed class EnginePluginStage : ILiveProcessor
             // Not a block the plugin can run: it puts out nothing (its output replaces its input, ADR 0056).
             Fail(block, output);
             return;
+        }
+
+        if (_bindingIdentity is null)
+        {
+            BeginBinding(this);
         }
 
         var count = 0;

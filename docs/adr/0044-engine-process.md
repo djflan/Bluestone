@@ -425,7 +425,9 @@ variable, `LiveInput` runs them in Bluestone exactly as before.
 - **Routes into plugin instruments.** Bluestone sends the route (`SetRoute` with the instrument's device instead of an
   output) and the engine's route (`EngineRoute`, a port of `LiveRunner`) becomes the live source of that instrument's
   node in the realized graph (`LiveSourceSet`, as in Bluestone). The engine prepares route bindings with the graph
-  and publishes them together; each render block uses the bindings for its graph. Input from the engine's own inputs (thru) and from inputs only Bluestone reaches (the
+  and publishes them together, checking the predecessor's identity without keeping the old graph alive. Each render
+  block uses the bindings for its graph. A delay-only edit keeps the binding's execution identity and held notes.
+  Input from the engine's own inputs (thru) and from inputs only Bluestone reaches (the
   computer keyboard, the on-screen keyboard, auditioning: `RouteInput`, as in step 5) waits in a fixed queue under a lock
   held only to copy an event, and goes into the next block the callback renders, at its first frame; generated events
   (arpeggiator steps) land on their own frame. That is what `LiveInput` does in Bluestone: the latency is the time to
@@ -434,7 +436,9 @@ variable, `LiveInput` runs them in Bluestone exactly as before.
 - **Plugin MIDI effects.** A route's plugin effect stages (`PluginStageSpec`) carry the exchange and the same device
   failure policy as graph nodes. The routes and graph lease the driver from one `PluginRegistry`, so one exchange is
   never driven through two handles. The engine prepares leases outside the live locks and reclaims them on the
-  control side after their last reader retires. Bluestone re-sends the route when an effect's worker restarts. Effects play only live
+  control side after their last reader retires. A replacement route starts a new collection epoch on its execution
+  thread after the previous owner releases the exchange; preparing it leaves the running effect untouched.
+  Bluestone re-sends the route when an effect's worker restarts. Effects play only live
   input, so the engine runs them at depth 1: their output comes in the same block (Bluestone ran them at depth 2). To an
   external output, a route with an effect runs fixed 64-frame blocks on the live thread, as in Bluestone.
 - **Depth 1 for the instrument being played live** (ADR 0043 decision 6). The instrument the monitored track plays (the
