@@ -50,6 +50,7 @@ internal sealed class MidiEngine : IDisposable
     private readonly ConcurrentDictionary<int, OutputEntry> _closingOutputs = new();
     private readonly ConcurrentDictionary<OutputEntry, byte> _pendingOutputDisposals = new();
     private int[] _slotHandles = [];
+    private IMidiOutput?[]? _playbackOutputs;
     private readonly Dictionary<int, InputEntry> _inputs = [];
     private IMidiEndpointProvider? _provider;
     private bool _providerTried;
@@ -851,8 +852,30 @@ internal sealed class MidiEngine : IDisposable
         }
     }
 
-    private void UpdatePlaybackSlots() =>
-        Playback.SetOutputs([.. _slotHandles.Select(h => h >= 0 && _outputs.TryGetValue(h, out var entry) ? entry.Output : null)]);
+    private void UpdatePlaybackSlots()
+    {
+        var outputs = _slotHandles.Select(h => h >= 0 && _outputs.TryGetValue(h, out var entry) ? entry.Output : null).ToArray();
+        if (_playbackOutputs is { } current && current.Length == outputs.Length)
+        {
+            var unchanged = true;
+            for (var i = 0; i < outputs.Length; i++)
+            {
+                if (!ReferenceEquals(current[i], outputs[i]))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+
+            if (unchanged)
+            {
+                return;
+            }
+        }
+
+        _playbackOutputs = outputs;
+        Playback.SetOutputs(outputs);
+    }
 
     // All Notes Off before anything else: hardware does not release notes when a port closes (ADR 0044).
     private static void Sweep(IMidiOutput output)

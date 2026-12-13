@@ -254,7 +254,7 @@ public sealed class PluginNode : AudioNode
             Interlocked.Increment(ref _failedBlocks);
         }
 
-        PublishEvents(context, delivered, outcome.OutputEventCount, configuration?.EventDelayBlocks ?? EventOutput.DelayBlocks, outputListeners);
+        PublishEvents(context, delivered, outcome.OutputEventCount, configuration?.EventDelayBlocks ?? EventOutput.DelayBlocks, outputListeners, listeners);
 
         if (outputChannels >= 2)
         {
@@ -525,7 +525,8 @@ public sealed class PluginNode : AudioNode
     // A block the plugin did not deliver puts out, at its start, sustain pedals up and a release for every note the plugin
     // put out and has not ended. Those releases are owed until they go out: what does not fit in one block goes out ahead
     // of the next block's events, delivered or not, so nothing stays sounding when the plugin recovers.
-    private void PublishEvents(in AudioRenderContext context, bool delivered, int outputCount, int delayBlocks, PluginEventOutput.Selection? listeners)
+    private void PublishEvents(in AudioRenderContext context, bool delivered, int outputCount, int delayBlocks,
+        PluginEventOutput.Selection? listeners, PluginEventOutput.Selection currentListeners)
     {
         if (!delivered)
         {
@@ -535,19 +536,19 @@ public sealed class PluginNode : AudioNode
         var released = _owedCount > 0 ? ReleaseOwed(_published.AsSpan(0, _outputEvents.Length)) : 0;
         if (!delivered)
         {
-            EventOutput.Publish(context, _published.AsSpan(0, released), delayBlocks, listeners);
+            EventOutput.Publish(context, _published.AsSpan(0, released), delayBlocks, listeners, currentListeners);
             return;
         }
 
         var emitted = Emit(outputCount);
         if (released == 0)
         {
-            EventOutput.Publish(context, _outputEvents.AsSpan(0, emitted), delayBlocks, listeners);
+            EventOutput.Publish(context, _outputEvents.AsSpan(0, emitted), delayBlocks, listeners, currentListeners);
             return;
         }
 
         _outputEvents.AsSpan(0, emitted).CopyTo(_published.AsSpan(released));
-        EventOutput.Publish(context, _published.AsSpan(0, released + emitted), delayBlocks, listeners);
+        EventOutput.Publish(context, _published.AsSpan(0, released + emitted), delayBlocks, listeners, currentListeners);
     }
 
     // Moves what the plugin sounds into what is owed a release.

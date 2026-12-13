@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using Bluestone.Audio;
 using Bluestone.Audio.Plugins;
+using Bluestone.Domain.Midi;
+using Bluestone.Domain.Time;
 using Bluestone.Engine;
 using Bluestone.Engine.Protocol;
 using Bluestone.Midi.Endpoints;
@@ -8,6 +10,7 @@ using Bluestone.Midi.Timing;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol;
 using Bluestone.Plugins.Protocol.Exchange;
+using Bluestone.Signal;
 using Bluestone.Signal.Live;
 using Bluestone.Tests.Integration.Plugins;
 
@@ -16,6 +19,91 @@ namespace Bluestone.Tests.Integration.Engine;
 public sealed class PluginLeaseTests
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+
+    [Fact]
+    public void OutputChanges_ReleaseOnlyChangedSlots_AndUnchangedMapsPreserveAllPlaybackState()
+    {
+        using var midi = new MidiEngine(restarted: false, startThreads: false);
+        Assert.Empty(midi.Apply(new OpenOutput(1, "test", "one", "One", Forwarded: true, Scheduled: false)));
+        Assert.Empty(midi.Apply(new OpenOutput(2, "test", "two", "Two", Forwarded: true, Scheduled: false)));
+        Assert.Empty(midi.Apply(new SetSlots([1, 2])));
+        midi.Playback.Pump();
+        Drain();
+
+        var channel = MidiChannel.FromIndex(0);
+        var firstTrack = CreateHeldTrack("First", 60);
+        var secondTrack = CreateHeldTrack("Second", 62);
+        var sequence = new Bluestone.Domain.Sequencing.Sequence(TempoMap.Constant(new Ppqn(960), Tempo.Default),
+            MeterMap.Constant(new Ppqn(960), TimeSignature.CommonTime), [firstTrack, secondTrack], []);
+        var firstPart = new Bluestone.Playback.PlanPart(0, [.. firstTrack.ArrangedEvents.Select((e, i) => new SignalEvent(e, 0, i))]);
+        var secondPart = new Bluestone.Playback.PlanPart(1, [.. secondTrack.ArrangedEvents.Select((e, i) => new SignalEvent(e, 1, i))]);
+        var plan = Bluestone.Playback.PlaybackPlanCompiler.Compile(sequence, [firstPart, secondPart]);
+        midi.Playback.Load(plan);
+        midi.Playback.Pump();
+        Drain();
+        midi.Playback.Play(Tick.Zero);
+        midi.Playback.Pump();
+        var started = Drain();
+        Assert.Contains(started, e => e.Handle == 1 && e.Bytes.Span.SequenceEqual(new byte[] { 0xB0, 64, 127 }));
+        Assert.Contains(started, e => e.Handle == 1 && e.Bytes.Span.SequenceEqual(new byte[] { 0x90, 60, 127 }));
+        Assert.Contains(started, e => e.Handle == 2 && e.Bytes.Span.SequenceEqual(new byte[] { 0xB0, 64, 127 }));
+        Assert.Contains(started, e => e.Handle == 2 && e.Bytes.Span.SequenceEqual(new byte[] { 0x90, 62, 127 }));
+
+        Assert.Empty(midi.Apply(new OpenOutput(3, "test", "unused", "Unused", Forwarded: true, Scheduled: false)));
+        midi.Playback.Pump();
+        Assert.Empty(Drain());
+        Assert.Empty(midi.Apply(new OpenOutput(4, "test", "also-unused", "Also unused", Forwarded: true, Scheduled: false)));
+        midi.Playback.Pump();
+        Assert.Empty(Drain());
+        Assert.Empty(midi.Apply(new SetSlots([1, 2])));
+        midi.Playback.Pump();
+        Assert.Empty(Drain());
+        Assert.Empty(midi.Apply(new CloseOutput(4)));
+        midi.Playback.Pump();
+        Assert.Empty(Drain());
+
+        midi.Playback.Stop();
+        midi.Playback.Pump();
+        var stopped = Drain();
+        Assert.Contains(stopped, e => e.Handle == 1 && e.Bytes.Span.SequenceEqual(new byte[] { 0xB0, 64, 0 }));
+        Assert.Contains(stopped, e => e.Handle == 1 && e.Bytes.Span.SequenceEqual(new byte[] { 0x80, 60, 64 }));
+        Assert.Contains(stopped, e => e.Handle == 2 && e.Bytes.Span.SequenceEqual(new byte[] { 0xB0, 64, 0 }));
+        Assert.Contains(stopped, e => e.Handle == 2 && e.Bytes.Span.SequenceEqual(new byte[] { 0x80, 62, 64 }));
+
+        midi.Playback.Play(Tick.Zero);
+        midi.Playback.Pump();
+        Drain();
+        Assert.Empty(midi.Apply(new SetSlots([3, 2])));
+        midi.Playback.Pump();
+        var changed = Drain();
+        Assert.Contains(changed, e => e.Handle == 1 && e.Bytes.Span.SequenceEqual(new byte[] { 0xB0, 64, 0 }));
+        Assert.Contains(changed, e => e.Handle == 1 && e.Bytes.Span.SequenceEqual(new byte[] { 0x80, 60, 64 }));
+        Assert.DoesNotContain(changed, e => e.Handle == 2 && e.Bytes.Span.SequenceEqual(new byte[] { 0xB0, 64, 0 }));
+        Assert.DoesNotContain(changed, e => e.Handle == 2 && e.Bytes.Span.SequenceEqual(new byte[] { 0x80, 62, 64 }));
+
+        midi.Playback.Stop();
+        midi.Playback.Pump();
+        var finalStop = Drain();
+        Assert.Contains(finalStop, e => e.Handle == 2 && e.Bytes.Span.SequenceEqual(new byte[] { 0xB0, 64, 0 }));
+        Assert.Contains(finalStop, e => e.Handle == 2 && e.Bytes.Span.SequenceEqual(new byte[] { 0x80, 62, 64 }));
+
+        MidiEvent[] Drain()
+        {
+            var events = new List<MidiEvent>();
+            while (midi.Outbound.Drain() is { } batch)
+            {
+                events.AddRange(batch.Events);
+            }
+
+            return [.. events];
+        }
+
+        Bluestone.Domain.Sequencing.Track CreateHeldTrack(string name, int note) =>
+            Bluestone.Domain.Sequencing.Track.FromEvents(Bluestone.Domain.Sequencing.TrackId.New(), name, [
+                new Bluestone.Domain.Sequencing.ControllerEvent(Tick.Zero, channel, ControllerNumber.SustainPedal, ControlValue.FromSevenBit(127)),
+                new Bluestone.Domain.Sequencing.NoteEvent(Tick.Zero, new TickSpan(96_000), channel, new NoteNumber(note), Velocity.Max),
+            ]);
+    }
 
     [Fact]
     public void ForwardedStarts_ReserveSpaceForPedalUpAndNoteOffWhenTheRingIsOtherwiseFull()
@@ -1210,7 +1298,7 @@ public sealed class PluginLeaseTests
     }
 
     [Fact]
-    public void WorkerReplies_KeepSubmissionEraListenersAcrossARouteSwap()
+    public void WorkerReplies_ReachOnlyListenersSharedWithTheCurrentRoute()
     {
         using var folder = new ScratchFolder();
         using var registry = new PluginRegistry(restarted: false);
@@ -1236,7 +1324,7 @@ public sealed class PluginLeaseTests
         node.EventOutput.Add(added);
         Render(node, 64);
 
-        Assert.Equal([61], old.Notes);
+        Assert.Empty(old.Notes);
         Assert.Equal([61], retained.Notes);
         Assert.Empty(added.Notes);
 
@@ -1246,7 +1334,7 @@ public sealed class PluginLeaseTests
         worker.CompleteBlock(ref ending, BlockStatus.Ok);
         Render(node, 128);
 
-        Assert.Equal([(PluginEventKind.NoteOn, 61)], old.Events);
+        Assert.Empty(old.Events);
         Assert.Equal([(PluginEventKind.NoteOn, 61), (PluginEventKind.NoteOff, 61)], retained.Events);
         Assert.Equal([(PluginEventKind.NoteOff, 61)], added.Events);
 

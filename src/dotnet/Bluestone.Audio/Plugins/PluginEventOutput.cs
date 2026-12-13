@@ -94,9 +94,10 @@ public sealed class PluginEventOutput
     public void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) =>
         Publish(context, events, Volatile.Read(ref _delayBlocks));
 
-    internal void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, int delayBlocks, Selection? selection = null)
+    internal void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, int delayBlocks, Selection? selection = null,
+        Selection? currentSelection = null)
     {
-        var listeners = selection?.Listeners ?? Volatile.Read(ref _selection).Listeners;
+        var listeners = (currentSelection ?? Volatile.Read(ref _selection)).Listeners;
         var delayed = delayBlocks != 0;
         if (delayed || _heldCount > 0)
         {
@@ -116,7 +117,10 @@ public sealed class PluginEventOutput
         {
             foreach (var listener in listeners)
             {
-                listener.Receive(context, events);
+                if (selection is null || selection.Membership.Contains(listener))
+                {
+                    listener.Receive(context, events);
+                }
             }
 
             return;
