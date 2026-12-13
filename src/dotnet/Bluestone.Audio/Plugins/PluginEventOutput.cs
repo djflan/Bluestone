@@ -97,7 +97,7 @@ public sealed class PluginEventOutput
     internal void Publish(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events, int delayBlocks, Selection? selection = null,
         Selection? currentSelection = null)
     {
-        var listeners = (currentSelection ?? Volatile.Read(ref _selection)).Listeners;
+        var listeners = (currentSelection ?? selection ?? Volatile.Read(ref _selection)).Listeners;
         var delayed = delayBlocks != 0;
         if (delayed || _heldCount > 0)
         {
