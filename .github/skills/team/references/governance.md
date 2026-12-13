@@ -167,6 +167,44 @@ change, a missed acceptance check, or a floor item; otherwise Lucas treats it as
 what their area needs (the running app, a device, a platform) says so; Lucas records it as an unverified gap in the
 PR unless it is a floor item. A fix re-checks only the area it changed, and only when the change is substantive.
 
+### Review triage and rounds
+
+Lucas classifies every substantive review finding, whatever its source (team member, the `code-review` skill, Copilot,
+or a person), and replies on the thread with the class and a one-line reason:
+
+| Class | Meaning | Action |
+|---|---|---|
+| **Blocking** | Real-time safety, concurrency, resource ownership or lifetime, data loss, stuck notes, or an explicit acceptance criterion | Fix before merge, whatever the code's lifetime |
+| **Required** | A defect this change introduced that materially breaks its intended behavior or the next planned step's validation | Fix in this change |
+| **Deferred** | Legitimate, but a named later issue or story owns it and deferring is safe | Reply `Deferred → #n, safe because …, deadline …`, and record it where the plan tracks limitations |
+| **Out of scope** | Pre-existing and not blocking, speculative hardening, new abstractions, or improving code scheduled for removal | Reply and resolve. Open an issue only if it outlives the planned removal |
+
+For each finding, answer four questions:
+1. Does this change need it?
+2. Will the affected code survive the planned work?
+3. Is this the right phase?
+4. Would deferring it create an unacceptable safety, correctness, or integration risk?
+
+A yes to question 4 overrides the rest. Dismissing or deferring a finding in the Blocking domain needs Milo
+(real-time, concurrency) or Theo (ownership, architecture) to agree. Transitional code, meaning code a planned later
+step removes or replaces, gets minimal correctness and safety fixes only: never generalized, optimized, or extended.
+
+**Rounds.** A review round is one review of a pinned snapshot plus one batch of fixes. A change gets at most two rounds.
+Checking that a fix does what it says is not a new round. A third round needs the user's approval and covers
+Blocking findings only. Automated reviews such as Copilot are advisory input. They run once where the plan or the user
+calls for them and are not re-requested after fixes, unless the user asks.
+
+**Scope-growth stop.** Stop and reassess, as for the overrun stop, when the production diff grows past about 1.5× the
+size the scope implied, or when a round produces mostly peripheral findings or findings in transitional code. Name the
+cause:
+- a wrong architectural assumption;
+- a mis-scoped story;
+- an unnecessary transitional requirement;
+- a dependency that should come earlier;
+- a genuine problem worth more investment.
+
+Then report it to the user. The default response to unexpected complexity is reassessment, not more implementation.
+
 ### Speed instructions
 
 "Autopilot", "merge when done", and "don't spend all night" are instructions to keep moving: Lucas cuts scope, records

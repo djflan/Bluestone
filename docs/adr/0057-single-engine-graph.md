@@ -555,3 +555,68 @@ stop at that gate and re-estimate, not broaden the PR.
   where compensation stops being independently expressible after a mix; hardware capture
   and real-time export limitations. These require evidence or an explicit future policy,
   not a change of latency target or a hidden fallback.
+
+## Amendment (2026-12-13): execution, sequencing and parameter ports
+
+Owner decisions for [#208](https://github.com/djflan/Bluestone/issues/208), 2026-12-13. Where
+this section conflicts with "Phase gates and cutover" or "Evidence and unresolved risks" above,
+this section wins. It does not change G1–G4, the runtime model, prepare/commit/reclaim, time
+and dispatch, or the targets in [0043](0043-timing-targets-and-measurement.md). P2e.1–P2e.3
+are the three P2e landings listed above.
+
+- **Integration branch and milestones.** Stories branch from and merge into
+  `epic/208-single-engine-graph`. A story keeps the epic branch working (builds, tests,
+  real-time floor, documented limitations), not `main`. The epic merges to `main` only at
+  milestones: **M1** after P2c #215 (route tables removed; live, thru, external and
+  plugin-source paths in the graph) and **M2** after P2e.3 #219 (playback and export through
+  the graph). The epic branch is then retired; P2d #197 and P3a/P3b/P3c #216–#218 target
+  `main`. Where earlier text says P2e landings or a phase keep `main` working, they keep the
+  epic branch working; milestones keep `main` working. A milestone gate is full CI, the 0043
+  matrix against the P2a baseline, one consolidated physical hardware session, a milestone
+  review and owner approval.
+- **P1b is folded.** P1b #210's software close/acknowledgement lifecycle landed with P1a (PR
+  #223). Sink-owned output leases, isolation of potentially blocking WinMM/ALSA calls from
+  graph execution, and endpoint timing move to P2b-3 #214; physical validation moves to the
+  M1 hardware session.
+- **Routes are removed incrementally.** Each P2b story removes the engine route code for the
+  route kind it moves into the graph in the same change: no dormant fallback and no
+  route-to-graph handoff for that kind. P2c then removes the residual route tables, the
+  `SetRoute`/`RemoveRoute`/`RouteInput` wire commands, the registry's route side and
+  route-coupled tests. `LiveRoutePlan.FindAll` stays the single live route finder for both
+  hosts, and the frozen in-process path is unchanged.
+- **Stalled-worker retirement.** [#225](https://github.com/djflan/Bluestone/issues/225)
+  (bounded retirement when a plugin DSP worker stalls) is resolved on the permanent graph
+  retirement path in P2b-1 #212, before M1. Route-side retirement is not hardened further.
+- **Evidence policy.** The full 0043 matrix runs in P2a (the single pre-cutover baseline), in
+  stories whose deliverable is a timing path (P2b-2, P2b-3, P2e.2, P2e.3) and at milestone
+  gates. Other stories run the allocation check (**0 bytes**) and the targeted probe for the
+  path they change. The real-time floor stays mandatory in every story. Physical validation
+  is consolidated: macOS at M1, a playback rerun at M2, Windows at P3a and P3b. This
+  supersedes the per-phase hardware rows above (for example P1b, P2b-2 and P2b-3) where they
+  conflict.
+- **P3a follows M1.** P3a #216 attribution and fix happen after M1 is on `main` and target
+  the event executor and WASAPI path, not the legacy 1 ms route pump that P2b-3 removes.
+- **Audio-input clocking is decided first.** Before P2b-3 starts, a separate ADR decides the
+  audio-input clocking and drift model: duplex versus separate input stream, which clock owns
+  the block once capture exists, drift and resampling, device loss, and capture timestamps.
+  P2b-3's block driver and no-audio clock honor it. Implementing capture remains Slice 2
+  [#172](https://github.com/djflan/Bluestone/issues/172), after M1. This refines G4's "audio
+  input lands once" without changing it.
+- **Parameter input ports.** Graph nodes expose typed parameter input ports. Automation
+  control lanes feed them: plugin parameters, strip gain and pan, and hardware parameter maps
+  ([0031](0031-hardware-parameter-automation.md)) on the external instrument's send node,
+  which keeps their ordered transactions and whole-value chase. Later, host-side MIDI
+  learn/controller mapping and a modulation system feed the same ports through taps from
+  event wires or modulation sources. Mapping an incoming MIDI controller to a parameter is a
+  tap to a parameter port, not a MIDI stream to the device. P2e builds automation on these
+  ports, not on a bespoke path. MIDI learn and modulation are not part of this program;
+  modulation stays excluded per #208. Device automation stays sample/tick-timed control
+  data, not a stream of MIDI device-parameter events.
+- **Review and triage of migration stories.** A finding is **Blocking** (real-time safety,
+  concurrency, ownership/lifetime, data loss, stuck notes, acceptance criteria), **Required**
+  (introduced by the story and materially breaking its intended behavior or the next story's
+  validation), **Deferred** (owned by a named later story, safe to defer, recorded with a
+  deadline) or **Out of scope**. Reviewers are told the lifetime of the code under review
+  (permanent, adaptable or transitional); transitional code receives only minimal
+  correctness and safety fixes. The procedure is in
+  [governance.md](../../.github/skills/team/references/governance.md).

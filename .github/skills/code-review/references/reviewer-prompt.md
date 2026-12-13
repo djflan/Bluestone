@@ -24,6 +24,7 @@ For each finding, highest severity first:
 - Failure: <reachable input or sequence -> wrong result>
 - Evidence: <trace or test; distinguish inspection from execution>
 - Origin: introduced | newly exposed | unrelated baseline | unknown
+- Lifetime (if the intent gives a lifetime map): permanent | adaptable | transitional (removed by <step>)
 - Confidence: high | medium | low
 
 Then give the acceptance criteria and evidence (satisfied / failed / unproven), checks that cleared a plausible
