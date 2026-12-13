@@ -3,6 +3,11 @@
 A multi-perspective review of a branch or pull request. It reports findings; it does not change code, and it does not
 post to the pull request unless the user asks.
 
+The [`code-review` skill](../../../code-review/SKILL.md) owns the review procedure: the pinned snapshot, independent
+Claude and GPT reviewers, its reviewer prompt, and validation of every finding. This mode adds team staffing
+(specialists for touched paths, Alice for tests) and Lucas's triage. When the user asks for a code or PR review, run
+both independent model families, not one Grace.
+
 ## 1. Pin the snapshot (Lucas)
 
 1. Resolve the target: a PR number (`gh pr view <n> --json headRefOid,baseRefName,files,title,body`), a branch, or the
@@ -21,9 +26,10 @@ post to the pull request unless the user asks.
 
 ## 2. Staff
 
-- **Grace:** one independent reviewer for ordinary localized work. Use two independent Grace reviews on different
-  available model families for the high-risk or broad categories in
-  `.github/skills/team/references/model-selection.md`. Both review the same
+- **Grace:** two independent Grace reviews on different available model families, using the `code-review` skill's
+  reviewer prompt. A single Grace review is enough only for a team-internal check of ordinary localized work that the
+  user did not request as a code review; the high-risk or broad categories in
+  `.github/skills/team/references/model-selection.md` always get both. Both review the same
   snapshot and prompt. If one family is unavailable, say so and do not present the result as dual review.
 - **Specialists for touched paths** (`.github/skills/team/references/roster.md`), each reviewing only their area.
 - **Alice** when tests changed, or when changed behavior has no test.
