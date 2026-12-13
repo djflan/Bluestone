@@ -16,6 +16,45 @@ public sealed class AttachedPluginInstanceTests
     private const int Frames = 128;
 
     [Fact]
+    public void ReattachingTheSameFile_DoesNotCollectTheOldDriversInFlightSlot()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "reattach.bsx");
+            var shape = new ExchangeOptions(Frames, 0, 1, slotCount: 2);
+            using var worker = WorkerBlockExchange.Create(path, shape, 1);
+            var transport = new TransportState(0, 120, false);
+            using (var old = HostBlockExchange.Open(path, 1, shape))
+            {
+                Assert.Equal(ExchangeStatus.Ok, old.TrySubmit(0, Frames, transport, [], [], []));
+            }
+
+            Assert.True(worker.TryBeginBlock(out var held));
+            Assert.Equal(0, held.BlockIndex);
+            using var next = new AttachedPluginInstance(shape, 2, TimeSpan.Zero, bypassOnFailure: false);
+            next.Attach(new PluginDataPlane(path, 1, shape));
+            Span<float> sound = stackalloc float[Frames];
+            Assert.Equal(ProcessOutcome.Priming, next.ProcessBlock(Frames, [], sound, [], [], transport).Outcome);
+
+            held.Output(0).Fill(0.75f);
+            worker.CompleteBlock(ref held, BlockStatus.Ok);
+            if (worker.TryBeginBlock(out var published))
+            {
+                published.Output(0).Fill(0.25f);
+                worker.CompleteBlock(ref published, BlockStatus.Ok);
+            }
+
+            Assert.Equal(ProcessOutcome.Processed, next.ProcessBlock(Frames, [], sound, [], [], transport).Outcome);
+            Assert.Equal(0.25f, sound[0]);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task AnAttachedInstance_ProcessesTheWorkersBlocks_IsUnavailableAtOnceWhenTheWorkerDies_AndPlaysAgainWhenReattached()
     {
         await using var host = new PluginTestHost();

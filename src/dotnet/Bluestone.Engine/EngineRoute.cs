@@ -84,25 +84,35 @@ internal sealed class EngineRoute : ILiveEventSource
     private PluginNode? _node;
     private PluginNode? _sourceNode;
     private readonly SourceEventInbox? _received;
+    private object? _activeBindingIdentity;
     private readonly LiveEventRing? _ring;
     private SourceTap? _tap;
     private int _generation;
     private int _activeGeneration;
+    private int _nextGraphSource;
     private long _lastHeard;
     private bool _releaseOwed;
     private long _pumpedFrame;
     private int _delayToMaster;
     private double _stoppedTempo = 120;
+    private bool _configurationActive;
+    private bool _bindingReleasePending;
+    private readonly List<(PluginNode Node, LiveSourceSet.Retirement Fence)> _releaseFences = [];
+    private (PluginNode? Node, LiveSourceSet.Retirement Fence) _finalRelease;
+    private AudioEngine.RenderFence _routeReaders;
+    private PluginNode.Retirement? _retiredDestination;
+    private bool _retirementReleaseStarted;
 
     private EngineRoute(SetRoute spec, IMidiOutput? output, LiveChain chain, Ppqn ppqn, PlaybackEngine engine, LiveMeter meter, EnginePluginStage[] plugins, int fixedFrames, int sampleRate, LiveSystemExclusiveStore systemExclusive)
     {
         _systemExclusive = systemExclusive;
         Id = spec.Route;
         Track = spec.Track;
+        OutputHandle = spec.Output;
         Instrument = spec.Instrument;
         Source = spec.Source;
         Output = output;
-        PluginDevices = [.. spec.Stages.Where(s => s.Plugin is not null).Select(s => s.Plugin!.Device)];
+        Retirement = new LinkedListNode<EngineRoute>(this);
         _chain = chain;
         _ppqn = ppqn;
         _engine = engine;
@@ -128,6 +138,8 @@ internal sealed class EngineRoute : ILiveEventSource
 
     public Guid Track { get; }
 
+    public int OutputHandle { get; }
+
 
     /// <summary>The plugin device whose output the route starts from (ADR 0056), or null for a route from the track's input.</summary>
     public Guid? Source { get; }
@@ -138,10 +150,54 @@ internal sealed class EngineRoute : ILiveEventSource
     /// <summary>The output the route plays to, or null for a plugin instrument.</summary>
     public IMidiOutput? Output { get; }
 
-    /// <summary>The plugin MIDI effects on the route, by device.</summary>
-    public IReadOnlyList<Guid> PluginDevices { get; }
+    public IDisposable? OutputLease { get; set; }
 
-    public bool Released { get; private set; }
+    public List<PluginRegistry.Lease> Leases { get; } = [];
+
+    public LinkedListNode<EngineRoute> Retirement { get; }
+
+    public ReleaseFence? Predecessor { get; set; }
+
+    public bool Released => Volatile.Read(ref _released);
+
+    private bool _released;
+
+    public ReleaseFence Completion { get; } = new();
+
+    internal long RetiredAt { get; set; }
+
+    internal bool ReleasePending
+    {
+        get
+        {
+            if (Volatile.Read(ref _releaseOwed))
+            {
+                return true;
+            }
+
+            foreach (var plugin in _plugins)
+            {
+                if (plugin.ReleasePending)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    public void DropLeases()
+    {
+        foreach (var lease in Leases)
+        {
+            lease.Dispose();
+        }
+
+        Leases.Clear();
+        OutputLease?.Dispose();
+        OutputLease = null;
+    }
 
     /// <summary>The instrument node the route is the live source of now, if any. Under the route lock.</summary>
     public PluginNode? Node => _node;
@@ -223,9 +279,9 @@ internal sealed class EngineRoute : ILiveEventSource
 
     /// <summary>
     /// Makes the route the live source of <paramref name="node"/> (or of nothing), with the frames from the node's output
-    /// to the master for the latency meter. Under the route lock; <paramref name="sets"/> holds each node's sources.
+    /// to the master for the latency meter. Under the route lock.
     /// </summary>
-    public void Bind(PluginNode? node, int delayToMaster, Dictionary<PluginNode, LiveSourceSet> sets)
+    public void Bind(PluginNode? node, int delayToMaster)
     {
         Volatile.Write(ref _delayToMaster, delayToMaster);
         if (ReferenceEquals(node, _node))
@@ -233,15 +289,11 @@ internal sealed class EngineRoute : ILiveEventSource
             return;
         }
 
-        Unbind(sets);
+        Unbind();
         _node = node;
         if (node is not null)
         {
-            if (!sets.TryGetValue(node, out var set))
-            {
-                sets[node] = set = new LiveSourceSet();
-            }
-
+            var set = node.LiveSource as LiveSourceSet ?? new LiveSourceSet();
             set.Add(this);
             node.LiveSource = set;
         }
@@ -287,6 +339,16 @@ internal sealed class EngineRoute : ILiveEventSource
             return;
         }
 
+        ReceiveBound(generation, events);
+    }
+
+    private void ReceiveBound(int generation, ReadOnlySpan<PluginEvent> events)
+    {
+        if (Released)
+        {
+            return;
+        }
+
         if (_received is { } inbox)
         {
             inbox.Write(generation, events);
@@ -306,27 +368,69 @@ internal sealed class EngineRoute : ILiveEventSource
     }
 
     /// <summary>Leaves the node's live sources; the audio thread releases what the route sounds at its next block. Under the route lock.</summary>
-    public void Unbind(Dictionary<PluginNode, LiveSourceSet> sets)
+    public void Unbind()
     {
         if (_node is not { } node)
         {
             return;
         }
 
-        if (sets.TryGetValue(node, out var set))
+        if (node.LiveSource is LiveSourceSet set)
         {
-            set.Remove(this);
-            if (set.Count == 0)
-            {
-                sets.Remove(node);
-                if (ReferenceEquals(node.LiveSource, set))
-                {
-                    node.LiveSource = null;
-                }
-            }
+            ForgetCompletedReleases();
+            _releaseFences.Add((node, set.RemoveAndTrack(this)));
         }
 
         _node = null;
+    }
+
+    // At most two target selections and two source listener lists change. Prepare their arrays before validation;
+    // the validated commit only assigns fields and publishes already-built references.
+    public static Action PrepareReplacement(EngineRoute? previous, EngineRoute? next, PluginNode? instrument, int delay, PluginNode? source)
+    {
+        var oldTarget = previous?.Node;
+        var oldSet = oldTarget?.LiveSource as LiveSourceSet;
+        var newSet = instrument is null ? null : instrument.LiveSource as LiveSourceSet ?? new LiveSourceSet();
+        var sameTarget = oldSet is not null && ReferenceEquals(oldSet, newSet);
+        var detach = oldSet?.PrepareReplace(previous, sameTarget ? next : null);
+        var attach = sameTarget ? null : newSet?.PrepareReplace(null, next);
+
+        var oldSource = previous?.SourceNode;
+        var nextTap = next is null || source is null ? null : new SourceTap(next, 1);
+        var sameSource = oldSource is not null && ReferenceEquals(oldSource, source);
+        var stopListening = oldSource?.EventOutput.PrepareReplace(previous?.SourceListener, sameSource ? nextTap : null);
+        var startListening = sameSource ? null : source?.EventOutput.PrepareReplace(null, nextTap);
+        return () =>
+        {
+            if (previous is not null)
+            {
+                previous.BeginRetirement();
+                previous._finalRelease = (oldTarget, detach?.Retirement ?? default);
+                previous._node = null;
+                Interlocked.Increment(ref previous._generation);
+                Volatile.Write(ref previous._sourceNode, null);
+                previous._tap = null;
+            }
+
+            if (next is not null)
+            {
+                next._node = instrument;
+                Volatile.Write(ref next._delayToMaster, delay);
+                Volatile.Write(ref next._generation, nextTap is null ? 0 : 1);
+                Volatile.Write(ref next._sourceNode, source);
+                next._tap = nextTap;
+            }
+
+            detach?.Commit();
+            attach?.Commit();
+            if (instrument is not null)
+            {
+                instrument.LiveSource = newSet;
+            }
+
+            stopListening?.Invoke();
+            startListening?.Invoke();
+        };
     }
 
     /// <summary>
@@ -360,13 +464,14 @@ internal sealed class EngineRoute : ILiveEventSource
     }
 
     /// <summary>Advances a route to an output to <paramref name="now"/> at <paramref name="tempo"/> beats per minute, sending what it puts out.</summary>
-    public void Pump(TimeSpan now, double tempo)
+    public void Pump(TimeSpan now, double tempo, int? sourceGeneration = null)
     {
-        if (Released || Instrument is not null)
+        if (Released || Instrument is not null || WaitingForPredecessor())
         {
             return;
         }
 
+        ActivateConfiguration();
         if (_clock == TimeSpan.MinValue)
         {
             _clock = now;
@@ -382,7 +487,7 @@ internal sealed class EngineRoute : ILiveEventSource
             var block = new LiveBlock(_pumpedTo, end);
             _pumpedTo = end;
             SetTransport(now, tempo);
-            RunPending(block);
+            RunPending(block, sourceGeneration);
             Send();
             return;
         }
@@ -399,28 +504,107 @@ internal sealed class EngineRoute : ILiveEventSource
             SetTransport(_nextBlock, tempo);
             var block = Advance(period.TotalSeconds * TicksPerSecond(tempo), _fixedFrames);
             _nextBlock += period;
-            RunPending(block);
+            RunPending(block, sourceGeneration);
             _pumpedFrame += _fixedFrames;
             Send();
         }
     }
 
     /// <summary>Ends every note a route to an output sounds, now; the route plays nothing after this. A route into an instrument is released by the audio thread instead.</summary>
-    public void ReleaseNow()
+    public void BeginRetirement()
     {
-        if (Released)
+        foreach (var plugin in _plugins)
+        {
+            plugin.BeginRetirement();
+        }
+
+        Volatile.Write(ref _released, true);
+    }
+
+    public bool CanCompleteRetirement()
+    {
+        ForgetCompletedReleases();
+        if (Completion.IsComplete || !_routeReaders.IsComplete || !_finalRelease.Fence.IsComplete || _releaseFences.Count > 0 ||
+            _retiredDestination is { IsComplete: false } || WaitingForPredecessor())
+        {
+            return false;
+        }
+
+        if (Instrument is null)
+        {
+            if (!_retirementReleaseStarted)
+            {
+                _retirementReleaseStarted = true;
+                var start = _fixedFrames == 0 ? _pumpedTo : (long)_tick;
+                ReleaseExternal(new LiveBlock(start, start, _fixedFrames));
+            }
+
+            foreach (var plugin in _plugins)
+            {
+                plugin.AdvanceRetirementRelease();
+            }
+        }
+
+        return !ReleasePending;
+    }
+
+    public void CompleteRetirement()
+    {
+        Completion.Signal();
+    }
+
+    // A replacement or removal tombstone need not keep its predecessor's processors and buffers alive.
+    internal sealed class ReleaseFence
+    {
+        private bool _complete;
+
+        public bool IsComplete => Volatile.Read(ref _complete);
+
+        public void Signal() => Volatile.Write(ref _complete, true);
+    }
+
+    private bool WaitingForPredecessor()
+    {
+        if (Predecessor is { IsComplete: false })
+        {
+            return true;
+        }
+
+        foreach (var lease in Leases)
+        {
+            if (!lease.CanActivate)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void ForgetCompletedReleases()
+    {
+        for (var i = _releaseFences.Count - 1; i >= 0; i--)
+        {
+            if (_releaseFences[i].Fence.IsComplete)
+            {
+                _releaseFences.RemoveAt(i);
+            }
+        }
+    }
+
+    private void ActivateConfiguration()
+    {
+        if (_configurationActive)
         {
             return;
         }
 
-        Released = true;
-        if (Instrument is not null)
+        foreach (var lease in Leases)
         {
-            return;
+            lease.Activate();
         }
 
-        var start = _fixedFrames == 0 ? _pumpedTo : (long)_tick;
-        ReleaseExternal(new LiveBlock(start, start, _fixedFrames));
+        _configurationActive = true;
     }
 
     // Ends every note a route to an output sounds, at the block's start: the chain's releases, then every note and pedal still counted.
@@ -450,7 +634,28 @@ internal sealed class EngineRoute : ILiveEventSource
 
     /// <summary>The live events for this audio block, into the instrument. The device callback.</summary>
     public int Render(in AudioRenderContext context, Span<PluginEvent> events)
+        => RenderBound(context, events, _node, Volatile.Read(ref _delayToMaster), Volatile.Read(ref _sourceNode), Volatile.Read(ref _generation), this);
+
+    private int RenderBound(in AudioRenderContext context, Span<PluginEvent> events, PluginNode? node, int delay, PluginNode? source, int generation,
+        object bindingIdentity)
     {
+        if (Released || WaitingForPredecessor())
+        {
+            return 0;
+        }
+
+        var count = 0;
+        if (_activeBindingIdentity is not null && !ReferenceEquals(bindingIdentity, _activeBindingIdentity) && !_bindingReleasePending)
+        {
+            count = Release(events, node);
+        }
+
+        if (!ResumeAfterBindingRelease(bindingIdentity, generation))
+        {
+            return count;
+        }
+
+        ActivateConfiguration();
         _systemExclusive.BeginBlock();
         var tempo = context.Playing ? context.Tempo : StoppedTempo;
         foreach (var stage in _plugins)
@@ -460,15 +665,15 @@ internal sealed class EngineRoute : ILiveEventSource
 
         if (_received is { } received)
         {
-            return RenderFromSource(context, received, tempo, events);
+            return RenderFromSource(context, received, tempo, events, node, source, generation, bindingIdentity, count);
         }
 
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         var heard = TimeSpan.Zero;
-        if (context.HeardTimestamp != 0 && _node is { } node)
+        if (context.HeardTimestamp != 0 && node is not null)
         {
             // What follows the block's start: the effects' and the instrument's latency, and its way to the master.
-            var after = node.LatencyFrames + Volatile.Read(ref _delayToMaster);
+            var after = node.LatencyFrames + delay;
             foreach (var stage in _plugins)
             {
                 after += stage.Instance.ReportedLatencyFrames;
@@ -495,29 +700,52 @@ internal sealed class EngineRoute : ILiveEventSource
 
         _output.Clear();
         _chain.Process(block, _input.Events, _output);
-        return Emit(block, events, 0);
+        return Emit(block, events, count);
     }
 
     // A route from a source: a release it owes first, then what the source put out this block, at its frames.
-    private int RenderFromSource(in AudioRenderContext context, SourceEventInbox inbox, double tempo, Span<PluginEvent> events)
+    private int RenderFromSource(in AudioRenderContext context, SourceEventInbox inbox, double tempo, Span<PluginEvent> events, PluginNode? target,
+        PluginNode? source, int generation, object bindingIdentity, int count)
     {
-        var generation = Volatile.Read(ref _generation);
-        var received = inbox.Take(generation, out var heard, out var lostRelease);
-        if (Volatile.Read(ref _sourceNode) is { } source && Node is { } target && target.Loops(source))
+        inbox.Peek(generation, out var heard, out var lostRelease);
+        var loops = source is not null && target is not null && target.Loops(source);
+        if (loops)
         {
             // A route that would close a loop is refused (ADR 0056): nothing it queued is played.
-            received = default;
             heard = false;
         }
 
-        if (generation != _activeGeneration || !heard || lostRelease)
+        var generationChanged = generation != _activeGeneration;
+        if (generationChanged || !heard || lostRelease)
         {
             // Rebound or unbound (what the old binding queued was not taken), not handed a block, or a release was lost.
             _activeGeneration = generation;
-            _releaseOwed |= _ledger.Any || lostRelease;
+            Volatile.Write(ref _releaseOwed, Volatile.Read(ref _releaseOwed) || _ledger.Any || lostRelease);
         }
 
-        var count = _releaseOwed ? Release(events) : 0;
+        var releaseRequired = generationChanged || lostRelease || Volatile.Read(ref _releaseOwed)
+            || (!heard && HasFedState());
+        if (releaseRequired)
+        {
+            count += Release(events[count..], target);
+        }
+
+        if (_bindingReleasePending && !ResumeAfterBindingRelease(bindingIdentity, generation))
+        {
+            return count;
+        }
+
+        if (lostRelease)
+        {
+            inbox.AcknowledgeLostRelease(generation);
+        }
+
+        var received = inbox.Take(generation, out _, out _);
+        if (loops)
+        {
+            received = default;
+        }
+
         var block = Advance((double)context.Frames / context.SampleRate * TicksPerSecond(tempo), context.Frames);
         _input.Clear();
         foreach (var e in received)
@@ -550,7 +778,10 @@ internal sealed class EngineRoute : ILiveEventSource
             if ((e.IsNoteOn && i >= cut) || count == events.Length)
             {
                 Interlocked.Increment(ref _overflow);
-                _releaseOwed |= e.IsNoteOff;
+                if (e.IsNoteOff)
+                {
+                    Volatile.Write(ref _releaseOwed, true);
+                }
                 continue;
             }
 
@@ -566,8 +797,20 @@ internal sealed class EngineRoute : ILiveEventSource
 
     /// <summary>Ends every note and pedal the route sounds in the instrument. The device callback.</summary>
     public int Release(Span<PluginEvent> events)
+        => Release(events, _node);
+
+    private int Release(Span<PluginEvent> events, PluginNode? target)
     {
-        var block = new LiveBlock((long)_tick, (long)_tick, _node?.Processor.MaxBlockFrames ?? 0);
+        if (!Released)
+        {
+            _bindingReleasePending = true;
+            foreach (var plugin in _plugins)
+            {
+                plugin.BeginRetirement();
+            }
+        }
+
+        var block = new LiveBlock((long)_tick, (long)_tick, target?.Processor.MaxBlockFrames ?? 0);
         _output.Clear();
         _chain.Release(block, _output);
         var count = 0;
@@ -581,13 +824,71 @@ internal sealed class EngineRoute : ILiveEventSource
         }
 
         _releases.Clear();
-        _releaseOwed = !_ledger.Release(block.StartTick, _releases, events.Length - count);
+        Volatile.Write(ref _releaseOwed, !_ledger.Release(block.StartTick, _releases, events.Length - count));
         foreach (var e in _releases.Events)
         {
             events[count++] = EnginePluginStage.ToPlugin(e, 0)!.Value;
         }
 
         return count;
+    }
+
+    private bool ResumeAfterBindingRelease(object bindingIdentity, int generation)
+    {
+        if (_bindingReleasePending)
+        {
+            var complete = true;
+            foreach (var plugin in _plugins)
+            {
+                if (!plugin.ReleaseComplete)
+                {
+                    plugin.AdvanceRetirementRelease();
+                }
+
+                complete &= plugin.ReleaseComplete;
+            }
+
+            if (!complete)
+            {
+                return false;
+            }
+
+            foreach (var plugin in _plugins)
+            {
+                plugin.ResumeAfterRetirement();
+            }
+
+            _bindingReleasePending = false;
+        }
+
+        if (!ReferenceEquals(_activeBindingIdentity, bindingIdentity))
+        {
+            foreach (var plugin in _plugins)
+            {
+                plugin.BeginBinding(bindingIdentity);
+            }
+
+            _activeBindingIdentity = bindingIdentity;
+            if (_received is not null)
+            {
+                _activeGeneration = generation;
+            }
+        }
+
+        return true;
+    }
+
+    private bool HasFedState()
+    {
+        foreach (var plugin in _plugins)
+        {
+            if (plugin.HasFedState)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static uint? Find(RouteStageSpec stage, uint id)
@@ -631,16 +932,25 @@ internal sealed class EngineRoute : ILiveEventSource
     }
 
     // Input waiting for a route to an output goes into this block, at its start, and the chain runs.
-    private void RunPending(in LiveBlock block)
+    private void RunPending(in LiveBlock block, int? sourceGeneration)
     {
         // A pumped block frees the system exclusive messages of the block before, as Render does.
         _systemExclusive.BeginBlock();
+        // A stage released for a rebound or silent source resumes only after its worker acknowledges that release.
+        foreach (var plugin in _plugins)
+        {
+            if (plugin.ReleasePending)
+            {
+                plugin.AdvanceRetirementRelease();
+            }
+        }
+
         _input.Clear();
         if (_ring is { } ring)
         {
             // A source's output, placed at the block's start; what a retired binding queued is discarded, and the route
             // releases what it sounds before it plays the new binding's events.
-            var generation = Volatile.Read(ref _generation);
+            var generation = sourceGeneration ?? Volatile.Read(ref _generation);
             if (generation != _activeGeneration)
             {
                 _activeGeneration = generation;
@@ -703,5 +1013,46 @@ internal sealed class EngineRoute : ILiveEventSource
     private sealed class SourceTap(EngineRoute route, int generation) : IPluginEventListener
     {
         public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) => route.Receive(generation, events);
+    }
+
+    internal GraphBinding PrepareGraphBinding(GraphBinding? previous, PluginNode? target, int delay, PluginNode? source)
+    {
+        if (previous is not null && ReferenceEquals(previous.Source, source) && ReferenceEquals(previous.Target, target))
+        {
+            return previous.Delay == delay ? previous : new GraphBinding(this, target, delay, source, previous.Generation, previous.Listener);
+        }
+
+        var generation = Interlocked.Increment(ref _nextGraphSource);
+        return new GraphBinding(this, target, delay, source, generation, new GraphTap(this, generation));
+    }
+
+    internal void RetireGraphBinding(PluginNode? target, LiveSourceSet.Retirement fence, AudioEngine.RenderFence readers, PluginNode.Retirement? destination)
+    {
+        BeginRetirement();
+        _finalRelease = (target, fence);
+        _routeReaders = readers;
+        _retiredDestination = destination;
+    }
+
+    internal sealed class GraphBinding(EngineRoute route, PluginNode? target, int delay, PluginNode? source, int generation, IPluginEventListener listener)
+        : ILiveEventSource, LiveSourceSet.IReleaseProgress
+    {
+        public EngineRoute Route => route;
+        public PluginNode? Target => target;
+        public PluginNode? Source => source;
+        public int Delay => delay;
+        public int Generation => generation;
+        public IPluginEventListener Listener => listener;
+        public bool ReleasePending => route.ReleasePending;
+
+        public int Render(in AudioRenderContext context, Span<PluginEvent> events) =>
+            route.RenderBound(context, events, target, delay, source, generation, listener);
+
+        public int Release(Span<PluginEvent> events) => route.Release(events, target);
+    }
+
+    private sealed class GraphTap(EngineRoute route, int generation) : IPluginEventListener
+    {
+        public void Receive(in AudioRenderContext context, ReadOnlySpan<PluginEvent> events) => route.ReceiveBound(generation, events);
     }
 }

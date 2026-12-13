@@ -25,8 +25,10 @@ namespace Bluestone.Engine;
 /// stand-in plugin with an event output, whose audio reaches nothing, and its events go on through run-time source routes
 /// into an instrument and to a forwarded output; its worker stalls now and then, so what it sounded is released. The
 /// routes are bound before the graph that holds the source is published, and the rendering and live threads allocate nothing.
+/// The published-lease check separately exercises AudioHost's production binding path, with an old reader held across
+/// commit, worker acknowledgement of retired input releases, and a new reader during registry reclaim.
 /// </summary>
-internal static class AllocationCheck
+internal static partial class AllocationCheck
 {
     private const int Rounds = 1000;
     private const int Rate = 48_000;
@@ -35,11 +37,18 @@ internal static class AllocationCheck
 
     public static int Run()
     {
+        var args = Environment.GetCommandLineArgs();
+        if (args.Contains("--lease-timing-output"))
+        {
+            return RunWithLeaseTiming();
+        }
+
         var midi = RunMidi();
         var audio = RunAudio();
         var live = RunLive();
         var source = RunSource();
-        return midi && audio && live && source ? 0 : 1;
+        var leases = RunPublishedLeases();
+        return midi && audio && live && source && leases ? 0 : 1;
     }
 
     private static bool RunMidi()

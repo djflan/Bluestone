@@ -40,6 +40,8 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     private readonly PlaybackOptions _options;
     private readonly ConcurrentQueue<Command> _commands = new();
     private readonly ConcurrentQueue<ImmediateMessage> _immediateSends = new();
+    private readonly ConcurrentQueue<IDisposable> _afterImmediateSends = new();
+    private readonly ConcurrentQueue<IDisposable> _dispatchedDisposals = new();
     private readonly AutoResetEvent _workSignal = new(false);
     private readonly ActiveNote[] _active;
     private int _activeCount;
@@ -136,7 +138,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
         }
     }
 
-    /// <summary>Sets the output for each slot used by plan bindings. Sounding notes are released first.</summary>
+    /// <summary>Sets the output for each slot used by plan bindings. Changed slots release their notes and sustain first.</summary>
     public void SetOutputs(IReadOnlyList<IMidiOutput?> outputs)
     {
         ArgumentNullException.ThrowIfNull(outputs);
@@ -296,6 +298,25 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
         ArgumentNullException.ThrowIfNull(output);
         _immediateSends.Enqueue(new ImmediateMessage(output, message));
         _workSignal.Set();
+    }
+
+    /// <summary>
+    /// Schedules a resource for disposal on the caller's control path after the playback thread has
+    /// dispatched all immediate sends queued before this request.
+    /// </summary>
+    public void DisposeAfterImmediateSends(IDisposable resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        Enqueue(new DisposeAfterSendsCommand(resource));
+    }
+
+    /// <summary>Disposes resources whose immediate-send barriers have completed. Call from a control thread.</summary>
+    public void DisposeDispatchedResources()
+    {
+        while (_dispatchedDisposals.TryDequeue(out var resource))
+        {
+            resource.Dispose();
+        }
     }
 
     /// <summary>
@@ -480,6 +501,11 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
                 Record(Send(immediate.Output, immediate.Message, MidiTimestamp.Immediate), TimeSpan.Zero);
             }
 
+            while (_afterImmediateSends.TryDequeue(out var resource))
+            {
+                _dispatchedDisposals.Enqueue(resource);
+            }
+
             if (!_playing)
             {
                 return Timeout.InfiniteTimeSpan;
@@ -533,7 +559,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
 
                 break;
             case OutputsCommand outputs:
-                ReleaseAll(now);
+                ReleaseChangedOutputs(outputs.Outputs, outputs.Sustain, now);
                 _outputs = outputs.Outputs;
                 _slotScheduled = outputs.SlotScheduled;
                 _sustain = outputs.Sustain;
@@ -619,6 +645,9 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
             case PanicCommand:
                 ReleaseAll(now);
                 SweepAllChannels();
+                break;
+            case DisposeAfterSendsCommand disposal:
+                _afterImmediateSends.Enqueue(disposal.Resource);
                 break;
             case NudgeCommand nudge when _playing:
                 _immediate.AnchorTime -= nudge.Amount;
@@ -919,7 +948,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
                 }
 
                 var off = ChannelMessage.NoteOff(e.Message.Channel, e.Message.Note, e.ReleaseVelocity);
-                _active[_activeCount++] = new ActiveNote(output, off, due, TimeOf(in cursor, releaseTick), scheduledClass);
+                _active[_activeCount++] = new ActiveNote(e.Slot, output, off, due, TimeOf(in cursor, releaseTick), scheduledClass);
             }
         }
         else if (e.PayloadIndex >= 0)
@@ -957,7 +986,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
         var result = Send(output, on, scheduledClass ? MidiTimestamp.At(due) : MidiTimestamp.Immediate);
         if (result == SendResult.Sent)
         {
-            _active[_activeCount++] = new ActiveNote(output, ChannelMessage.NoteOff(click.Channel, note, Velocity.DefaultRelease), due, due + click.Length, scheduledClass);
+            _active[_activeCount++] = new ActiveNote(click.Slot, output, ChannelMessage.NoteOff(click.Channel, note, Velocity.DefaultRelease), due, due + click.Length, scheduledClass);
         }
 
         Record(result, lateness);
@@ -1014,6 +1043,60 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
             RemoveActive(i);
         }
     }
+
+    private void ReleaseChangedOutputs(IMidiOutput?[] outputs, bool[] sustain, TimeSpan now)
+    {
+        for (var i = _activeCount - 1; i >= 0; i--)
+        {
+            var note = _active[i];
+            if (!OutputChanged(note.Slot, outputs))
+            {
+                continue;
+            }
+
+            var timestamp = note.Scheduled && note.StartTime > now ? MidiTimestamp.At(note.StartTime) : MidiTimestamp.Immediate;
+            Record(Send(note.Output, note.Off, timestamp), TimeSpan.Zero);
+            RemoveActive(i);
+        }
+
+        for (var slot = 0; slot < _outputs.Length; slot++)
+        {
+            if (!OutputChanged(slot, outputs))
+            {
+                continue;
+            }
+
+            var firstChannel = slot * ChannelsPerSlot;
+            for (var channel = 0; channel < ChannelsPerSlot; channel++)
+            {
+                var index = firstChannel + channel;
+                if (_sustain[index])
+                {
+                    _sustain[index] = false;
+                    var off = ChannelMessage.ControlChange(MidiChannel.FromIndex(channel), ControllerNumber.SustainPedal, SevenBitValue.Min);
+                    SendChannel(slot, off, MidiTimestamp.Immediate);
+                }
+            }
+        }
+
+        for (var slot = 0; slot < outputs.Length; slot++)
+        {
+            if (OutputChanged(slot, outputs))
+            {
+                continue;
+            }
+
+            var firstChannel = slot * ChannelsPerSlot;
+            for (var channel = 0; channel < ChannelsPerSlot; channel++)
+            {
+                sustain[firstChannel + channel] = _sustain[firstChannel + channel];
+            }
+        }
+    }
+
+    private bool OutputChanged(int slot, IMidiOutput?[] outputs) =>
+        (uint)slot >= (uint)_outputs.Length || (uint)slot >= (uint)outputs.Length ||
+        !ReferenceEquals(_outputs[slot], outputs[slot]);
 
     private void RemoveActive(int index)
     {
@@ -1151,7 +1234,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
 
     private readonly record struct ImmediateMessage(IMidiOutput Output, ChannelMessage Message);
 
-    private readonly record struct ActiveNote(IMidiOutput Output, ChannelMessage Off, TimeSpan StartTime, TimeSpan ReleaseTime, bool Scheduled);
+    private readonly record struct ActiveNote(int Slot, IMidiOutput Output, ChannelMessage Off, TimeSpan StartTime, TimeSpan ReleaseTime, bool Scheduled);
 
     private abstract record Command;
 
@@ -1174,6 +1257,8 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     private sealed record LoopCommand(LoopRegion? Loop, ChaseMessage[] WrapChase) : Command;
 
     private sealed record PanicCommand : Command;
+
+    private sealed record DisposeAfterSendsCommand(IDisposable Resource) : Command;
 
     private sealed record NudgeCommand(TimeSpan Amount) : Command;
 

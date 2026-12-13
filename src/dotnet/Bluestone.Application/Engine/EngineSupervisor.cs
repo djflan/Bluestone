@@ -298,6 +298,14 @@ public sealed class EngineSupervisor : IAsyncDisposable
         }
     }
 
+    private bool IsCurrent(Session session)
+    {
+        lock (_gate)
+        {
+            return ReferenceEquals(_session, session);
+        }
+    }
+
     // A session ended unexpectedly: record it, then restart, or give up after too many stops in a short time.
     private void Stopped(Session? session, EngineStopReason reason, string detail, int? processId)
     {
@@ -567,6 +575,11 @@ public sealed class EngineSupervisor : IAsyncDisposable
             {
                 while (await Channel.ReadAsync(_stop.Token).ConfigureAwait(false) is { } message)
                 {
+                    if (!_owner.IsCurrent(this))
+                    {
+                        return;
+                    }
+
                     Heard();
                     switch (message)
                     {
@@ -585,7 +598,7 @@ public sealed class EngineSupervisor : IAsyncDisposable
                             _owner.ReportAudioProblem(problem.Message);
                             Deliver(message);
                             break;
-                        case TransportStatus or TimingStatus or MidiBatch or PlanLoaded or EngineProblem or AudioDeviceStatus or AudioGraphLoaded or AudioStatus or TestRendered:
+                        case TransportStatus or TimingStatus or MidiBatch or OutputClosed or PlanLoaded or EngineProblem or AudioDeviceStatus or AudioGraphLoaded or AudioStatus or TestRendered:
                             Deliver(message);
                             break;
                         default:

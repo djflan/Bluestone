@@ -238,6 +238,12 @@ known gaps, but it is not priority order. Use the [Release 1.0 plan](https://git
 The [platform support policy](platform-support.md) is authoritative for Tier 2 Linux commitments and its linked
 follow-ups.
 
+- **Panic:** a queued immediate MIDI note-on can be sent after the Panic sweep. The shared playback queue ordering
+  is tracked in [#222](https://github.com/djflan/Bluestone/issues/222), separately from engine plugin lease retirement.
+- **P1b MIDI output lease hardware validation ([#210](https://github.com/djflan/Bluestone/issues/210)):** software
+  tests prove forwarded close/release ordering through `Local.Send`, not physical delivery. Hardware endpoint timing,
+  unplug/reconnect, and stuck-note behavior remain unverified; software-only results are preliminary for these checks.
+
 1. **Audio engine:** importing audio files as clips (today they come only from project files), audio input and recording, compressed formats (FLAC, MP3, Ogg), send and fader automation,
    real-device timing and recovery verification on Windows.
    The Windows reference-plugin pipeline has missed the zero-miss target at 64 frames even without app pressure, and
@@ -270,7 +276,9 @@ follow-ups.
    input limitations remain deferred; see the [platform support policy](platform-support.md#current-linux-follow-ups)
    for the tracked follow-ups and technical details. Linux desktop notes pressed during a pending Caps Lock state
    read are reported and discarded rather than recorded with incorrect timing; an event-time Caps Lock observation
-   is needed to preserve them.
+   is needed to preserve them. A plugin worker whose DSP stops advancing can leave route retirement pending
+   indefinitely while control pings continue; release `PluginError` diagnostics also need verification. Bounded
+   failure handling and diagnostics are tracked in [#225](https://github.com/djflan/Bluestone/issues/225).
 3. **Tier 2 Linux validation:** proportionate compatibility checks on Ubuntu 24.04 LTS with GNOME Wayland and
    XWayland, including native ALSA device, MIDI, and timing evidence on x86-64 and AArch64 where available. The
    default PipeWire route is not yet qualified; editor, input, and reduced-motion follow-ups remain listed in the

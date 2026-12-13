@@ -192,20 +192,66 @@ internal static class EngineProbes
         settings["buffer"] = Requested(buffer);
         settings["mode"] = "direct";
         settings["graph"] = "4 looping clips into channels on a bus, the reference sine through a real worker playing notes";
+        var churn = options.Args.Contains("--lease-churn");
+        var restart = options.Args.Contains("--restart-worker");
+        var measurePhases = options.Args.Contains("--lease-phases");
+        if (measurePhases && !churn)
+        {
+            throw new ArgumentException("--lease-phases requires --lease-churn.");
+        }
+
+        using var leaseTiming = measurePhases ? new LeaseTimingProbe(path, options.ReportDestination) : null;
+        var routeChurn = measurePhases ? new LeaseTimingProbe.RouteChurn() : null;
+        if (measurePhases)
+        {
+            settings["lease-phases"] = "fixed-capacity capture of engine control phases; export after shutdown";
+            settings["lease-route"] = "private mapped reference MIDI effect; absent instrument target; no route DSP";
+        }
+
+        if (churn || restart)
+        {
+            settings["plugin-depth-requested"] = "1 (monitored)";
+            settings["lease-churn"] = churn ? "app graph rebuild after each completed publication, every 250 ms or slower" : "off";
+            settings["restart-worker"] = restart ? "outside the steady timing window, transport still playing" : "off";
+        }
         var report = new TimingReport("engine-audio", settings);
         report.Machine.WarnIfBusy();
         Console.WriteLine($"Engine audio ({build}): {device}, {Requested(buffer)} frames requested at {SampleRate} Hz, direct; pressure {settings["pressure"]}; {options.Seconds} s");
 
-        using var rig = Rig.Create(path, testAudio: false);
+        using var rig = Rig.Create(leaseTiming?.Launcher ?? path, testAudio: false);
         using var project = AudioProject.Create(rig, clips: 4, notes: true);
+        if (routeChurn is not null)
+        {
+            rig.Supervisor.Attach(routeChurn);
+        }
+
         rig.Start();
         project.Open(deviceId, buffer, report, options.OutputHost());
+        if ((churn || restart) && !project.Monitor())
+        {
+            throw new InvalidOperationException("The monitored depth-1 graph did not become ready.");
+        }
 
         project.Session.Execute(LoopCommands.SetRange(new TickRange(Tick.Zero, new Tick(480 * 2 * 8)), enable: true));
         project.Controller.RefreshAsync().GetAwaiter().GetResult();
         project.Controller.PlayAsync(Tick.Zero).GetAwaiter().GetResult();
         Thread.Sleep(1000);
         var initialStream = project.Audio.Stream ?? throw new InvalidOperationException("The engine did not report its audio stream.");
+        if (routeChurn is not null)
+        {
+            if (initialStream.SampleRate != SampleRate || initialStream.DeviceBufferFrames != 128 || initialStream.BlockFrames != 128)
+            {
+                throw new InvalidOperationException("Lease timing requires actual 48 kHz, 128 device frames and 128 engine frames.");
+            }
+
+            project.OpenRouteChurn(routeChurn, initialStream.SampleRate, initialStream.BlockFrames);
+            for (var i = 0; i < 6; i++)
+            {
+                routeChurn.Cycle(add: i % 2 == 0);
+                project.Republish();
+                Thread.Sleep(250);
+            }
+        }
 
         using var stop = new CancellationTokenSource();
         var threads = options.StartPressure(stop.Token);
@@ -213,9 +259,27 @@ internal static class EngineProbes
         var before = project.Telemetry();
         using var gc = new EngineGcWatch(rig.Supervisor);
         var peak = 0f;
-        var until = Stopwatch.GetTimestamp() + (options.Seconds * Stopwatch.Frequency);
+        var began = Stopwatch.GetTimestamp();
+        var until = began + (options.Seconds * Stopwatch.Frequency);
+        if (leaseTiming is not null)
+        {
+            leaseTiming.Begin = began;
+            leaseTiming.End = until;
+        }
+
+        var nextEdit = began;
+        var graphAcks = new List<double>();
         while (Stopwatch.GetTimestamp() < until)
         {
+            if (churn && Stopwatch.GetTimestamp() >= nextEdit)
+            {
+                var started = Stopwatch.GetTimestamp();
+                routeChurn?.Cycle(add: graphAcks.Count % 2 == 0);
+                project.Republish();
+                graphAcks.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                nextEdit = Stopwatch.GetTimestamp() + (Stopwatch.Frequency / 4);
+            }
+
             Thread.Sleep(100);
             peak = Math.Max(peak, project.Audio.MeterOf(null)?.PeakLeft ?? 0);
         }
@@ -224,16 +288,35 @@ internal static class EngineProbes
         Thread.Sleep(100);
         var after = project.Telemetry();
         StopPressure(stop, threads);
-        project.Controller.Stop();
 
         if (!project.Audio.IsRunning || project.Audio.IsOnFallback || project.Audio.Stream != initialStream)
         {
             throw new InvalidOperationException("The audio device or stream changed during the measurement.");
         }
 
+        if (restart)
+        {
+            if (leaseTiming is not null)
+            {
+                leaseTiming.RecoveryBegin = Stopwatch.GetTimestamp();
+            }
+
+            var recovery = project.CrashAndRestartWorker();
+            report.Add(new Metric("audio.worker-restart", "ms", recovery.TotalMilliseconds));
+            report.Notes.Add("Worker restart includes process death detection, app restart and acceptance of a graph with the new worker; not a render-latency measurement.");
+            if (leaseTiming is not null)
+            {
+                Thread.Sleep(1000); // Allow the post-restart graph's old reader/release to retire before shutdown.
+                leaseTiming.RecoveryEnd = Stopwatch.GetTimestamp();
+            }
+        }
+
+        project.Controller.Stop();
+
         var (period, expected) = DevicePeriod(initialStream, options.Seconds);
         report.Add(new Metric("audio.device-rate", "Hz", initialStream.SampleRate));
         report.Add(new Metric("audio.device-buffer", "frames", initialStream.DeviceBufferFrames));
+        report.Add(new Metric("audio.engine-block", "frames", initialStream.BlockFrames));
         report.Add(new Metric("audio.period", "ms", period));
         report.Add(new Metric("audio.output-latency", "ms", after.OutputLatency.TotalMilliseconds));
         report.Add(new Metric("audio.render-max", "ms", after.RenderMax.TotalMilliseconds, Target: period));
@@ -248,10 +331,29 @@ internal static class EngineProbes
         report.Add(new Metric("audio.late-callbacks", "callbacks", after.LateRenders - before.LateRenders, Target: 0));
         report.Add(new Metric("audio.xruns", "xruns", after.Xruns - before.Xruns, Target: 0));
         report.Add(new Metric("audio.gaps", "callbacks", after.Discontinuities - before.Discontinuities, Target: 0));
+        report.Add(new Metric("audio.queue-underrun", "frames", after.QueueUnderrunFrames - before.QueueUnderrunFrames, Target: 0));
         report.Add(new Metric("audio.render-faults", "blocks", after.RenderFaults - before.RenderFaults, Target: 0));
         report.Add(new Metric("audio.plugin-failed-blocks", "blocks", after.PluginFailedBlocks - before.PluginFailedBlocks, Target: 0));
+        if (churn || restart)
+        {
+            report.Add(new Metric("audio.depth1-misses", "blocks", after.LiveDeadlineMisses - before.LiveDeadlineMisses, Target: 0));
+        }
+
+        if (churn)
+        {
+            report.Add(new Metric("audio.graph-publications", "graphs", graphAcks.Count));
+            report.Add(new Metric("audio.app-graph-to-ack", "ms", Distribution: Distribution.Of(graphAcks)));
+            report.Notes.Add("Graph acknowledgement includes the app rebuild, image I/O, IPC, engine work and acknowledgement observation; it is not prepare, commit or reclaim time.");
+        }
+
         report.Notes.Add("render-max is the longest render since the stream opened (the native layer keeps one maximum), so it includes the first callbacks.");
         gc.AddTo(report);
+        if (leaseTiming is not null)
+        {
+            rig.Stop();
+            leaseTiming.AddTo(report, routeChurn: routeChurn is not null, restart);
+        }
+
         options.Finish(report);
     }
 
@@ -742,6 +844,7 @@ internal static class EngineProbes
     internal sealed class Rig : IDisposable
     {
         private readonly List<string> _temporaryDirectories = [];
+        private bool _stopped;
 
         private Rig(string path, bool testAudio)
         {
@@ -767,9 +870,18 @@ internal static class EngineProbes
 
         public void OwnTemporaryDirectory(string path) => _temporaryDirectories.Add(path);
 
+        public void Stop()
+        {
+            if (!_stopped)
+            {
+                _stopped = true;
+                Supervisor.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+        }
+
         public void Dispose()
         {
-            Supervisor.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            Stop();
             Playback.Dispose();
             foreach (var directory in _temporaryDirectories)
             {
@@ -1051,6 +1163,41 @@ internal static class EngineProbes
         }
 
         public bool PluginRunning() => Devices.InstanceOf(Session.Project.ChainOf(Synth)!.Devices[0].Id) is { Status.State: PluginInstanceState.Running };
+
+        public void OpenRouteChurn(LeaseTimingProbe.RouteChurn route, int rate, int frames) => route.Open(_plugins, rate, frames);
+
+        public void Republish()
+        {
+            var old = Audio.PlayingGraph;
+            Audio.Rebuild();
+            if (!Wait(() => Audio.PlayingGraph > old && Audio.PlayingGraph >= Audio.DescribedGraph && Audio.GraphProblems.IsEmpty, TimeSpan.FromSeconds(10)))
+            {
+                throw new InvalidOperationException("No accepted replacement graph was reported.");
+            }
+        }
+
+        public TimeSpan CrashAndRestartWorker()
+        {
+            var device = Session.Project.ChainOf(Synth)!.Devices[0].Id;
+            var instance = Devices.InstanceOf(device) ?? throw new InvalidOperationException("The probe does not own a synth instance.");
+            var pid = instance.WorkerProcessId ?? throw new InvalidOperationException("The probe synth has no worker.");
+            using var worker = Process.GetProcessById(pid);
+            var began = Stopwatch.GetTimestamp();
+            worker.Kill();
+            if (!Wait(() => instance.Status.State == PluginInstanceState.Unavailable, TimeSpan.FromSeconds(10)))
+            {
+                throw new InvalidOperationException("The probe did not observe its worker crash.");
+            }
+
+            if (!Devices.RestartAsync(device).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult()
+                || !PluginRunning() || instance.WorkerProcessId is not { } newPid || newPid == pid)
+            {
+                throw new InvalidOperationException("The probe worker did not come back in a new process.");
+            }
+
+            Republish();
+            return Stopwatch.GetElapsedTime(began);
+        }
 
         public AudioTelemetry Telemetry() => Wait(() => Audio.Telemetry is not null, TimeSpan.FromSeconds(5)) ? Audio.Telemetry!.Value : default;
 

@@ -17,6 +17,11 @@ namespace Bluestone.Audio.Plugins;
 /// </summary>
 public sealed class PluginNode : AudioNode
 {
+    internal sealed record BlockConfiguration(PluginSchedule Schedule, PluginNode[] LoopingSources, int EventDelayBlocks, int Latency, Action? Activate);
+    internal sealed record Routing(LiveSourceSet Tracker, LiveSourceSet.Selection Sources, PluginEventOutput.Selection Listeners);
+
+    private BlockConfiguration? _renderedConfiguration;
+
     private const int NoteSlots = 16 * 128;
     private const int Sustain = 64;
     private readonly IPluginProcessor _instance;
@@ -25,6 +30,8 @@ public sealed class PluginNode : AudioNode
     private readonly float[] _output;
     private readonly PluginEvent[] _events;
     private readonly PluginEvent[] _outputEvents;
+    private readonly PluginEventOutput.Selection?[] _listenerHistory;
+    private readonly long[] _listenerHistoryBlocks;
     private readonly bool[] _sounding = new bool[NoteSlots];
     private readonly byte[] _emitted = new byte[NoteSlots];
     private readonly bool[] _pedals = new bool[16];
@@ -38,6 +45,8 @@ public sealed class PluginNode : AudioNode
     private ILiveEventSource? _liveSource;
     private PluginNode[] _loopingSources = [];
     private ILiveEventSource? _liveActive;
+    private LiveSourceSet? _renderedTracker;
+    private readonly bool[] _scheduledPedals = new bool[16];
     private int _nextEvent;
     private int _nextParameter;
     private long _expectedFrame = long.MinValue;
@@ -62,6 +71,10 @@ public sealed class PluginNode : AudioNode
         _output = new float[instance.OutputChannels * instance.MaxBlockFrames];
         _events = new PluginEvent[instance.EventCapacity];
         _outputEvents = new PluginEvent[instance.EventCapacity];
+        var historyLength = instance is AttachedPluginInstance attached ? Math.Max(1, attached.Shape.SlotCount) : 1;
+        _listenerHistory = new PluginEventOutput.Selection?[historyLength];
+        _listenerHistoryBlocks = new long[historyLength];
+        Array.Fill(_listenerHistoryBlocks, -1);
 
         // Owed releases (at most a block's capacity) go out ahead of a recovered block's own events.
         _published = new PluginEvent[2 * instance.EventCapacity];
@@ -116,7 +129,7 @@ public sealed class PluginNode : AudioNode
     /// <summary>Whether <paramref name="source"/> is one of <see cref="LoopingSources"/>. Allocation-free.</summary>
     public bool Loops(PluginNode source)
     {
-        var sources = Volatile.Read(ref _loopingSources);
+        var sources = Volatile.Read(ref _renderedConfiguration)?.LoopingSources ?? Volatile.Read(ref _loopingSources);
         for (var i = 0; i < sources.Length; i++)
         {
             if (ReferenceEquals(sources[i], source))
@@ -141,11 +154,28 @@ public sealed class PluginNode : AudioNode
         Render(context, input, default, output);
 
     /// <summary>Plays the block; a connected <paramref name="sidechain"/> goes to the plugin's sidechain (ADR 0037).</summary>
-    public override void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer sidechain, StereoBuffer output)
+    public override void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer sidechain, StereoBuffer output) =>
+        Render(context, input, sidechain, output, null);
+
+    internal bool HasRendered(BlockConfiguration configuration) => ReferenceEquals(Volatile.Read(ref _renderedConfiguration), configuration);
+
+    internal void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer sidechain, StereoBuffer output, BlockConfiguration? configuration,
+        Routing? routing = null, object? binding = null)
     {
+        if (_instance is AttachedPluginInstance attached)
+        {
+            attached.BeginBinding(binding ?? this);
+        }
+
+        if (!ReferenceEquals(_renderedConfiguration, configuration))
+        {
+            configuration?.Activate?.Invoke();
+            Volatile.Write(ref _renderedConfiguration, configuration);
+        }
+
         var frames = context.Frames;
         var count = 0;
-        var schedule = Volatile.Read(ref _schedule);
+        var schedule = configuration?.Schedule ?? Volatile.Read(ref _schedule);
         if (context.Jumped || context.SongFrame != _expectedFrame)
         {
             count = Relocate(schedule, context.SongFrame, 0, count);
@@ -165,7 +195,19 @@ public sealed class PluginNode : AudioNode
             }
         }
 
-        count = CollectLive(context, count);
+        if (_instance is AttachedPluginInstance)
+        {
+            foreach (ref readonly var e in _events.AsSpan(0, count))
+            {
+                if (e.Kind == PluginEventKind.ControlChange && e.Data1 == Sustain)
+                {
+                    _scheduledPedals[e.Channel] = e.Data2 >= 64;
+                }
+            }
+        }
+
+        _renderedTracker = routing?.Tracker;
+        count = routing is null ? CollectLive(context, count) : count + routing.Tracker.Render(routing.Sources, context, _events.AsSpan(count));
         var end = context.EndFrame;
         _expectedFrame = context.Playing ? end : context.SongFrame;
         var inputChannels = _instance.InputChannels;
@@ -180,7 +222,31 @@ public sealed class PluginNode : AudioNode
             Deinterleave(sidechain, sidechainAudio, sidechainChannels, frames);
         }
 
-        var outcome = _instance.ProcessBlock(frames, inputAudio, outputAudio, _events.AsSpan(0, count), _outputEvents, new TransportState(context.SongFrame, context.Tempo, context.Playing), sidechainAudio);
+        var listeners = routing?.Listeners ?? EventOutput.CurrentSelection;
+        var outputListeners = listeners;
+        BlockOutcome outcome;
+        if (_instance is AttachedPluginInstance attachedInstance)
+        {
+            outcome = attachedInstance.ProcessBlockTracked(frames, inputAudio, outputAudio, _events.AsSpan(0, count), _outputEvents,
+                new TransportState(context.SongFrame, context.Tempo, context.Playing), sidechainAudio, out var submittedBlock, out var collectedBlock);
+            var slot = (int)(submittedBlock % _listenerHistory.Length);
+            _listenerHistoryBlocks[slot] = submittedBlock;
+            _listenerHistory[slot] = listeners;
+            if (collectedBlock >= 0)
+            {
+                var collectedSlot = (int)(collectedBlock % _listenerHistory.Length);
+                if (_listenerHistoryBlocks[collectedSlot] == collectedBlock)
+                {
+                    outputListeners = _listenerHistory[collectedSlot] ?? listeners;
+                }
+            }
+        }
+        else
+        {
+            outcome = _instance.ProcessBlock(frames, inputAudio, outputAudio, _events.AsSpan(0, count), _outputEvents,
+                new TransportState(context.SongFrame, context.Tempo, context.Playing), sidechainAudio);
+        }
+
         Interlocked.Increment(ref _blocks);
         var delivered = outcome.Outcome is ProcessOutcome.Processed or ProcessOutcome.Priming && !outcome.Bypassed;
         if (outcome.Outcome is not (ProcessOutcome.Processed or ProcessOutcome.Priming))
@@ -188,7 +254,7 @@ public sealed class PluginNode : AudioNode
             Interlocked.Increment(ref _failedBlocks);
         }
 
-        PublishEvents(context, delivered, outcome.OutputEventCount);
+        PublishEvents(context, delivered, outcome.OutputEventCount, configuration?.EventDelayBlocks ?? EventOutput.DelayBlocks, outputListeners, listeners);
 
         if (outputChannels >= 2)
         {
@@ -199,6 +265,98 @@ public sealed class PluginNode : AudioNode
         {
             outputAudio[..frames].CopyTo(output.Left);
             outputAudio[..frames].CopyTo(output.Right);
+        }
+    }
+
+    internal sealed class Retirement(PluginNode destination, int frames, Retirement? prerequisite)
+    {
+        private PluginNode? _node = destination;
+        private Retirement? _prerequisite = prerequisite;
+        private int _source;
+        private int _count;
+        private bool _last;
+        private long _submitted = -1;
+        private int _completed;
+        private LiveSourceSet? _detachedTracker;
+
+        public bool IsComplete => Volatile.Read(ref _completed) != 0;
+        public string Name { get; } = destination.Name;
+        public bool Failed { get; private set; }
+
+        // Control-side preparation; this job is not yet visible to the executor.
+        public void SetDetachedTracker(LiveSourceSet? tracker) => _detachedTracker = tracker;
+
+        // Same driver as Render, but only releases: no starts, schedule, listener delivery, or wait on the worker.
+        public void Advance()
+        {
+            if (_node is not { } node || _prerequisite is { IsComplete: false })
+            {
+                return;
+            }
+
+            _prerequisite = null;
+            if (node._instance is not AttachedPluginInstance instance || node._events.Length == 0)
+            {
+                Complete();
+                return;
+            }
+
+            var input = node._input.AsSpan(0, instance.InputChannels * frames);
+            if (_count == 0 && !_last)
+            {
+                if (node._renderedTracker is { } tracker)
+                {
+                    _count = tracker.DrainOne(ref _source, node._events, out var drained);
+                    if (drained)
+                    {
+                        node._renderedTracker = null;
+                    }
+                }
+
+                if (node._renderedTracker is null && _count < node._events.Length)
+                {
+                    for (var channel = 0; channel < node._scheduledPedals.Length && _count < node._events.Length; channel++)
+                    {
+                        if (node._scheduledPedals[channel])
+                        {
+                            node._scheduledPedals[channel] = false;
+                            node._events[_count++] = PluginEvent.ControlChange(0, channel, Sustain, 0);
+                        }
+                    }
+
+                    _count = node.ReleaseSounding(_count, 0);
+                    // A full buffer can leave further releases. Confirm on the next step after its acknowledgement.
+                    _last = _count < node._events.Length;
+                }
+
+                input.Clear();
+            }
+
+            if (_count > 0)
+            {
+                var status = instance.AdvanceRelease(frames, input, node._events.AsSpan(0, _count), node._output,
+                    new TransportState(Math.Max(0, node._expectedFrame), 120, false), ref _submitted);
+                if (status == AttachedPluginInstance.ReleaseStatus.Pending)
+                {
+                    return;
+                }
+
+                Failed |= status == AttachedPluginInstance.ReleaseStatus.Unavailable;
+                _count = 0;
+            }
+
+            if (_last)
+            {
+                Complete();
+            }
+        }
+
+        private void Complete()
+        {
+            _detachedTracker?.CompleteDetach();
+            _detachedTracker = null;
+            _node = null;
+            Volatile.Write(ref _completed, 1);
         }
     }
 
@@ -367,7 +525,8 @@ public sealed class PluginNode : AudioNode
     // A block the plugin did not deliver puts out, at its start, sustain pedals up and a release for every note the plugin
     // put out and has not ended. Those releases are owed until they go out: what does not fit in one block goes out ahead
     // of the next block's events, delivered or not, so nothing stays sounding when the plugin recovers.
-    private void PublishEvents(in AudioRenderContext context, bool delivered, int outputCount)
+    private void PublishEvents(in AudioRenderContext context, bool delivered, int outputCount, int delayBlocks,
+        PluginEventOutput.Selection? listeners, PluginEventOutput.Selection currentListeners)
     {
         if (!delivered)
         {
@@ -377,19 +536,19 @@ public sealed class PluginNode : AudioNode
         var released = _owedCount > 0 ? ReleaseOwed(_published.AsSpan(0, _outputEvents.Length)) : 0;
         if (!delivered)
         {
-            EventOutput.Publish(context, _published.AsSpan(0, released));
+            EventOutput.Publish(context, _published.AsSpan(0, released), delayBlocks, listeners, currentListeners);
             return;
         }
 
         var emitted = Emit(outputCount);
         if (released == 0)
         {
-            EventOutput.Publish(context, _outputEvents.AsSpan(0, emitted));
+            EventOutput.Publish(context, _outputEvents.AsSpan(0, emitted), delayBlocks, listeners, currentListeners);
             return;
         }
 
         _outputEvents.AsSpan(0, emitted).CopyTo(_published.AsSpan(released));
-        EventOutput.Publish(context, _published.AsSpan(0, released + emitted));
+        EventOutput.Publish(context, _published.AsSpan(0, released + emitted), delayBlocks, listeners, currentListeners);
     }
 
     // Moves what the plugin sounds into what is owed a release.

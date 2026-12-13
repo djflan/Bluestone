@@ -20,6 +20,28 @@ public sealed class EngineSupervisorTests
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
     [Fact]
+    public async Task OutputClosed_IsDeliveredByTheCurrentSessionWithoutRestartingTheEngine()
+    {
+        await using var engine = new EngineSupervisor(new EngineSupervisorOptions(), new ActivityLog());
+        var received = new TaskCompletionSource<OutputClosed>(TaskCreationOptions.RunContinuationsAsynchronously);
+        engine.Attach(new OutputClosedProbe(received));
+        using var playback = new EnginePlayback(engine);
+        await engine.StartAsync();
+        var local = new RecordingOutput();
+        var output = playback.Forward(local);
+        var handle = Assert.IsType<ForwardedOutput>(output).Handle;
+
+        output.Dispose();
+        var closed = await received.Task.WaitAsync(Patience, TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => local.IsDisposed, Patience, "the local output to close after acknowledgement");
+
+        Assert.Equal(handle, closed.Handle);
+        Assert.Equal(EngineState.Ready, engine.State);
+        Assert.True(playback.IsConnected);
+        Assert.Empty(engine.Stops);
+    }
+
+    [Fact]
     public async Task TheEngine_StartsReady_Answers_ReportsItsFigures_AndShutsDownWithoutCountingAsAStop()
     {
         var activities = new ActivityLog();
@@ -171,6 +193,49 @@ public sealed class EngineSupervisorTests
         lock (ended)
         {
             return [.. ended];
+        }
+    }
+
+    private sealed class OutputClosedProbe(TaskCompletionSource<OutputClosed> received) : IEngineClient
+    {
+        public void Connected(IEngineLink link, bool restarted)
+        {
+        }
+
+        public void Received(IEngineLink link, EngineMessage message)
+        {
+            if (message is OutputClosed closed)
+            {
+                received.TrySetResult(closed);
+            }
+        }
+
+        public void Disconnected(IEngineLink link)
+        {
+        }
+    }
+
+    private sealed class RecordingOutput : IMidiOutput
+    {
+        private int _disposed;
+
+        public EndpointDescriptor Endpoint { get; } = new(new EndpointId("test", "supervisor-close"), "Local", EndpointDirection.Output, EndpointTransport.Software, EndpointCapabilities.None);
+
+        public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+        public EndpointState State => IsDisposed ? EndpointState.Closed : EndpointState.Open;
+
+        public event EventHandler<EndpointStateChangedEventArgs>? StateChanged;
+
+        public SendResult Send(ReadOnlySpan<byte> message, MidiTimestamp timestamp) =>
+            IsDisposed ? SendResult.Closed : SendResult.Sent;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                StateChanged?.Invoke(this, new EndpointStateChangedEventArgs(EndpointState.Closed, "closed"));
+            }
         }
     }
 }

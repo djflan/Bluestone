@@ -20,6 +20,9 @@ public sealed partial class EngineChannel
             case CloseOutput close:
                 writer.Int32(close.Handle);
                 break;
+            case OutputClosed closed:
+                writer.Int32(closed.Handle);
+                break;
             case SetSlots slots:
                 WriteCount(ref writer, slots.Handles.Length, EngineLimits.MaxSlots);
                 foreach (var handle in slots.Handles)
@@ -231,6 +234,8 @@ public sealed partial class EngineChannel
                 return new OpenOutput(Handle(ref reader), Name(ref reader), Name(ref reader), reader.String(), reader.Bool(), reader.Bool());
             case EngineMessageType.CloseOutput:
                 return new CloseOutput(Handle(ref reader));
+            case EngineMessageType.OutputClosed:
+                return new OutputClosed(Handle(ref reader));
             case EngineMessageType.SetSlots:
                 {
                     var handles = ImmutableArray.CreateBuilder<int>(reader.Count(EngineLimits.MaxSlots));
@@ -451,6 +456,7 @@ public sealed partial class EngineChannel
         writer.Int32(plugin.LatencyFrames);
         WriteOptional(ref writer, plugin.ExchangePath);
         writer.UInt32(plugin.Generation);
+        writer.Bool(plugin.BypassOnFailure);
     }
 
     // Shapes are checked again where the exchange is opened; here every number is kept within the protocol's limits.
@@ -469,7 +475,7 @@ public sealed partial class EngineChannel
         var wait = reader.NonNegative();
         var latency = reader.Int32In(0, int.MaxValue);
         var path = ReadOptionalName(ref reader);
-        return new PluginStageSpec(device, name, rate, maxFrames, inputs, outputs, slots, events, parameters, depth, wait, latency, path, reader.UInt32());
+        return new PluginStageSpec(device, name, rate, maxFrames, inputs, outputs, slots, events, parameters, depth, wait, latency, path, reader.UInt32(), reader.Bool());
     }
 
     private static string Name(ref Reader reader)

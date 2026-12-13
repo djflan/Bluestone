@@ -43,6 +43,7 @@ public enum EngineMessageType : ushort
     TestRendered = 38,
     WatchJunctions = 39,
     SetMixerMeterSettings = 40,
+    OutputClosed = 41,
 }
 
 /// <summary>A control-channel message (ADR 0044). Nothing here is real-time: commands, state, and telemetry.</summary>

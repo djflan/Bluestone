@@ -65,13 +65,29 @@ public sealed class SourceEventInbox
     /// </summary>
     public ReadOnlySpan<PluginEvent> Take(int generation, out bool received, out bool lostRelease)
     {
-        var count = generation == _generation ? _count : 0;
-        received = _received && generation == _generation;
-        lostRelease = _lostRelease && generation == _generation;
+        var pending = Peek(generation, out received, out lostRelease);
         _count = 0;
         _received = false;
         _lostRelease = false;
+        return pending;
+    }
+
+    /// <summary>Inspects pending events without consuming them. The audio thread.</summary>
+    public ReadOnlySpan<PluginEvent> Peek(int generation, out bool received, out bool lostRelease)
+    {
+        var count = generation == _generation ? _count : 0;
+        received = _received && generation == _generation;
+        lostRelease = _lostRelease && generation == _generation;
         return _events.AsSpan(0, count);
+    }
+
+    /// <summary>Acknowledges the observed overflow release without consuming queued events. The audio thread.</summary>
+    public void AcknowledgeLostRelease(int generation)
+    {
+        if (generation == _generation)
+        {
+            _lostRelease = false;
+        }
     }
 
     // A note-off, or the sustain pedal coming up: losing either leaves something sounding.

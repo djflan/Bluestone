@@ -89,6 +89,35 @@ public sealed class BlockExchangeTests : IDisposable
         Assert.False(worker.TryBeginBlock(out _));
     }
 
+    [Theory]
+    [InlineData(BlockStatus.Ok)]
+    [InlineData(BlockStatus.DeadlineMissed)]
+    public void ReleasePoll_KeepsPendingWorkAndCollectsOnlyTheMatchingAcknowledgment(BlockStatus status)
+    {
+        using var worker = WorkerBlockExchange.Create(_directory.File("x"), Options, 1);
+        using var host = HostBlockExchange.Open(worker.Path, 1, Options);
+        var audio = new float[32];
+        Assert.Equal(ExchangeStatus.NotSubmitted, host.Poll(0, audio, out _));
+        Assert.Equal(ExchangeStatus.Ok, host.TrySubmit(0, 16, Transport, audio, [], []));
+        Assert.Equal(ExchangeStatus.NotReady, host.Poll(0, audio, out _));
+        Assert.True(worker.TryBeginBlock(out var block));
+        Assert.Equal(ExchangeStatus.NotReady, host.Poll(0, audio, out _));
+        Assert.Equal(0, host.Withdrawn);
+        block.Output(0).Fill(0.5f);
+        Assert.True(block.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 60, 100)));
+        worker.CompleteBlock(ref block, status);
+        Assert.Equal(ExchangeStatus.Ok, host.Poll(0, audio, out var result));
+        Assert.Equal(new BlockResult(0, 16, status, 0, 1), result);
+        Assert.Equal(0.5f, audio[0]);
+        Assert.Equal(ExchangeStatus.NotSubmitted, host.Poll(0, audio, out _));
+
+        Assert.Equal(ExchangeStatus.Ok, host.TrySubmit(2, 16, Transport, audio, [], []));
+        Assert.True(worker.TryBeginBlock(out block));
+        worker.CompleteBlock(ref block, BlockStatus.Ok);
+        Assert.Equal(ExchangeStatus.NotSubmitted, host.Poll(4, audio, out _));
+        Assert.Equal(1, host.LateResultsDiscarded);
+    }
+
     [Fact]
     public void ALateResult_IsDiscarded_NeverDeliveredForALaterBlock()
     {
@@ -206,6 +235,7 @@ public sealed class BlockExchangeTests : IDisposable
         Assert.True(worker.IsStopped);
         Assert.Equal(ExchangeStatus.Faulted, host.TrySubmit(1, 16, Transport, new float[32], [], []));
         Assert.Equal(ExchangeStatus.Faulted, host.TryCollect(0, TimeSpan.FromSeconds(1), new float[32], [], out _));
+        Assert.Equal(ExchangeStatus.Faulted, host.Poll(0, new float[32], out _));
         Assert.Equal(-1, host.WorkerHeartbeat);
     }
 
@@ -257,10 +287,13 @@ public sealed class BlockExchangeTests : IDisposable
     {
         using var first = WorkerBlockExchange.Create(_directory.File("x"), Options, 1);
         using var host = HostBlockExchange.Open(first.Path, 1, Options);
+        using var pollingHost = HostBlockExchange.Open(first.Path, 1, Options);
 
         using var second = WorkerBlockExchange.Create(first.Path, Options, 2, allowExisting: true);
 
         Assert.Equal(ExchangeStatus.Stale, host.TrySubmit(0, 16, Transport, new float[32], [], []));
+        Assert.Equal(ExchangeStatus.Stale, pollingHost.Poll(0, new float[32], out _));
+        Assert.Equal(ExchangeStatus.Faulted, pollingHost.Poll(0, new float[32], out _));
         Assert.Equal(ExchangeStatus.Faulted, host.TryCollect(0, TimeSpan.Zero, new float[32], [], out _));
         host.MarkFaulted();
         Assert.False(second.IsStopped);

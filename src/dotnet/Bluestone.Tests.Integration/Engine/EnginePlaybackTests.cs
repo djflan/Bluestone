@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Bluestone.Application.Editing;
 using Bluestone.Application.Engine;
+using Bluestone.Application.Live;
 using Bluestone.Application.Sessions;
 using Bluestone.Application.Status;
 using Bluestone.Domain.Devices;
@@ -11,6 +13,7 @@ using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
+using Bluestone.Midi.Wire;
 using Bluestone.Playback;
 using Bluestone.Profiles;
 using Bluestone.Signal;
@@ -141,6 +144,40 @@ public sealed class EnginePlaybackTests
     }
 
     [Fact]
+    public async Task ClosingAForwardedOutput_ReleasesRemoteSustainAndNotesBeforeDisposal_AndIgnoresLaterRouteInput()
+    {
+        await using var rig = await Rig.StartAsync();
+        var local = new RecordingMidiOutput();
+        var forwarded = rig.Engine.Forward(local);
+        var remote = (ILiveRemote)rig.Engine;
+        var plan = new LiveRoutePlan(TrackId.New(), [], LiveTargetKind.External, local.Endpoint, null);
+        var route = remote.Add(plan, forwarded, Ppqn.Default, _ => null);
+        var now = SystemMonotonicClock.Instance.Now;
+
+        Assert.True(ChannelMessage.TryCreate(0xB0, 64, 127, out var sustainDown));
+        Assert.True(ChannelMessage.TryCreate(0x90, 60, 100, out var noteOn));
+        Assert.True(ChannelMessage.TryCreate(0x90, 61, 100, out var laterNoteOn));
+        remote.Post(route, sustainDown, now);
+        remote.Post(route, noteOn, now);
+        await WaitUntilAsync(() => local.Events.Count >= 2, Patience, "the initial sustain and held note");
+
+        forwarded.Dispose();
+        remote.Post(route, laterNoteOn, SystemMonotonicClock.Instance.Now);
+        remote.Remove(route);
+        remote.Remove(route);
+        forwarded.Dispose();
+        await WaitUntilAsync(() => local.IsDisposed, Patience, "the engine's output-close acknowledgement");
+
+        var messages = local.Events.ToArray();
+        Assert.Equal(["B0407F", "903C64"], messages.Take(2));
+        Assert.StartsWith("B04000", messages[^3], StringComparison.Ordinal);
+        Assert.StartsWith("803C", messages[^2], StringComparison.Ordinal);
+        Assert.Equal("dispose", messages[^1]);
+        Assert.DoesNotContain(messages, message => message.StartsWith("903D", StringComparison.Ordinal));
+        Assert.Equal(EngineState.Ready, rig.Supervisor.State);
+    }
+
+    [Fact]
     public async Task TheEnginesInputAndThruPath_AndItsAudioRender_AllocateNothing()
     {
         var engine = EngineLauncher.ResolveDefault();
@@ -162,6 +199,36 @@ public sealed class EnginePlaybackTests
     }
 
     private static NoteEvent Note(long at, int note) => new(new Tick(at), new TickSpan(120), MidiChannel.FromIndex(0), new NoteNumber(note), Velocity.Max);
+
+    private sealed class RecordingMidiOutput : IMidiOutput
+    {
+        private int _disposed;
+
+        public EndpointDescriptor Endpoint { get; } = new(new EndpointId("test", "forwarded-close"), "Local", EndpointDirection.Output, EndpointTransport.Software, EndpointCapabilities.None);
+
+        public ConcurrentQueue<string> Events { get; } = new();
+
+        public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+        public EndpointState State => IsDisposed ? EndpointState.Closed : EndpointState.Open;
+
+        public event EventHandler<EndpointStateChangedEventArgs>? StateChanged;
+
+        public SendResult Send(ReadOnlySpan<byte> message, MidiTimestamp timestamp)
+        {
+            Events.Enqueue(Convert.ToHexString(message));
+            return IsDisposed ? SendResult.Closed : SendResult.Sent;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                Events.Enqueue("dispose");
+                StateChanged?.Invoke(this, new EndpointStateChangedEventArgs(EndpointState.Closed, "closed"));
+            }
+        }
+    }
 
     /// <summary>An engine, a controller playing through it, and loopback ports for an instrument and a keyboard.</summary>
     private sealed class Rig : IAsyncDisposable

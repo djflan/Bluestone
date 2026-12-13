@@ -12,7 +12,7 @@ public sealed class EngineMidiMessageTests
 {
     private static readonly Guid Track = Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e");
     private static readonly Guid Instrument = Guid.Parse("7c9e6679-7425-40de-944b-e07fc1f90ae7");
-    private static readonly PluginStageSpec Plugin = new(Guid.Parse("550e8400-e29b-41d4-a716-446655440000"), "Transpose ♪", 48_000, 256, 0, 0, 2, 256, 128, 1, TimeSpan.FromMilliseconds(2).Ticks, 0, "/data/bluestone-plugins/instance-3.bsx", 7);
+    private static readonly PluginStageSpec Plugin = new(Guid.Parse("550e8400-e29b-41d4-a716-446655440000"), "Transpose ♪", 48_000, 256, 0, 0, 2, 256, 128, 1, TimeSpan.FromMilliseconds(2).Ticks, 0, "/data/bluestone-plugins/instance-3.bsx", 7, BypassOnFailure: true);
 
     private static readonly EngineMessage[] All =
     [
@@ -131,6 +131,7 @@ public sealed class EngineMidiMessageTests
 
         Assert.Equal(Track, read.Source);
         Assert.Equal(3, read.Stages[0].Handles);
+        Assert.True(read.Stages[0].Plugin!.BypassOnFailure);
         Assert.Null(((SetRoute)EngineChannel.Decode(Encoded(route with { Source = null }))).Source);
     }
 
