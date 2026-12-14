@@ -17,6 +17,7 @@ const CLASS_IDS: [TUID; Kind::ALL.len()] = [
     uid(0x42535445, 0x43484F00, 0x8C1A0005, 0x0B1E5705),
     uid(0x42535454, 0x52494700, 0x8C1A0006, 0x0B1E5706),
     uid(0x42535443, 0x41525200, 0x8C1A0007, 0x0B1E5707),
+    uid(0x42535450, 0x524F4200, 0x8C1A0008, 0x0B1E5708),
 ];
 
 const EVENT_NOTE_ON: u16 = Event_::EventTypes_::kNoteOnEvent as u16;
@@ -359,8 +360,9 @@ impl IAudioProcessorTrait for Plugin {
                     match event.r#type {
                         EVENT_NOTE_ON => {
                             let n = event.__field0.noteOn;
+                            // Test Probe records a note-on as delivered, even at velocity 0.
                             Input::Note {
-                                on: n.velocity > 0.0,
+                                on: n.velocity > 0.0 || self.kind == Kind::Probe,
                                 channel: n.channel as u8 & 15,
                                 key: n.pitch as u8 & 127,
                                 velocity: n.velocity,
@@ -381,7 +383,10 @@ impl IAudioProcessorTrait for Plugin {
                 events.push((event.sampleOffset.max(0) as u32, input));
             }
         }
-        events.sort_by_key(|e| e.0);
+        // Test Probe records events in the order the host delivered them.
+        if self.kind != Kind::Probe {
+            events.sort_by_key(|e| e.0);
+        }
         let frames = data.numSamples.max(0) as usize;
         let channels = |buses: *mut AudioBusBuffers, count: i32, index: i32| -> Vec<*mut f32> {
             if buses.is_null() || count <= index {

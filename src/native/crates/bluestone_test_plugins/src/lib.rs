@@ -17,8 +17,18 @@
 //!   at that sample; when it falls back below 0.5 the matching note-off.
 //! - **Test Carrier** (instrument with an audio input bus): one auxiliary audio input bus, a note input, and no
 //!   parameters; it puts out its input bus unchanged (silence without one), so a host's instrument sidechain feed shows.
+//! - **Test Probe** (instrument): a note input, a stereo output, no audio input, and Probe (id 0, default 0), whose
+//!   index `p = round(Probe * 3)` (0..3) is applied at the start of each block. It writes every note and MIDI event it
+//!   receives into its output, exactly, so a host's event delivery can be read back from audio. Each block it zeroes
+//!   every output channel, then writes records into channels 0 and 1 at samples `p + 4k` (while inside the block) as
+//!   integers `x` encoded `x as f32 / 2^24` (exact, `x < 2^24`). Record 0, the header, is written every block: left
+//!   `0x800000 | written`, right `p << 12 | overflow << 11`. Records 1.. are the events in the order the host
+//!   delivered them: left `status << 16 | data1 << 8 | data2`, right `p << 12 | (offset + 1)` (saturating at 0xFFF; a
+//!   block is assumed to hold at most 2047 frames). A note becomes `0x90`/`0x80 | channel`, key, and
+//!   `round(velocity * 127)`; MIDI is its bytes (the bytes past a shorter message's length are 0); system exclusive,
+//!   parameter, and other events are not recorded. Events past the last slot are dropped and set the overflow bit.
 //!
-//! Test Sine, Test Carrier, Test Gain, and Test Key declare no event output; Test Transpose, Test Echo, and Test
+//! Test Sine, Test Carrier, Test Probe, Test Gain, and Test Key declare no event output; Test Transpose, Test Echo, and Test
 //! Trigger declare one (a CLAP output note port, a VST 3 event output bus).
 //!
 //! State is the parameter values: `BTPS`, a little-endian u16 version (1), a u16 count, then that many f64 values.
@@ -41,10 +51,11 @@ pub enum Kind {
     Echo,
     Trigger,
     Carrier,
+    Probe,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Gain,
         Kind::Sine,
         Kind::Transpose,
@@ -52,6 +63,7 @@ impl Kind {
         Kind::Echo,
         Kind::Trigger,
         Kind::Carrier,
+        Kind::Probe,
     ];
 
     pub fn name(self) -> &'static str {
@@ -63,6 +75,7 @@ impl Kind {
             Kind::Echo => "Test Echo",
             Kind::Trigger => "Test Trigger",
             Kind::Carrier => "Test Carrier",
+            Kind::Probe => "Test Probe",
         }
     }
 
@@ -95,6 +108,11 @@ impl Kind {
                 default: 1.0,
                 steps: 0,
             }],
+            Kind::Probe => &[ParameterSpec {
+                name: "Probe",
+                default: 0.0,
+                steps: 0,
+            }],
             Kind::Trigger | Kind::Carrier => &[],
         }
     }
@@ -119,7 +137,7 @@ impl Kind {
 
     /// Whether the plugin is an instrument (its format category says so).
     pub fn is_instrument(self) -> bool {
-        matches!(self, Kind::Sine | Kind::Echo | Kind::Carrier)
+        matches!(self, Kind::Sine | Kind::Echo | Kind::Carrier | Kind::Probe)
     }
 
     pub fn audio_outputs(self) -> u32 {
@@ -278,6 +296,10 @@ impl Core {
         events: &[(u32, Input)],
         emit: &mut dyn FnMut(u32, Output),
     ) {
+        if self.kind == Kind::Probe {
+            self.probe(frames, outputs, events);
+            return;
+        }
         let mut position = 0;
         let mut next = 0;
         while position < frames {
@@ -299,6 +321,62 @@ impl Core {
         }
         if self.kind == Kind::Trigger {
             self.trigger(frames, inputs, emit);
+        }
+    }
+
+    /// Test Probe: writes the block's header and one record per note or MIDI event into channels 0 and 1 (see the crate
+    /// documentation). `events` are in the order the host delivered them. Allocates nothing.
+    fn probe(&mut self, frames: usize, outputs: &mut [&mut [f32]], events: &[(u32, Input)]) {
+        for (_, event) in events {
+            if let Input::Parameter { id, value } = *event {
+                self.set(id, value);
+            }
+        }
+        let p = (self.get(0).unwrap_or(0.0) * 3.0).round().clamp(0.0, 3.0) as usize;
+        for output in outputs.iter_mut() {
+            let len = frames.min(output.len());
+            output[..len].fill(0.0);
+        }
+        // Slots p, p + 4, ... inside the block (and inside every written channel); slot 0 is the header.
+        let length = outputs
+            .iter()
+            .take(2)
+            .map(|o| o.len())
+            .fold(frames, usize::min);
+        let slots = if p < length {
+            (length - 1 - p) / 4 + 1
+        } else {
+            0
+        };
+        let mut write = |k: usize, left: u32, right: u32| {
+            for (output, value) in outputs.iter_mut().zip([left, right]) {
+                output[p + 4 * k] = value as f32 / 16_777_216.0;
+            }
+        };
+        let probe = (p as u32) << 12;
+        let mut written = 0;
+        let mut overflow = false;
+        for (offset, event) in events {
+            let Some(record) = probe_record(event) else {
+                continue;
+            };
+            if written + 1 >= slots {
+                overflow = true;
+                continue;
+            }
+            written += 1;
+            write(
+                written,
+                record,
+                probe | (offset.saturating_add(1)).min(0xFFF),
+            );
+        }
+        if slots > 0 {
+            write(
+                0,
+                0x80_0000 | written as u32,
+                probe | if overflow { 0x800 } else { 0 },
+            );
         }
     }
 
@@ -363,7 +441,7 @@ impl Core {
                         );
                     }
                 }
-                Kind::Gain | Kind::Key | Kind::Trigger | Kind::Carrier => {}
+                Kind::Gain | Kind::Key | Kind::Trigger | Kind::Carrier | Kind::Probe => {}
             },
             Input::Midi(bytes) => {
                 let status = bytes[0] & 0xF0;
@@ -493,11 +571,212 @@ impl Core {
                     }
                 }
             }
-            Kind::Transpose => {
+            Kind::Transpose | Kind::Probe => {
                 for output in outputs.iter_mut() {
                     output[start..end].fill(0.0);
                 }
             }
         }
+    }
+}
+
+/// Test Probe: an event's record, `status << 16 | data1 << 8 | data2`, or None for an event it does not record.
+fn probe_record(event: &Input) -> Option<u32> {
+    let bytes = match *event {
+        Input::Note {
+            on,
+            channel,
+            key,
+            velocity,
+        } => {
+            let velocity = (velocity as f64 * 127.0).round();
+            let velocity = if velocity.is_nan() {
+                0
+            } else {
+                velocity.clamp(0.0, 127.0) as u8
+            };
+            [
+                if on { 0x90 } else { 0x80 } | (channel & 0x0F),
+                key & 0x7F,
+                velocity,
+            ]
+        }
+        Input::Midi(bytes) => match bytes[0] {
+            0xF0 | 0xF7 => return None,
+            0xC0..=0xDF | 0xF1 | 0xF3 => [bytes[0], bytes[1], 0],
+            0xF4..=0xF6 | 0xF8..=0xFF => [bytes[0], 0, 0],
+            _ => bytes,
+        },
+        Input::Parameter { .. } => return None,
+    };
+    Some((u32::from(bytes[0]) << 16) | (u32::from(bytes[1]) << 8) | u32::from(bytes[2]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs one Test Probe block of `frames` frames into `channels` output channels.
+    fn run(
+        probe: &mut Core,
+        frames: usize,
+        channels: usize,
+        events: &[(u32, Input)],
+    ) -> Vec<Vec<f32>> {
+        let mut buffers = vec![vec![1.0f32; frames]; channels];
+        let mut outputs: Vec<&mut [f32]> = buffers.iter_mut().map(|b| b.as_mut_slice()).collect();
+        probe.process(frames, &[], &[], &mut outputs, events, &mut |_, _| {
+            panic!("Test Probe has no event output")
+        });
+        buffers
+    }
+
+    /// Decodes a sample back to its integer, asserting it is exact.
+    fn decode(sample: f32) -> u32 {
+        let value = sample * 16_777_216.0;
+        assert_eq!(
+            value,
+            value.trunc(),
+            "{sample} is not an exact record value"
+        );
+        assert!((0.0..16_777_216.0).contains(&value));
+        value as u32
+    }
+
+    fn note(on: bool, channel: u8, key: u8, velocity: f32) -> Input {
+        Input::Note {
+            on,
+            channel,
+            key,
+            velocity,
+        }
+    }
+
+    /// The non-zero samples of a channel as (index, decoded value).
+    fn records(channel: &[f32]) -> Vec<(usize, u32)> {
+        channel
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| **s != 0.0)
+            .map(|(i, s)| (i, decode(*s)))
+            .collect()
+    }
+
+    #[test]
+    fn probe_writes_a_header_every_block_even_without_events() {
+        let mut probe = Core::new(Kind::Probe);
+        let out = run(&mut probe, 16, 3, &[]);
+        assert_eq!(records(&out[0]), vec![(0, 0x80_0000)]);
+        assert_eq!(records(&out[1]), vec![]);
+        assert!(out[1].iter().all(|s| *s == 0.0));
+        assert!(
+            out[2].iter().all(|s| *s == 0.0),
+            "further channels stay zero"
+        );
+    }
+
+    #[test]
+    fn probe_events_at_the_same_offset_keep_their_delivered_order() {
+        let mut probe = Core::new(Kind::Probe);
+        let events = [
+            (5, note(true, 0, 64, 100.0 / 127.0)),
+            (5, note(true, 0, 60, 100.0 / 127.0)),
+            (2, Input::Midi([0xB1, 7, 99])),
+        ];
+        let out = run(&mut probe, 32, 2, &events);
+        assert_eq!(
+            records(&out[0]),
+            vec![
+                (0, 0x80_0003),
+                (4, 0x90_4064),
+                (8, 0x90_3C64),
+                (12, 0xB1_0763)
+            ]
+        );
+        assert_eq!(records(&out[1]), vec![(4, 6), (8, 6), (12, 3)]);
+    }
+
+    #[test]
+    fn probe_index_comes_from_the_parameter_and_offsets_are_one_based() {
+        let mut probe = Core::new(Kind::Probe);
+        // Applied from the block it arrives in, wherever it is in that block.
+        let events = [
+            (0, note(true, 2, 48, 1.0)),
+            (3, Input::Parameter { id: 0, value: 1.0 }),
+            (9, Input::Midi([0xC2, 5, 77])),
+        ];
+        let out = run(&mut probe, 16, 2, &events);
+        assert_eq!(
+            records(&out[0]),
+            vec![(3, 0x80_0002), (7, 0x92_307F), (11, 0xC2_0500)]
+        );
+        assert_eq!(
+            records(&out[1]),
+            vec![(3, 3 << 12), (7, (3 << 12) | 1), (11, (3 << 12) | 10)]
+        );
+
+        // round(v * 3): 0.5 is index 2 (1.5 rounds away from zero), 0.16 is 0.
+        for (value, index) in [(0.5, 2), (0.4, 1), (0.16, 0), (0.17, 1)] {
+            let out = run(&mut probe, 8, 2, &[(0, Input::Parameter { id: 0, value })]);
+            assert_eq!(records(&out[0]), vec![(index, 0x80_0000)], "value {value}");
+        }
+
+        // Parameter, system exclusive, and other unrecorded events take no slot.
+        let events = [
+            (0, Input::Parameter { id: 0, value: 0.0 }),
+            (1, Input::Midi([0xF0, 1, 2])),
+        ];
+        let out = run(&mut probe, 8, 2, &events);
+        assert_eq!(records(&out[0]), vec![(0, 0x80_0000)]);
+    }
+
+    #[test]
+    fn probe_drops_events_past_its_slots_and_says_so() {
+        let mut probe = Core::new(Kind::Probe);
+        let events: Vec<(u32, Input)> = (0..3)
+            .map(|i| (i, note(true, 0, 60 + i as u8, 1.0)))
+            .collect();
+        // Eight frames at index 0: slots 0 and 4, so one record.
+        let out = run(&mut probe, 8, 2, &events);
+        assert_eq!(records(&out[0]), vec![(0, 0x80_0001), (4, 0x90_3C7F)]);
+        assert_eq!(records(&out[1]), vec![(0, 0x800), (4, 1)]);
+
+        // A full block is not an overflow.
+        let out = run(&mut probe, 8, 2, &events[..1]);
+        assert_eq!(records(&out[1]), vec![(4, 1)]);
+
+        // A block too short for even the header writes nothing.
+        run(
+            &mut probe,
+            1,
+            2,
+            &[(0, Input::Parameter { id: 0, value: 1.0 })],
+        );
+        let out = run(&mut probe, 3, 2, &events);
+        assert!(out.iter().flatten().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn probe_rounds_note_velocities_and_clamps_them() {
+        let mut probe = Core::new(Kind::Probe);
+        let events = [
+            (0, note(false, 3, 60, 0.5)),
+            (0, note(false, 15, 127, 2.0)),
+            (1, note(false, 0, 0, -1.0)),
+            (1, note(true, 0, 1, 0.0)),
+            (2, note(false, 1, 2, 64.0 / 127.0)),
+        ];
+        let out = run(&mut probe, 32, 2, &events);
+        assert_eq!(
+            records(&out[0]),
+            vec![
+                (0, 0x80_0005),
+                (4, 0x83_3C40),
+                (8, 0x8F_7F7F),
+                (12, 0x80_0000),
+                (16, 0x90_0100),
+                (20, 0x81_0240)
+            ]
+        );
     }
 }

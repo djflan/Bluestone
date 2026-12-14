@@ -55,6 +55,8 @@ static TRIGGER_FEATURES: Pointers<3> = Pointers([
 ]);
 static CARRIER_FEATURES: Pointers<3> =
     Pointers([c"instrument".as_ptr(), c"stereo".as_ptr(), std::ptr::null()]);
+static PROBE_FEATURES: Pointers<3> =
+    Pointers([c"instrument".as_ptr(), c"stereo".as_ptr(), std::ptr::null()]);
 
 const fn descriptor(
     id: &'static CStr,
@@ -110,6 +112,11 @@ static DESCRIPTORS: [clap_plugin_descriptor; Kind::ALL.len()] = [
         c"com.bluestone.test.carrier",
         c"Test Carrier",
         CARRIER_FEATURES.0.as_ptr(),
+    ),
+    descriptor(
+        c"com.bluestone.test.probe",
+        c"Test Probe",
+        PROBE_FEATURES.0.as_ptr(),
     ),
 ];
 
@@ -226,7 +233,10 @@ unsafe extern "C" fn process(
     events.clear();
     // SAFETY: as above.
     unsafe { read_events(plugin, process.in_events, &mut events) };
-    events.sort_by_key(|e| e.0);
+    // Test Probe records events in the order the host delivered them.
+    if plugin.kind != Kind::Probe {
+        events.sort_by_key(|e| e.0);
+    }
     let frames = process.frames_count as usize;
     let channels = |buffers: *const clap_audio_buffer, count: u32, index: u32| -> Vec<*mut f32> {
         if buffers.is_null() || count <= index {
