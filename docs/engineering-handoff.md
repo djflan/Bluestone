@@ -598,5 +598,11 @@ follow-ups.
         worker is restarted; recovery is not automatic, and notes it held may still sound inside it (#225 boundary).
       - Event-only built-in nodes keep their own tick clock from the block tempo; they do not follow song position or
         jumps (as the routes they replace did not).
+      - A release carried by a block the consumer's worker withdraws is lost, for wires as for scheduled and live
+        input: [#236](https://github.com/djflan/Bluestone/issues/236) (gates M1).
+      - The serial probe misses about 1.5 blocks a minute under in-process `app` load (GC suspension of the probe's
+        managed driver thread; 0 with the load isolated, 0 under `none`): [#237](https://github.com/djflan/Bluestone/issues/237).
+      - Wire events into a consumer that does not render a block (gated by its lease turn or a release barrier) are
+        dropped without being counted; a built-in event node drops output beyond 512 events a block, releases included.
       - Not verified: Windows and Linux (macOS only); third-party plugins with event outputs; real device callbacks
         (the serial probe paces blocks on a real-time thread with reference plugins in real worker processes).
