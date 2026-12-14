@@ -559,13 +559,15 @@ follow-ups.
 20. **Design-language follow-ups:** comparing ruler numerals in `Font.Ui` and `Font.Mono` remains deferred; they
     continue to use `Font.Ui`. This style-guide pass did not include a broader screen-reader audit.
 21. **Plugin event output (ADR 0056, [#185](https://github.com/djflan/Bluestone/issues/185)), deferred or not built:**
-    - Fan-out through one shared plugin MIDI-effect instance to several source routes: [#189](https://github.com/djflan/Bluestone/issues/189).
+    - Fan-out through one shared plugin MIDI-effect instance to several source routes: resolved in the engine by event
+      wires (P2b-1, [#212](https://github.com/djflan/Bluestone/issues/212)); Bluestone's own process
+      (`BLUESTONE_ENGINE=0`, frozen until P3c) still serves one source route per effect.
     - Sample offsets and heard-time scheduling for external MIDI outputs after a plugin event source: [#190](https://github.com/djflan/Bluestone/issues/190).
     - External MIDI outputs get no system exclusive from a source route: [#190](https://github.com/djflan/Bluestone/issues/190).
     - In Bluestone's own process, a depth-1 source does not fall back to depth 2 after repeated misses (each miss is a
       silent block); the engine's instance does: [#193](https://github.com/djflan/Bluestone/issues/193).
-    - The one-block-delayed event edge (`AudioGraphRealizer.DelayEventsOneBlock`) is code-only: tested at the realizer,
-      with no setting or measurement that switches it on: [#194](https://github.com/djflan/Bluestone/issues/194).
+    - The one-block-delayed event edge (`AudioGraphRealizer.DelayEventsOneBlock`) was deleted in P2b-1
+      ([#212](https://github.com/djflan/Bluestone/issues/212)); a future block-delay feature needs an ADR.
     - During a count-in, the negative song position given to run-time plugin stages on routes is not clamped: [#194](https://github.com/djflan/Bluestone/issues/194).
     - Engine-side tests are missing for source routes to external outputs, arrangement playback through a source route
       in the engine, and the engine route's per-block SysEx reset, song position for pumped stages, and source-node
@@ -588,3 +590,13 @@ follow-ups.
       seek handling trusts the plugin rather than retriggering held live notes.
     - Offline export cannot synthesize a physical instrument's return. The P2e export/capture boundary must be
       explicit; hardware return and capture behavior is tracked in [#177](https://github.com/djflan/Bluestone/issues/177).
+    - **P2b-1 ([#212](https://github.com/djflan/Bluestone/issues/212), with #225), deferred or not built:**
+      - A source → external output route (still a route until P2b-3, [#214](https://github.com/djflan/Bluestone/issues/214))
+        or a track's live route that would drive a plugin MIDI effect the graph now runs for a source → instrument way
+        is left out and reported. Before P2b-1 the nearer way claimed the effect; now the graph always does.
+      - A plugin whose release the engine abandoned (stalled worker or release `PluginError`) stays silent until its
+        worker is restarted; recovery is not automatic, and notes it held may still sound inside it (#225 boundary).
+      - Event-only built-in nodes keep their own tick clock from the block tempo; they do not follow song position or
+        jumps (as the routes they replace did not).
+      - Not verified: Windows and Linux (macOS only); third-party plugins with event outputs; real device callbacks
+        (the serial probe paces blocks on a real-time thread with reference plugins in real worker processes).

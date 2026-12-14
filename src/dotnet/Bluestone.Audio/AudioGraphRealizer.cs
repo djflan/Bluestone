@@ -342,7 +342,7 @@ public sealed class AudioGraphRealizer : IDisposable
             events.Remove(gone);
         }
 
-        // A source route that would close a loop is refused (ADR 0056): its events would arrive a block late.
+        // An in-process source route that would close a loop is refused (ADR 0056): its events would arrive a block late.
         var looping = new Dictionary<PluginNode, List<PluginNode>>();
         foreach (var (from, to) in builder.LoopingEventEdges())
         {
