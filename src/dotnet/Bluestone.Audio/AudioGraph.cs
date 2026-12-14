@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Bluestone.Audio.Clips;
 using Bluestone.Audio.Plugins;
+using Bluestone.Plugins.Protocol.Exchange;
 
 namespace Bluestone.Audio;
 
@@ -207,6 +208,7 @@ public sealed class AudioGraph
 
         foreach (var node in _nodes)
         {
+            node.EventCount = 0;
             StereoBuffer.Of(node.OutputStorage, stride, frames).Clear();
             if (node.InputStorage is { } input)
             {
@@ -269,7 +271,15 @@ public sealed class AudioGraph
                 }
                 else if (entry.Node is PluginNode plugin)
                 {
-                    plugin.Render(context, input, sidechain, rendered, entry.Plugin, routing?.GetValueOrDefault(plugin), entry.BindingIdentity);
+                    plugin.Render(context, input, sidechain, rendered, entry.Plugin, routing?.GetValueOrDefault(plugin), entry.BindingIdentity,
+                        new EventInputs(this, entry));
+                    entry.EventBuffer = plugin.BlockEvents;
+                    entry.EventCount = plugin.BlockEventCount;
+                }
+                else if (entry.Node is EventNode events)
+                {
+                    entry.EventBuffer = events.Output;
+                    entry.EventCount = events.RenderEvents(context, new EventInputs(this, entry));
                 }
                 else if (entry.ClipEnvelopes is { } envelopes)
                 {
@@ -366,6 +376,107 @@ public sealed class AudioGraph
         return delayed;
     }
 
+    // What a consumer's event wires bring this block, in the same block (ADR 0057): first the releases owed by wires that
+    // went or lost a release, then every source's events in wire order. When they do not all fit, new notes are shed
+    // first; a note-off or pedal-up that still does not fit makes its wire release everything it holds next.
+    private int Gather(NodeEntry entry, Span<PluginEvent> into)
+    {
+        var count = 0;
+        foreach (var wire in entry.RetiredWires)
+        {
+            count += wire.Release(into[count..]);
+        }
+
+        var inputs = entry.EventInputs;
+        var total = 0;
+        foreach (var input in inputs)
+        {
+            if (input.Wire.ReleaseOwed)
+            {
+                count += input.Wire.Release(into[count..]);
+            }
+
+            if (!input.Wire.ReleaseOwed)
+            {
+                total += _nodes[input.From].EventCount;
+            }
+        }
+
+        if (total <= into.Length - count)
+        {
+            foreach (var input in inputs)
+            {
+                if (input.Wire.ReleaseOwed)
+                {
+                    continue;
+                }
+
+                var source = _nodes[input.From];
+                for (var i = 0; i < source.EventCount; i++)
+                {
+                    input.Wire.Track(source.EventBuffer[i]);
+                    into[count++] = source.EventBuffer[i];
+                }
+            }
+
+            return count;
+        }
+
+        for (var pass = 0; pass < 2; pass++)
+        {
+            foreach (var input in inputs)
+            {
+                var wire = input.Wire;
+                var source = _nodes[input.From];
+                for (var i = 0; i < source.EventCount && !wire.ReleaseOwed; i++)
+                {
+                    ref readonly var e = ref source.EventBuffer[i];
+                    if (PluginSchedule.IsNoteOn(e) != (pass == 1))
+                    {
+                        continue;
+                    }
+
+                    if (count < into.Length)
+                    {
+                        wire.Track(e);
+                        into[count++] = e;
+                        continue;
+                    }
+
+                    wire.Drop();
+                    if (EventWire.EndsSomething(e))
+                    {
+                        wire.LatchRelease();
+                    }
+                }
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>A consumer's event wires for one block, read where the consumer renders. Allocation-free.</summary>
+    internal readonly struct EventInputs
+    {
+        private readonly AudioGraph? _graph;
+        private readonly NodeEntry? _entry;
+
+        public EventInputs(AudioGraph graph, NodeEntry entry)
+        {
+            _graph = graph;
+            _entry = entry;
+        }
+
+        public EventWireInput[] Wires => _entry?.EventInputs ?? [];
+
+        public EventWire[] Retired => _entry?.RetiredWires ?? [];
+
+        /// <summary>Writes this block's wired events into <paramref name="into"/>; returns how many.</summary>
+        public int Gather(Span<PluginEvent> into) => _graph is null || _entry is null ? 0 : _graph.Gather(_entry, into);
+    }
+
+    internal readonly record struct EventWireInput(int From, EventWire Wire);
+
     internal readonly record struct EdgeDelay(DelayLine? Line, int Frames);
 
     internal readonly record struct InputEdge(bool IsStrip, int Index, EdgeDelay Delay);
@@ -391,8 +502,14 @@ public sealed class AudioGraph
         int DelayToMaster,
         PluginNode.BlockConfiguration? Plugin,
         float? Gain,
-        AudioClipEnvelope[]? ClipEnvelopes)
+        AudioClipEnvelope[]? ClipEnvelopes,
+        EventWireInput[] EventInputs,
+        EventWire[] RetiredWires)
     {
+        // This block's output events, for the wires after the node (executor thread only).
+        public PluginEvent[] EventBuffer = [];
+        public int EventCount;
+
         public PluginNode.Retirement? ReleaseBarrier { get; set; }
 
         public object? BindingIdentity { get; set; }
@@ -424,6 +541,8 @@ public sealed class AudioGraphBuilder
     private Dictionary<int, AudioClipEnvelope[]>? _clipEnvelopes;
     private readonly List<(int From, int To, bool Sidechain)> _nodeEdges = [];
     private readonly List<(int From, int To, int DelayFrames)> _eventEdges = [];
+    private readonly List<(int From, int To, EventWire? Wire)> _eventWires = [];
+    private Dictionary<int, EventWire[]>? _retiredWires;
     private readonly List<(int Node, int Strip)> _toStrips = [];
     private readonly HashSet<int> _toMaster = [];
     private readonly List<(MixerStripState State, MixerStripSettings Settings, DescribedAutomationPoint[] GainAutomation, DescribedAutomationPoint[] PanAutomation)> _strips = [];
@@ -480,6 +599,44 @@ public sealed class AudioGraphBuilder
         if (from != to)
         {
             _eventEdges.Add((from, to, delayFrames));
+        }
+    }
+
+    /// <summary>
+    /// An event wire (ADR 0057): node <paramref name="from"/>'s output events reach node <paramref name="to"/>'s event input
+    /// in the same block, at their own frames. <paramref name="from"/> renders first and its latency is compensated at
+    /// <paramref name="to"/>. The consumer must take events (a <see cref="PluginNode"/> or an <see cref="EventNode"/>). A wire
+    /// that would close a loop across either medium is left out and carries nothing: see <see cref="LoopingEventWires"/>.
+    /// </summary>
+    public void WireEvents(int from, int to)
+    {
+        CheckNode(from);
+        CheckNode(to);
+        WireEvents(from, to, new EventWire(_nodes[from], _nodes[to]));
+    }
+
+    internal void WireEvents(int from, int to, EventWire wire)
+    {
+        CheckNode(from);
+        CheckNode(to);
+        if (from == to || _nodes[to] is not (PluginNode or EventNode))
+        {
+            throw new ArgumentException("An event wire goes from one node to another node that takes events.", nameof(to));
+        }
+
+        if (!_eventWires.Exists(w => w.From == from && w.To == to))
+        {
+            _eventWires.Add((from, to, wire));
+        }
+    }
+
+    /// <summary>Wires into <paramref name="node"/> that went: the node releases what they still hold before anything else.</summary>
+    internal void RetireWires(int node, EventWire[] wires)
+    {
+        CheckNode(node);
+        if (wires.Length > 0)
+        {
+            (_retiredWires ??= [])[node] = wires;
         }
     }
 
@@ -595,7 +752,8 @@ public sealed class AudioGraphBuilder
         var nodeCount = _nodes.Count;
         var stripCount = _strips.Count;
         var vertexCount = nodeCount + stripCount;
-        var edges = AllEdges();
+        var loopingWires = new List<(int From, int To)>();
+        var edges = AllEdges(null, loopingWires);
         var order = TopologicalOrder(vertexCount, edges);
         int StripVertex(int strip) => nodeCount + strip;
         bool IsStrip(int vertex) => vertex >= nodeCount;
@@ -670,7 +828,9 @@ public sealed class AudioGraphBuilder
                 delayToMaster[n],
                 _pluginConfigurations?.GetValueOrDefault(n),
                 _gains is not null && _gains.TryGetValue(n, out var gain) ? gain : null,
-                _clipEnvelopes?.GetValueOrDefault(n));
+                _clipEnvelopes?.GetValueOrDefault(n),
+                [.. _eventWires.Where(w => w.To == n && !loopingWires.Contains((w.From, w.To))).Select(w => new AudioGraph.EventWireInput(w.From, w.Wire!))],
+                _retiredWires?.GetValueOrDefault(n) ?? []);
         }
 
         var stripEntries = new AudioGraph.StripEntry[stripCount];
@@ -803,7 +963,19 @@ public sealed class AudioGraphBuilder
         return looping;
     }
 
-    private List<GraphEdge> AllEdges(List<(int From, int To)>? looping = null)
+    /// <summary>
+    /// The event wires (<see cref="WireEvents(int, int)"/>) that would close a loop across either medium with the graph as it
+    /// stands (for example event → instrument → audio → the source): the consumer's output already reaches the source, so
+    /// the source cannot render first. They carry nothing; the graph is built without them.
+    /// </summary>
+    public IReadOnlyList<(int From, int To)> LoopingEventWires()
+    {
+        var looping = new List<(int From, int To)>();
+        AllEdges(null, looping);
+        return looping;
+    }
+
+    private List<GraphEdge> AllEdges(List<(int From, int To)>? looping = null, List<(int From, int To)>? loopingWires = null)
     {
         var edges = new List<GraphEdge>(_nodeEdges.Count + _toStrips.Count + _stripOutputs.Count + _sends.Count);
         foreach (var (from, to, sidechain) in _nodeEdges)
@@ -843,6 +1015,18 @@ public sealed class AudioGraphBuilder
             else
             {
                 looping?.Add((from, to));
+            }
+        }
+
+        foreach (var (from, to, _) in _eventWires)
+        {
+            if (!Reach(to, edges, _nodes.Count + _strips.Count, false).Contains(from))
+            {
+                edges.Add(new GraphEdge(from, to, false, false, true));
+            }
+            else
+            {
+                loopingWires?.Add((from, to));
             }
         }
 

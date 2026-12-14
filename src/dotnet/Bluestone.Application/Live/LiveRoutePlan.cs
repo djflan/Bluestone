@@ -123,6 +123,29 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         return owner is { } start ? [.. OnePerPluginStage(project, Walk(project, default, source, start, chain.IndexOf(device.Id) + 1, devices, endpoints), problems)] : [];
     }
 
+    /// <summary>
+    /// Every way a run-time source's events are heard, as <see cref="FindFrom"/> finds them, but without leaving out ways
+    /// that share a plugin effect: the engine's graph runs each effect once for all of them (ADR 0057).
+    /// </summary>
+    internal static ImmutableArray<LiveRoutePlan> FindAllFrom(Project project, DeviceId source, DeviceCatalog devices, Func<ExternalInstrumentId, string?, EndpointDescriptor?> endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(devices);
+        ArgumentNullException.ThrowIfNull(endpoints);
+        if (project.FindDevice(source) is not var (chain, device) || !IsRunTimeSource(device, devices))
+        {
+            return [];
+        }
+
+        SignalNode? owner = chain.Owner.Kind switch
+        {
+            ChainOwnerKind.Track => SignalNode.Track(chain.Owner.Track),
+            ChainOwnerKind.Rack => SignalNode.Rack(chain.Id),
+            _ => null,
+        };
+        return owner is { } start ? [.. Walk(project, default, source, start, chain.IndexOf(device.Id) + 1, devices, endpoints)] : [];
+    }
+
     /// <summary>Whether a device is a run-time event source (ADR 0056): not bypassed, and it makes audio and events.</summary>
     public static bool IsRunTimeSource(DeviceInstance device, DeviceCatalog devices)
     {

@@ -17,7 +17,7 @@ namespace Bluestone.Audio.Plugins;
 /// </summary>
 public sealed class PluginNode : AudioNode
 {
-    internal sealed record BlockConfiguration(PluginSchedule Schedule, PluginNode[] LoopingSources, int EventDelayBlocks, int Latency, Action? Activate);
+    internal sealed record BlockConfiguration(PluginSchedule Schedule, PluginNode[] LoopingSources, int Latency, Action? Activate);
     internal sealed record Routing(LiveSourceSet Tracker, LiveSourceSet.Selection Sources, PluginEventOutput.Selection Listeners);
 
     private BlockConfiguration? _renderedConfiguration;
@@ -46,6 +46,8 @@ public sealed class PluginNode : AudioNode
     private PluginNode[] _loopingSources = [];
     private ILiveEventSource? _liveActive;
     private LiveSourceSet? _renderedTracker;
+    private AudioGraph.EventWireInput[] _renderedWires = [];
+    private EventWire[] _renderedRetiredWires = [];
     private readonly bool[] _scheduledPedals = new bool[16];
     private int _nextEvent;
     private int _nextParameter;
@@ -111,10 +113,15 @@ public sealed class PluginNode : AudioNode
     }
 
     /// <summary>
-    /// Where the plugin's output events go, block by block (ADR 0056). When the plugin does not deliver a block it puts out
-    /// nothing but releases for the notes it had put out and not ended.
+    /// Where the plugin's output events go, block by block (ADR 0056), to listeners outside the graph. When the plugin does
+    /// not deliver a block it puts out nothing but releases for the notes it had put out and not ended.
     /// </summary>
     public PluginEventOutput EventOutput { get; }
+
+    // The events the last rendered block put out, for the graph's event wires (executor thread).
+    internal PluginEvent[] BlockEvents { get; private set; } = [];
+
+    internal int BlockEventCount { get; private set; }
 
     /// <summary>
     /// Sources whose events must not reach this instrument: their route would close a loop in the graph (its audio reaches
@@ -160,7 +167,7 @@ public sealed class PluginNode : AudioNode
     internal bool HasRendered(BlockConfiguration configuration) => ReferenceEquals(Volatile.Read(ref _renderedConfiguration), configuration);
 
     internal void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer sidechain, StereoBuffer output, BlockConfiguration? configuration,
-        Routing? routing = null, object? binding = null)
+        Routing? routing = null, object? binding = null, in AudioGraph.EventInputs wired = default)
     {
         if (_instance is AttachedPluginInstance attached)
         {
@@ -208,6 +215,11 @@ public sealed class PluginNode : AudioNode
 
         _renderedTracker = routing?.Tracker;
         count = routing is null ? CollectLive(context, count) : count + routing.Tracker.Render(routing.Sources, context, _events.AsSpan(count));
+
+        // What the event wires into the node bring (ADR 0057), in this block at their own frames.
+        _renderedWires = wired.Wires;
+        _renderedRetiredWires = wired.Retired;
+        count += wired.Gather(_events.AsSpan(count));
         var end = context.EndFrame;
         _expectedFrame = context.Playing ? end : context.SongFrame;
         var inputChannels = _instance.InputChannels;
@@ -254,7 +266,7 @@ public sealed class PluginNode : AudioNode
             Interlocked.Increment(ref _failedBlocks);
         }
 
-        PublishEvents(context, delivered, outcome.OutputEventCount, configuration?.EventDelayBlocks ?? EventOutput.DelayBlocks, outputListeners, listeners);
+        PublishEvents(context, delivered, outcome.OutputEventCount, outputListeners, listeners);
 
         if (outputChannels >= 2)
         {
@@ -268,9 +280,17 @@ public sealed class PluginNode : AudioNode
         }
     }
 
-    internal sealed class Retirement(PluginNode destination, int frames, Retirement? prerequisite)
+    /// <summary>
+    /// Releases what a node that left the graph still sounds in its instance, one release block at a time on the
+    /// executor, never waiting for the worker. A worker that does not complete the releases within
+    /// <paramref name="maxPendingBlocks"/> blocks (stalled, though its control channel may still answer) fails the job:
+    /// the exchange is marked faulted, so no successor plays on an instance that may still hold the notes, and the
+    /// failure is reported (#225). Bluestone cannot promise a physical release from a plugin that does not process.
+    /// </summary>
+    internal sealed class Retirement(PluginNode destination, int frames, Retirement? prerequisite, int maxPendingBlocks = int.MaxValue)
     {
         private PluginNode? _node = destination;
+        private int _pendingBlocks;
         private Retirement? _prerequisite = prerequisite;
         private int _source;
         private int _count;
@@ -315,6 +335,17 @@ public sealed class PluginNode : AudioNode
 
                 if (node._renderedTracker is null && _count < node._events.Length)
                 {
+                    // What the node's event wires still hold there (ADR 0057).
+                    foreach (var wire in node._renderedRetiredWires)
+                    {
+                        _count += wire.Release(node._events.AsSpan(_count));
+                    }
+
+                    foreach (var wired in node._renderedWires)
+                    {
+                        _count += wired.Wire.Release(node._events.AsSpan(_count));
+                    }
+
                     for (var channel = 0; channel < node._scheduledPedals.Length && _count < node._events.Length; channel++)
                     {
                         if (node._scheduledPedals[channel])
@@ -338,10 +369,24 @@ public sealed class PluginNode : AudioNode
                     new TransportState(Math.Max(0, node._expectedFrame), 120, false), ref _submitted);
                 if (status == AttachedPluginInstance.ReleaseStatus.Pending)
                 {
-                    return;
+                    if (++_pendingBlocks < maxPendingBlocks)
+                    {
+                        return;
+                    }
+
+                    instance.AbandonRelease();
+                    status = AttachedPluginInstance.ReleaseStatus.Unavailable;
+                    _last = true;
                 }
 
-                Failed |= status == AttachedPluginInstance.ReleaseStatus.Unavailable;
+                _pendingBlocks = 0;
+
+                if (status == AttachedPluginInstance.ReleaseStatus.Unavailable)
+                {
+                    Failed = true;
+                    _last = true;
+                }
+
                 _count = 0;
             }
 
@@ -525,7 +570,7 @@ public sealed class PluginNode : AudioNode
     // A block the plugin did not deliver puts out, at its start, sustain pedals up and a release for every note the plugin
     // put out and has not ended. Those releases are owed until they go out: what does not fit in one block goes out ahead
     // of the next block's events, delivered or not, so nothing stays sounding when the plugin recovers.
-    private void PublishEvents(in AudioRenderContext context, bool delivered, int outputCount, int delayBlocks,
+    private void PublishEvents(in AudioRenderContext context, bool delivered, int outputCount,
         PluginEventOutput.Selection? listeners, PluginEventOutput.Selection currentListeners)
     {
         if (!delivered)
@@ -536,19 +581,27 @@ public sealed class PluginNode : AudioNode
         var released = _owedCount > 0 ? ReleaseOwed(_published.AsSpan(0, _outputEvents.Length)) : 0;
         if (!delivered)
         {
-            EventOutput.Publish(context, _published.AsSpan(0, released), delayBlocks, listeners, currentListeners);
+            Publish(context, _published, released, listeners, currentListeners);
             return;
         }
 
         var emitted = Emit(outputCount);
         if (released == 0)
         {
-            EventOutput.Publish(context, _outputEvents.AsSpan(0, emitted), delayBlocks, listeners, currentListeners);
+            Publish(context, _outputEvents, emitted, listeners, currentListeners);
             return;
         }
 
         _outputEvents.AsSpan(0, emitted).CopyTo(_published.AsSpan(released));
-        EventOutput.Publish(context, _published.AsSpan(0, released + emitted), delayBlocks, listeners, currentListeners);
+        Publish(context, _published, released + emitted, listeners, currentListeners);
+    }
+
+    private void Publish(in AudioRenderContext context, PluginEvent[] events, int count, PluginEventOutput.Selection? listeners,
+        PluginEventOutput.Selection currentListeners)
+    {
+        BlockEvents = events;
+        BlockEventCount = count;
+        EventOutput.Publish(context, events.AsSpan(0, count), listeners, currentListeners);
     }
 
     // Moves what the plugin sounds into what is owed a release.
