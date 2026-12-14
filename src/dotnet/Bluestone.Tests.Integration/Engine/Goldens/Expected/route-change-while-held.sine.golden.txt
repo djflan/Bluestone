@@ -1,0 +1,24 @@
+# bluestone-golden v1
+scenario: route-change-while-held
+class: exact
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Lead (live) -> [Transpose, sine] -> Master; Ext (live) -> [Transpose] -> Synth; both Transposes 0 then +7
+[between] hold E4 on Lead and Ext
+post Lead 904064
+post Ext 904064
+out Synth #0 now 904064
+[render 1 frames=4096 latency=256]
+audio master sha256=251B20CB6A3CBDC5563162B2A46600F0 first=257 peaks=0*1 0.1969*1 0.1968*4 0.1969*2 0.1968*4 0.1969*2 0.1968*2
+[between] set both Transposes to +7 (the routes change)
+out Synth #1 now 804040
+[between] release E4 on both, and play C4 on Ext
+post Lead 804040
+post Ext 804040
+post Ext 903C64
+post Ext 803C40
+out Synth #2 now 904364
+out Synth #3 now 804340
+[render 2 frames=4096 latency=256]
+audio master sha256=44ABB284B1FD7B4B10E2D599354534BB first=0 peaks=0.1968*1 0.1840*1 0*1 0.1968*1 0.1969*1 0.1968*1 0.1969*1 0.1610*1 0*8
+hanging Synth: none
+tail master: silent

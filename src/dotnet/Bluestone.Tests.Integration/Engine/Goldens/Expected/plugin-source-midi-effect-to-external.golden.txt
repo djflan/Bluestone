@@ -1,0 +1,13 @@
+# bluestone-golden v1
+scenario: plugin-source-midi-effect-to-external
+class: reference
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Lead (live) -> [Test Echo] -> Master; Echo's events -> Harmony [Reference Transpose +5] -> Synth
+[render 1 frames=8192 latency=256]
+audio master sha256=9498BA0DD61DC3AF2273511091D58E88 first=1281 peaks=0*5 0.2500*4 0.4447*1 0.4391*1 0.4327*1 0.4468*1 0.3478*1 0.4428*1 0.1969*1 0.1968*1 0*15
+out Synth #0 now 90567F
+out Synth #1 now 905964
+out Synth #2 now 805640
+out Synth #3 now 805940
+hanging Synth: none
+tail master: silent

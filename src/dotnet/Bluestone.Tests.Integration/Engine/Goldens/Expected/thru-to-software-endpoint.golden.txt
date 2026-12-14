@@ -1,0 +1,24 @@
+# bluestone-golden v1
+scenario: thru-to-software-endpoint
+class: exact
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: live input on the thru track Thru -> [Transpose +12] -> Synth (loopback port)
+[between] make Thru the thru track
+[between] play
+post Thru 903C64
+post Thru 90405A
+post Thru B0407F
+post Thru E00048
+post Thru 803C40
+post Thru 804000
+post Thru B04000
+post Thru C105
+out Synth #0 now 904864
+out Synth #1 now 904C5A
+out Synth #2 now B0407F
+out Synth #3 now E00048
+out Synth #4 now 804840
+out Synth #5 now 804C00
+out Synth #6 now B04000
+out Synth #7 now C105
+hanging Synth: none

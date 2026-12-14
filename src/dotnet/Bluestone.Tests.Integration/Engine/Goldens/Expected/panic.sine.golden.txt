@@ -1,0 +1,65 @@
+# bluestone-golden v1
+scenario: panic
+class: exact
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Lead (live) -> [sine] -> Master; Ext (live) -> Synth; keys held, then Panic
+[between] hold A4 on Lead and C4 on Ext
+post Lead 904564
+post Ext 903C64
+out Synth #0 now 903C64
+[render 1 frames=4096 latency=256]
+audio master sha256=11BA1E020756D49E19DD57AA44A8A40B first=257 peaks=0*1 0.1968*1 0.1969*1 0.1968*1 0.1969*1 0.1968*1 0.1969*1 0.1968*2 0.1969*1 0.1968*1 0.1969*1 0.1968*1 0.1969*1 0.1968*2
+[between] panic
+out Synth #1 now B04000
+out Synth #2 now B07B00
+out Synth #3 now B07800
+out Synth #4 now B14000
+out Synth #5 now B17B00
+out Synth #6 now B17800
+out Synth #7 now B24000
+out Synth #8 now B27B00
+out Synth #9 now B27800
+out Synth #10 now B34000
+out Synth #11 now B37B00
+out Synth #12 now B37800
+out Synth #13 now B44000
+out Synth #14 now B47B00
+out Synth #15 now B47800
+out Synth #16 now B54000
+out Synth #17 now B57B00
+out Synth #18 now B57800
+out Synth #19 now B64000
+out Synth #20 now B67B00
+out Synth #21 now B67800
+out Synth #22 now B74000
+out Synth #23 now B77B00
+out Synth #24 now B77800
+out Synth #25 now B84000
+out Synth #26 now B87B00
+out Synth #27 now B87800
+out Synth #28 now B94000
+out Synth #29 now B97B00
+out Synth #30 now B97800
+out Synth #31 now BA4000
+out Synth #32 now BA7B00
+out Synth #33 now BA7800
+out Synth #34 now BB4000
+out Synth #35 now BB7B00
+out Synth #36 now BB7800
+out Synth #37 now BC4000
+out Synth #38 now BC7B00
+out Synth #39 now BC7800
+out Synth #40 now BD4000
+out Synth #41 now BD7B00
+out Synth #42 now BD7800
+out Synth #43 now BE4000
+out Synth #44 now BE7B00
+out Synth #45 now BE7800
+out Synth #46 now BF4000
+out Synth #47 now BF7B00
+out Synth #48 now BF7800
+out Synth #49 now 803C40
+[render 2 frames=4096 latency=256]
+audio master sha256=CE9F4DD223DE8384C1F5C54CD01AA708 first=0 peaks=0.1969*1 0.1803*1 0*14
+hanging Synth: none
+tail master: silent

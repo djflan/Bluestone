@@ -1,0 +1,19 @@
+# bluestone-golden v1
+scenario: live-builtins-to-instrument
+class: exact
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Lead (live) -> [Transpose +7, Arpeggiator 1/32 up, probe] -> Master; not monitored, then monitored
+[render 1 frames=8192 latency=256]
+in probe0 f=1024 904364
+in probe0 f=1792 B00140
+in probe0 f=2523 804340
+in probe0 f=4023 90475A
+in probe0 f=5523 804740
+[between] monitor Lead (its instrument at depth 1)
+[render 2 frames=8192 latency=0]
+in probe0 f=1024 904364
+in probe0 f=1792 B00140
+in probe0 f=2524 804340
+in probe0 f=4024 90475A
+in probe0 f=5524 804740
+hanging probe0: none
