@@ -17,7 +17,8 @@ namespace Bluestone.Audio.Plugins;
 /// </summary>
 public sealed class PluginNode : AudioNode
 {
-    internal sealed record BlockConfiguration(PluginSchedule Schedule, PluginNode[] LoopingSources, int Latency, Action? Activate);
+    // CanDrive: whether this graph may drive the instance yet (its exchange can still be another owner's, ADR 0057).
+    internal sealed record BlockConfiguration(PluginSchedule Schedule, PluginNode[] LoopingSources, int Latency, Action? Activate, Func<bool>? CanDrive = null);
     internal sealed record Routing(LiveSourceSet Tracker, LiveSourceSet.Selection Sources, PluginEventOutput.Selection Listeners);
 
     private BlockConfiguration? _renderedConfiguration;
@@ -123,6 +124,9 @@ public sealed class PluginNode : AudioNode
 
     internal int BlockEventCount { get; private set; }
 
+    // Events the last rendered block gave the plugin (probes and tests).
+    internal int BlockInputEventCount { get; private set; }
+
     /// <summary>
     /// Sources whose events must not reach this instrument: their route would close a loop in the graph (its audio reaches
     /// them), so they cannot render first (ADR 0056). Set by the graph's realizer before the graph plays; any thread.
@@ -169,6 +173,14 @@ public sealed class PluginNode : AudioNode
     internal void Render(in AudioRenderContext context, StereoBuffer input, StereoBuffer sidechain, StereoBuffer output, BlockConfiguration? configuration,
         Routing? routing = null, object? binding = null, in AudioGraph.EventInputs wired = default)
     {
+        if (configuration?.CanDrive is { } canDrive && !canDrive())
+        {
+            // The exchange's previous owner (a live route) has not let go of it yet: silence, nothing taken or put out.
+            BlockEventCount = 0;
+            output.Clear();
+            return;
+        }
+
         if (_instance is AttachedPluginInstance attached)
         {
             attached.BeginBinding(binding ?? this);
@@ -181,7 +193,11 @@ public sealed class PluginNode : AudioNode
         }
 
         var frames = context.Frames;
-        var count = 0;
+
+        // What the event wires into the node owe goes first (ADR 0057), so an old release cannot end a new start.
+        _renderedWires = wired.Wires;
+        _renderedRetiredWires = wired.Retired;
+        var count = wired.GatherReleases(_events);
         var schedule = configuration?.Schedule ?? Volatile.Read(ref _schedule);
         if (context.Jumped || context.SongFrame != _expectedFrame)
         {
@@ -217,9 +233,7 @@ public sealed class PluginNode : AudioNode
         count = routing is null ? CollectLive(context, count) : count + routing.Tracker.Render(routing.Sources, context, _events.AsSpan(count));
 
         // What the event wires into the node bring (ADR 0057), in this block at their own frames.
-        _renderedWires = wired.Wires;
-        _renderedRetiredWires = wired.Retired;
-        count += wired.Gather(_events.AsSpan(count));
+        count += wired.GatherEvents(_events.AsSpan(count));
         var end = context.EndFrame;
         _expectedFrame = context.Playing ? end : context.SongFrame;
         var inputChannels = _instance.InputChannels;
@@ -234,6 +248,7 @@ public sealed class PluginNode : AudioNode
             Deinterleave(sidechain, sidechainAudio, sidechainChannels, frames);
         }
 
+        BlockInputEventCount = count;
         var listeners = routing?.Listeners ?? EventOutput.CurrentSelection;
         var outputListeners = listeners;
         BlockOutcome outcome;
@@ -282,15 +297,16 @@ public sealed class PluginNode : AudioNode
 
     /// <summary>
     /// Releases what a node that left the graph still sounds in its instance, one release block at a time on the
-    /// executor, never waiting for the worker. A worker that does not complete the releases within
-    /// <paramref name="maxPendingBlocks"/> blocks (stalled, though its control channel may still answer) fails the job:
+    /// executor, never waiting for the worker. A worker that leaves a release block pending for
+    /// <paramref name="timeoutTicks"/> (<see cref="System.Diagnostics.Stopwatch"/> ticks of wall-clock time, however often
+    /// the job is advanced; stalled, though its control channel may still answer) fails the job:
     /// the exchange is marked faulted, so no successor plays on an instance that may still hold the notes, and the
     /// failure is reported (#225). Bluestone cannot promise a physical release from a plugin that does not process.
     /// </summary>
-    internal sealed class Retirement(PluginNode destination, int frames, Retirement? prerequisite, int maxPendingBlocks = int.MaxValue)
+    internal sealed class Retirement(PluginNode destination, int frames, Retirement? prerequisite, long timeoutTicks = long.MaxValue)
     {
         private PluginNode? _node = destination;
-        private int _pendingBlocks;
+        private long _pendingSince;
         private Retirement? _prerequisite = prerequisite;
         private int _source;
         private int _count;
@@ -369,17 +385,22 @@ public sealed class PluginNode : AudioNode
                     new TransportState(Math.Max(0, node._expectedFrame), 120, false), ref _submitted);
                 if (status == AttachedPluginInstance.ReleaseStatus.Pending)
                 {
-                    if (++_pendingBlocks < maxPendingBlocks)
+                    var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (_pendingSince == 0)
+                    {
+                        _pendingSince = now;
+                    }
+
+                    if (now - _pendingSince < timeoutTicks)
                     {
                         return;
                     }
 
                     instance.AbandonRelease();
                     status = AttachedPluginInstance.ReleaseStatus.Unavailable;
-                    _last = true;
                 }
 
-                _pendingBlocks = 0;
+                _pendingSince = 0;
 
                 if (status == AttachedPluginInstance.ReleaseStatus.Unavailable)
                 {

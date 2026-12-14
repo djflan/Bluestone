@@ -283,7 +283,11 @@ public sealed class PluginLeaseTests
             Assert.Equal(new byte[] { 0xB0, 120, 0 }, outputs[3]);
             Assert.Equal(new byte[] { 0x90, 61, 100 }, outputs[^1]);
             var link = new DescribedPluginLink(shape, 1, TimeSpan.Zero, false, 0, new PluginDataPlane(first, 1, shape));
-            Assert.Throws<InvalidOperationException>(() => registry.Acquire(one.Device, default, "Graph", link, []));
+            // The graph may queue for the effect (ADR 0057 P2b-1) but not drive it while the retiring route holds it.
+            using (var queued = registry.Acquire(one.Device, default, "Graph", link, []))
+            {
+                Assert.False(queued.CanActivate);
+            }
         }
         finally
         {
@@ -1493,7 +1497,11 @@ public sealed class PluginLeaseTests
         midi.ReclaimRoutes();
         Assert.DoesNotContain(samples, s => s.Phase == LeasePhase.RouteReclaim);
         Assert.DoesNotContain(samples, s => s.Phase is LeasePhase.GraphReclaim or LeasePhase.MappedDetach);
-        Assert.Throws<InvalidOperationException>(() => registry.Acquire(device, new PluginRegistry.Driver(2, null), "Conflicting", Link(firstPath), []));
+        // A route may queue for the old graph's exchange but not drive it before the graph lets go of it.
+        using (var queued = registry.Acquire(device, new PluginRegistry.Driver(2, null), "Conflicting", Link(firstPath), []))
+        {
+            Assert.False(queued.CanActivate);
+        }
 
         if (workerDied)
         {

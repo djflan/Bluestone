@@ -125,7 +125,7 @@ public sealed class AudioGraphRealizer : IDisposable
     public AudioGraphRealization Realize(AudioGraphDescription description) => Realize(description, null);
 
     /// <summary>Prepares a graph without writing settings into retained render nodes.</summary>
-    public PreparedGraph PrepareGraph(AudioGraphDescription description, Func<DescribedNode, (int Latency, Action? Activate)>? configure = null)
+    public PreparedGraph PrepareGraph(AudioGraphDescription description, Func<DescribedNode, (int Latency, Action? Activate, Func<bool>? CanDrive)>? configure = null)
     {
         var basis = _plugins;
         var prepared = new Preparation(new(basis), new(_schedules), new(_gains), new(_clips), new(_strips), _compensation.Fork(), configure)
@@ -188,7 +188,7 @@ public sealed class AudioGraphRealizer : IDisposable
         Dictionary<Guid, ClipEntry> Clips,
         ConcurrentDictionary<Guid, MixerStripState> Strips,
         LatencyCompensation Compensation,
-        Func<DescribedNode, (int Latency, Action? Activate)>? Configure)
+        Func<DescribedNode, (int Latency, Action? Activate, Func<bool>? CanDrive)>? Configure)
     {
         public List<ClipPlayerNode> Opened { get; } = [];
         public List<ClipPlayerNode> Retired { get; } = [];
@@ -374,13 +374,14 @@ public sealed class AudioGraphRealizer : IDisposable
                 if (nodes[i] is PluginNode plugin)
                 {
                     var describedNode = description.Nodes[i];
-                    var (frames, activate) = preparation.Configure?.Invoke(describedNode) ?? (plugin.LatencyFrames, null);
+                    var (frames, activate, canDrive) = preparation.Configure?.Invoke(describedNode) ?? (plugin.LatencyFrames, null, null);
                     latency[describedNode.Key] = frames;
                     builder.ConfigurePlugin(indices[i], new PluginNode.BlockConfiguration(
                         preparation.Schedules[describedNode.Key],
                         looping.TryGetValue(plugin, out var sources) ? [.. sources] : [],
                         frames,
-                        activate));
+                        activate,
+                        canDrive));
                 }
             }
         }

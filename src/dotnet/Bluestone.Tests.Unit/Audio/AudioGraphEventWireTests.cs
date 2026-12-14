@@ -162,6 +162,38 @@ public sealed class AudioGraphEventWireTests : IDisposable
     }
 
     [Fact]
+    public void AWireRetiredWhileAnOlderGraphStillRenders_IsReleasedEvenAfterAnotherPublication()
+    {
+        // The old graph delivers a note on the wire after two newer graphs without it were prepared.
+        var source = new Probe("Source") { Emit = block => block == 1 ? [PluginEvent.NoteOn(2, 0, 60, 100)] : [] };
+        var instrument = new Probe("Instrument");
+        var realizer = new AudioGraphRealizer(Rate, Block, d => d.Key == SourceKey ? source : instrument);
+        AudioGraphDescription Graph(bool wired)
+        {
+            var description = new AudioGraphDescriptionBuilder();
+            var s = description.AddNode(Plugin(SourceKey, "Source"));
+            var i = description.AddNode(Plugin(InstrumentKey, "Instrument"));
+            description.ConnectToMaster(i);
+            if (wired)
+            {
+                description.WireEvents(s, i);
+            }
+
+            return description.Build(0, [SourceKey, InstrumentKey]);
+        }
+
+        var old = realizer.Realize(Graph(wired: true)).Graph;
+        Render(old, 0);
+        realizer.Realize(Graph(wired: false));
+        var latest = realizer.Realize(Graph(wired: false)).Graph;
+        Render(old, Block);
+        Render(latest, 2 * Block);
+
+        Assert.Equal([PluginEvent.NoteOn(2, 0, 60, 100)], instrument.Inputs[1]);
+        Assert.Equal([PluginEvent.NoteOff(0, 0, 60)], instrument.Inputs[2]);
+    }
+
+    [Fact]
     public void WhenTheInstrumentsInputIsFull_NewNotesAreShedFirst_AndALostReleaseReleasesEverythingTheWireHolds()
     {
         // The instrument takes 4 events a block.
@@ -189,8 +221,8 @@ public sealed class AudioGraphEventWireTests : IDisposable
             Render(graph, block * Block);
         }
 
-        // Block 1: the release first, then new notes while they fit; the last is shed.
-        Assert.Equal([PluginEvent.NoteOff(4, 0, 60, 0), PluginEvent.NoteOn(1, 0, 62, 100), PluginEvent.NoteOn(2, 0, 63, 100), PluginEvent.NoteOn(3, 0, 64, 100)], instrument.Inputs[1]);
+        // Block 1: a new note is shed so the release keeps its place, and what is delivered stays in order.
+        Assert.Equal([PluginEvent.NoteOn(1, 0, 62, 100), PluginEvent.NoteOn(2, 0, 63, 100), PluginEvent.NoteOn(3, 0, 64, 100), PluginEvent.NoteOff(4, 0, 60, 0)], instrument.Inputs[1]);
         // Block 2: five releases do not fit four places (65 never started there); the lost one is released next block.
         Assert.Equal([PluginEvent.NoteOff(1, 0, 65, 0), PluginEvent.NoteOff(1, 0, 61, 0), PluginEvent.NoteOff(1, 0, 62, 0), PluginEvent.NoteOff(1, 0, 63, 0)], instrument.Inputs[2]);
         Assert.Equal([PluginEvent.NoteOff(0, 0, 64)], instrument.Inputs[3]);

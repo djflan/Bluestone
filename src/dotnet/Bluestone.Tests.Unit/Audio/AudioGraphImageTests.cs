@@ -155,6 +155,16 @@ public sealed class AudioGraphImageTests : IDisposable
         }
 
         Assert.Throws<ArgumentException>(() => builder.WireEvents(instrument, instrument));
+
+        // A payload the engine could not run is refused when read, never thrown while realizing.
+        Assert.Throws<ArgumentException>(() => builder.AddNode(new DescribedNode(DescribedNodeKind.EventDevice, Guid.NewGuid(), "Fine")
+        {
+            Events = new DescribedEventDevice("bluestone.transpose", 0, short.MaxValue + 1),
+        }));
+        Assert.Throws<ArgumentException>(() => builder.AddNode(new DescribedNode(DescribedNodeKind.EventDevice, Guid.NewGuid(), "Nothing")
+        {
+            Events = new DescribedEventDevice(string.Empty, 0, 960),
+        }));
     }
 
     [Fact]

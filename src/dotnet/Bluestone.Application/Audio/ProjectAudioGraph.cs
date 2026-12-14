@@ -795,7 +795,7 @@ public sealed class ProjectAudioGraph : IDisposable
 
         // Whether a run-time source's output is played by a plugin instrument (ADR 0056): only then is it run at depth 1.
         private bool FeedsAnInstrument(DeviceId device) =>
-            LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null).Any(p => p.Target == LiveTargetKind.Software && p.Instrument is { } i && owner._instances(i) is not null);
+            (owner._eventWires ? LiveRoutePlan.FindAllFrom(project, device, devices, (_, _) => null) : LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null)).Any(p => p.Target == LiveTargetKind.Software && p.Instrument is { } i && owner._instances(i) is not null);
 
         private DescribedNode? NodeOf(DeviceInstance device, bool sameBlock = false)
         {

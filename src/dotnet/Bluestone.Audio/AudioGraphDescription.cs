@@ -223,7 +223,8 @@ public sealed class AudioGraphDescriptionBuilder
         ArgumentNullException.ThrowIfNull(node);
         if ((node.Kind == DescribedNodeKind.EventDevice) != (node.Events is not null)
             || (node.Events is { Map.IsDefaultOrEmpty: false } events && (events.Map.Length != 16 || events.Map.Any(c => c is < -1 or > 15)))
-            || node.Events is { Ppqn: <= 0 })
+            || node.Events is { Ppqn: <= 0 or > short.MaxValue }
+            || (node.Events is { } device && (device.Definition.Length > 0 ? 1 : 0) + (device.Handles != 0 ? 1 : 0) + (device.Map.IsDefaultOrEmpty ? 0 : 1) != 1))
         {
             throw new ArgumentException("An event device node has a valid processing description, and only it does.", nameof(node));
         }
