@@ -4,7 +4,8 @@
   amended 2026-11-24 (one compacting collection before Ready, with the move to .NET 11);
   audio-metronome protocol amendment implemented 2026-11-27; amended by [0056](0056-plugin-event-output.md)
   (graph image version 7); amended by [0057](0057-single-engine-graph.md) phase P1a (engine protocol 16);
-  P1b forwarded-output close-ack implemented 2026-12-13 (engine protocol 17)
+  P1b forwarded-output close-ack implemented 2026-12-13 (engine protocol 17); amended by
+  [0058](0058-audio-input-clocking-and-drift.md) (input streams open and reopen with the output)
 - Date: 2026-11-03
 
 > **Accepted migration decision (2026-12-06; implementation phased):** [ADR 0057](0057-single-engine-graph.md) defines the successor to the

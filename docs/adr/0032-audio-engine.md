@@ -2,7 +2,8 @@
 
 - Status: Accepted; amended by 0035 (latency), 0043 (an engine process), 0046 (Windows ASIO
   host), and 0049 (audio thread priority, Automatic rate and block); mixer-strip ownership,
-  routing, Master processing, and send semantics amended by ADR 0050
+  routing, Master processing, and send semantics amended by ADR 0050; audio-input clocking, drift, and
+  input device loss amended by [0058](0058-audio-input-clocking-and-drift.md)
 - Date: 2026-10-11
 
 > [!NOTE]

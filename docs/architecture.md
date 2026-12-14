@@ -497,7 +497,9 @@ renders the graph in fixed 256-frame blocks; in the default buffered mode a .NET
 a ring that the Rust device callback only copies from. The MIDI playback engine is the one transport the
 audio engine follows (`IAudioTimeline`), so audio and external MIDI stay in time. `AudioPlayback` opens
 the device, falls back to the default output when the chosen one disappears, and waits for a device when
-none can open.
+none can open. Audio input is not implemented yet; [ADR 0058](adr/0058-audio-input-clocking-and-drift.md)
+decides its design for Slice 2: a separate stream on the same clock as the output, the output device owns the
+block, input reaches it at a fixed delay per epoch, and capture pauses while the output is on a fallback device.
 
 With the engine process (the default on macOS, `BLUESTONE_ENGINE=1` elsewhere, ADR 0044) the device, the render, clip streaming, and the
 plugin data plane run in `Bluestone.Engine` (`AudioHost`), rendering in the device callback by default.
@@ -774,6 +776,9 @@ Deliberate for now, each with a known cost:
 - **Live input ignores device automation** of built-in devices: they run live at their stored values.
 - **Live input does not bring in a receiver's source**: a Note Source passes or stops the track's own live notes
   only (ADR 0037).
+- **Audio input will need one clock domain** (ADR 0058, Slice 2): input and output on one interface, or a
+  combined device on macOS. Two independent interfaces work only as a macOS combined device, and Bluestone does
+  not resample between clocks. On WASAPI, audio input needs the Automatic rate.
 
 ### Not verified on hardware
 
@@ -883,6 +888,7 @@ Not built. The product roadmap decides priority; this list records architectural
 | Bluestone alone, with plugins, with hardware, or any mix is a complete studio with the same timing guarantees | ADR 0042 |
 | Track-owned strips, routable Effect tracks, Master processing, and format 6 | ADR 0050 |
 | Settings overlays the visible workspace in a right-anchored, non-dockable popover | ADR 0051 |
+| Audio input: separate streams on one clock; the output device owns the block; no resampling; built-in macOS combined device | ADR 0058 |
 
 ## Native technology
 
