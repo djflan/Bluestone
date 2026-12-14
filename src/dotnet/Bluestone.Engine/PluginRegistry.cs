@@ -256,7 +256,10 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
 
     private Lease CreateLease(Entry entry, DescribedPluginLink link, Driver driver)
     {
-        var lease = new Lease(this, entry, link, routeOwner: true, graph: driver.Route is null);
+        // A graph lease shares the turn of the graph lease directly ahead of it; any other lease takes a turn of its own.
+        var graph = driver.Route is null;
+        var turn = graph && entry.RouteHandoffs.Last?.Value is { IsGraph: true } ahead ? ahead.Turn : new object();
+        var lease = new Lease(this, entry, link, routeOwner: true, graph: graph, turn: turn);
         lease.RouteNode = entry.RouteHandoffs.AddLast(lease);
         if (entry.RouteOwner is null)
         {
@@ -305,23 +308,28 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
 
         internal LinkedListNode<Lease>? RouteNode { get; set; }
 
-        public Lease(PluginRegistry registry, Entry entry, DescribedPluginLink link, bool routeOwner = false, bool graph = false)
+        public Lease(PluginRegistry registry, Entry entry, DescribedPluginLink link, bool routeOwner = false, bool graph = false, object? turn = null)
         {
             _registry = registry;
             _entry = entry;
             _link = link;
             _routeOwner = routeOwner;
             _graph = graph;
+            Turn = turn ?? this;
         }
+
+        internal bool IsGraph => _graph;
+
+        // Leases with one turn are contiguous in the queue, so a turn, once reached, lasts until its last lease goes.
+        internal object Turn { get; }
 
         public AttachedPluginInstance Instance => _entry.Instance!;
 
         /// <summary>
-        /// Whether this lease may drive the exchange now: it is first in the queue, or it is the graph's and the graph's
-        /// turn has come. A lease that never drives (one the graph only keeps) is not queued. Any thread; allocation-free.
+        /// Whether this lease may drive the exchange now: its turn has come (the first lease in the queue has its turn). A
+        /// lease that never drives (one the graph only keeps) is not queued. Any thread; allocation-free.
         /// </summary>
-        public bool CanActivate => !_routeOwner || Volatile.Read(ref _entry.RouteOwner) is var owner
-            && (ReferenceEquals(owner, this) || (_graph && owner is { _graph: true }));
+        public bool CanActivate => !_routeOwner || ReferenceEquals(Volatile.Read(ref _entry.RouteOwner)?.Turn, Turn);
 
         public int PreparedLatency
         {

@@ -607,8 +607,13 @@ are the three P2e landings listed above.
 - **P2b-1 event wires (#212).** Each wire's consumer keeps a per-wire ledger of the notes and
   pedals it delivered. When the wire goes (removed, rebound to another node object, or refused
   for closing a loop) the consumer releases them first; a release that does not fit latches a
-  release of everything the wire holds, and new note-ons are shed before releases. Wires are
-  identified by their two node objects, not by route handles.
+  release of everything the wire holds, and new note-ons are shed before releases without
+  reordering what is delivered. This covers input-capacity overflow only: a release carried by a
+  block the consumer's worker withdraws is lost like any other input of that block until
+  [#236](https://github.com/djflan/Bluestone/issues/236) (an M1 gate). Wires are identified by
+  their two node objects, not by route handles. A plugin MIDI effect can pass between a track's
+  live route and the graph until P2b-2: registry leases queue for its exchange in turns, and a
+  graph node renders silent until its turn comes.
 - **Evidence policy.** The full 0043 matrix runs in P2a (the single pre-cutover baseline), in
   stories whose deliverable is a timing path (P2b-2, P2b-3, P2e.2, P2e.3) and at milestone
   gates. Other stories run the allocation check (**0 bytes**) and the targeted probe for the

@@ -50,4 +50,38 @@ public sealed class EffectOwnershipTests
             folder.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void AGraphLeaseQueuedBehindARoute_DoesNotShareAnEarlierGraphsTurn()
+    {
+        // [G1, R, G2]: G2 must wait for R, never drive beside G1 and then lose its turn to R mid-render.
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var registry = new PluginRegistry(restarted: false);
+            var shape = new ExchangeOptions(64, 0, 0);
+            var path = Path.Combine(folder.FullName, "effect.bsx");
+            using var worker = WorkerBlockExchange.Create(path, shape, 1);
+            var link = new DescribedPluginLink(shape, 1, TimeSpan.Zero, false, 0, new PluginDataPlane(path, 1, shape));
+            var effect = Guid.NewGuid();
+
+            var first = registry.Acquire(effect, default, "Effect", link, []);
+            var route = registry.Acquire(effect, new PluginRegistry.Driver(1, null), "Effect", link, []);
+            using var later = registry.Acquire(effect, default, "Effect", link, []);
+            Assert.True(first.CanActivate);
+            Assert.False(route.CanActivate);
+            Assert.False(later.CanActivate);
+
+            first.Dispose();
+            Assert.True(route.CanActivate);
+            Assert.False(later.CanActivate);
+
+            route.Dispose();
+            Assert.True(later.CanActivate);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
 }
