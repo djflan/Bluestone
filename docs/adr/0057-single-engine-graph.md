@@ -612,7 +612,8 @@ are the three P2e landings listed above.
   the block once capture exists, drift and resampling, device loss, and capture timestamps.
   P2b-3's block driver and no-audio clock honor it. Implementing capture remains Slice 2
   [#172](https://github.com/djflan/Bluestone/issues/172), after M1. This refines G4's "audio
-  input lands once" without changing it.
+  input lands once" without changing it. Decided in
+  [0058](0058-audio-input-clocking-and-drift.md).
 - **Parameter input ports.** Graph nodes expose typed parameter input ports. Automation
   control lanes feed them: plugin parameters, strip gain and pan, and hardware parameter maps
   ([0031](0031-hardware-parameter-automation.md)) on the external instrument's send node,

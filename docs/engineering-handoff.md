@@ -243,6 +243,11 @@ follow-ups.
 - **P1b MIDI output lease hardware validation ([#210](https://github.com/djflan/Bluestone/issues/210)):** software
   tests prove forwarded close/release ordering through `Local.Send`, not physical delivery. Hardware endpoint timing,
   unplug/reconnect, and stuck-note behavior remain unverified; software-only results are preliminary for these checks.
+- **Audio input clocking ([ADR 0058](adr/0058-audio-input-clocking-and-drift.md)):** design only; capture, the
+  capture ring, the drift guard, ABI 5 and the macOS combined device are built in Slice 2
+  ([#172](https://github.com/djflan/Bluestone/issues/172)). Deferred beyond that: resampling between independent
+  clocks, Linux combined devices, and any input-clocked block driver (needs a new ADR); a per-device recording
+  offset belongs to the recording slice.
 
 1. **Audio engine:** importing audio files as clips (today they come only from project files), audio input and recording, compressed formats (FLAC, MP3, Ogg), send and fader automation,
    real-device timing and recovery verification on Windows.
