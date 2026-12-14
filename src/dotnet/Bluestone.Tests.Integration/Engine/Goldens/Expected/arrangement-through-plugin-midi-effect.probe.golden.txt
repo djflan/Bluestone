@@ -1,0 +1,17 @@
+# bluestone-golden v1
+scenario: arrangement-through-plugin-midi-effect
+class: reference
+audio-platform: osx-arm64
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Lead (melody) -> [Reference Transpose +5, probe] -> Master
+[render 1 frames=12288 latency=256]
+in probe0 f=0 904164
+in probe0 f=1500 90455A
+in probe0 f=2250 B00140
+in probe0 f=3000 804140
+in probe0 f=4500 804540
+in probe0 f=4500 904850
+in probe0 f=4500 904D46
+in probe0 f=6000 804D40
+in probe0 f=7500 804840
+hanging probe0: none

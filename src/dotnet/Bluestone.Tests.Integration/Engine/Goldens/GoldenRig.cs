@@ -57,7 +57,7 @@ internal sealed class GoldenRig : IAsyncDisposable
             Connections = [.. setup.Connections],
         };
         Session.Execute(new ProjectCommand("Set up", _ => project));
-        foreach (var name in setup.PortNames)
+        foreach (var name in setup.PortNames.Concat(setup.InputNames))
         {
             Ports[name] = _provider.CreatePort(name, name.ToLowerInvariant());
         }
@@ -99,8 +99,11 @@ internal sealed class GoldenRig : IAsyncDisposable
 
     public PluginDeviceHost Devices { get; }
 
-    /// <summary>The loopback ports standing in for hardware, by name, in the order the setup made them.</summary>
+    /// <summary>The loopback ports standing in for hardware, by name: outputs first, in the order the setup made them, then inputs.</summary>
     public Dictionary<string, LoopbackPort> Ports { get; } = [];
+
+    /// <summary>The ports tracks play to: what they are sent is recorded.</summary>
+    public IEnumerable<(string Name, LoopbackPort Port)> Outputs => Setup.PortNames.Select(n => (n, Ports[n]));
 
     /// <summary>The latency from an instrument's input to Master now: its pipeline block and the graph's compensation.</summary>
     public int LatencyFrames => Audio.Stream!.LatencyFrames;
@@ -111,26 +114,39 @@ internal sealed class GoldenRig : IAsyncDisposable
         var setup = new GoldenSetup(natives);
         configure(setup);
         var rig = new GoldenRig(host, setup);
-        var modules = setup.Plugins.Where(p => natives.ContainsValue(p)).ToImmutableDictionary(p => p, _ => NativePluginTests.ModulePath("clap"));
-        rig.Devices.SetAvailable(setup.Plugins, modules);
-        await rig.Devices.SyncAsync(rig.Session.Project, Ct);
-        foreach (var device in rig.Session.Project.Chains.SelectMany(c => c.Devices))
+        try
         {
-            if (rig.Devices.InstanceOf(device.Id) is { } instance)
+            await rig.OpenAsync(host, natives);
+            return rig;
+        }
+        catch
+        {
+            await rig.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task OpenAsync(PluginTestHost host, IReadOnlyDictionary<string, PluginIdentity> natives)
+    {
+        var modules = Setup.Plugins.Where(p => natives.Values.Contains(p)).ToImmutableDictionary(p => p, _ => NativePluginTests.ModulePath("clap"));
+        Devices.SetAvailable(Setup.Plugins, modules);
+        await Devices.SyncAsync(Session.Project, Ct);
+        foreach (var device in Session.Project.Chains.SelectMany(c => c.Devices))
+        {
+            if (Devices.InstanceOf(device.Id) is { } instance)
             {
                 host.Track(instance);
             }
         }
 
-        rig.Controller.UseDevices(rig.Devices.Extend(DeviceCatalog.BuiltIn));
-        await rig.Controller.RefreshAsync(Ct);
-        await rig.Supervisor.StartAsync();
-        Assert.Equal(EngineState.Ready, rig.Supervisor.State);
-        rig.Audio.Start(new AudioSettings(true, null, Rate, Block));
-        await WaitUntilAsync(() => rig.Audio.IsRunning, Patience, "the engine to open the audio device");
-        await rig.WaitForANewGraphAsync();
-        rig.PrepareLive();
-        return rig;
+        Controller.UseDevices(Devices.Extend(DeviceCatalog.BuiltIn));
+        await Controller.RefreshAsync(Ct);
+        await Supervisor.StartAsync();
+        Assert.Equal(EngineState.Ready, Supervisor.State);
+        Audio.Start(new AudioSettings(true, null, Rate, Block));
+        await WaitUntilAsync(() => Audio.IsRunning, Patience, "the engine to open the audio device");
+        await WaitForANewGraphAsync();
+        PrepareLive();
     }
 
     /// <summary>The track named <paramref name="name"/>.</summary>
@@ -164,12 +180,12 @@ internal sealed class GoldenRig : IAsyncDisposable
     public async Task SettleAsync(Func<bool>? until = null)
     {
         var deadline = DateTime.UtcNow + Patience;
-        var count = Ports.Values.Sum(p => p.Sent.Count);
+        var count = Outputs.Sum(p => p.Port.Sent.Count);
         var since = DateTime.UtcNow;
         while (DateTime.UtcNow < deadline)
         {
             await Task.Delay(25, Ct);
-            var now = Ports.Values.Sum(p => p.Sent.Count);
+            var now = Outputs.Sum(p => p.Port.Sent.Count);
             if (now != count)
             {
                 count = now;
@@ -184,6 +200,8 @@ internal sealed class GoldenRig : IAsyncDisposable
         Assert.Fail("The ports did not settle.");
     }
 
+    // A route-era warm-up (LiveInput.Prepare makes each track's live runners, so the first live message plays at once);
+    // delete it when P2b-2/P2c remove the runners.
     private void PrepareLive()
     {
         foreach (var track in Setup.Tracks)
@@ -214,6 +232,9 @@ internal sealed class GoldenSetup(IReadOnlyDictionary<string, PluginIdentity> na
     public List<SignalConnection> Connections { get; } = [];
 
     public List<string> PortNames { get; } = [];
+
+    /// <summary>Loopback ports whose input the test plays into (as a hardware keyboard would).</summary>
+    public List<string> InputNames { get; } = [];
 
     public List<(TrackId Track, string Port)> Outputs { get; } = [];
 
@@ -248,6 +269,9 @@ internal sealed class GoldenSetup(IReadOnlyDictionary<string, PluginIdentity> na
 
         Outputs.Add((track, port));
     }
+
+    /// <summary>A loopback port the test injects MIDI into, as a hardware keyboard's input.</summary>
+    public void Input(string port) => InputNames.Add(port);
 
     public void Connect(SignalKind kind, SignalNode from, SignalNode to) => Connections.Add(SignalConnection.Create(kind, from, to));
 
@@ -290,6 +314,7 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
         .Append(Golden.Version).Append('\n')
         .Append("scenario: ").Append(scenario).Append('\n')
         .Append("class: ").Append(kind == GoldenClass.Exact ? "exact" : "reference").Append('\n')
+        .Append("audio-platform: ").Append(Golden.Platform).Append('\n')
         .Append(CultureInfo.InvariantCulture, $"rate: {GoldenRig.Rate} block: {GoldenRig.Block} ppqn: 480 tempo: 120\n")
         .Append("setup: ").Append(setup).Append('\n');
 
@@ -336,13 +361,24 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
         return samples;
     }
 
-    /// <summary>A step between renders; <paramref name="until"/>, if given, is a barrier for what the step sends to ports.</summary>
-    public async Task BetweenAsync(string what, Func<Task> step, Func<bool>? until = null)
+    /// <summary>
+    /// A step between renders; <paramref name="until"/>, if given, is a barrier for what the step sends to ports. When the
+    /// order of what the step sends to a port is not specified (several producers), <paramref name="unordered"/> says why,
+    /// and those sends are written sorted, without indexes.
+    /// </summary>
+    public async Task BetweenAsync(string what, Func<Task> step, Func<bool>? until = null, string? unordered = null)
     {
-        Line("[between] " + what);
+        Line(unordered is null ? "[between] " + what : $"[between] {what} (unordered: {unordered})");
         await step();
         await rig.SettleAsync(until);
-        RecordPorts();
+        RecordPorts(unordered is not null);
+    }
+
+    /// <summary>Plays <paramref name="message"/> into a loopback port's input, as a hardware keyboard would, arriving now.</summary>
+    public void Inject(string port, params byte[] message)
+    {
+        Line($"in-port {port} {Convert.ToHexString(message)}");
+        rig.Ports[port].Inject(message);
     }
 
     /// <summary>Plays <paramref name="message"/> on the track as live input arriving now (between renders: the next render's frame 0).</summary>
@@ -380,22 +416,31 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
         return _text.ToString();
     }
 
-    private void RecordPorts()
+    private void RecordPorts(bool unordered = false)
     {
-        foreach (var (name, port) in rig.Ports)
+        foreach (var (name, port) in rig.Outputs)
         {
             var sent = port.Sent;
             var from = _seen.GetValueOrDefault(name);
+            var lines = new List<string>();
             for (var i = from; i < sent.Count; i++)
             {
+                // `due` (a timestamped send) is a v1 placeholder: none is expected until P2b-3 defines format v2.
                 var m = sent[i];
-                Line(string.Create(CultureInfo.InvariantCulture, $"out {name} #{i} {(m.Requested.IsImmediate ? "now" : "due")} {Convert.ToHexString(m.Bytes)}"));
+                var time = m.Requested.IsImmediate ? "now" : "due";
+                lines.Add(string.Create(CultureInfo.InvariantCulture, $"out {name} {(unordered ? "*" : $"#{i}")} {time} {Convert.ToHexString(m.Bytes)}"));
                 if (m.Bytes.Length > 0)
                 {
                     Ledger(name).Apply(m.Bytes[0], m.Bytes.Length > 1 ? m.Bytes[1] : (byte)0, m.Bytes.Length > 2 ? m.Bytes[2] : (byte)0);
                 }
             }
 
+            if (unordered)
+            {
+                lines.Sort(StringComparer.Ordinal);
+            }
+
+            lines.ForEach(Line);
             _seen[name] = sent.Count;
             _ = Ledger(name);
         }
@@ -468,10 +513,16 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
         return peak;
     }
 
-    /// <summary>Notes on, by channel and key: a note-on adds, a note-off (or velocity-0 note-on) removes, CC 120/123 clear the channel.</summary>
+    /// <summary>
+    /// What would still sound, by channel: note-ons counted per key (a note-off or velocity-0 note-on takes one away), and
+    /// a note released while the channel's sustain pedal (CC64 at 64 or more) is down keeps sounding until pedal-up. CC120
+    /// (all sound off), CC121 (reset controllers: the pedal) and CC123 (all notes off) clear what they cover.
+    /// </summary>
     private sealed class NoteLedger
     {
-        private readonly SortedSet<(int Channel, int Key)> _on = [];
+        private readonly SortedDictionary<(int Channel, int Key), int> _held = [];
+        private readonly SortedSet<(int Channel, int Key)> _sustained = [];
+        private readonly SortedSet<int> _pedal = [];
 
         public void Apply(byte status, byte data1, byte data2)
         {
@@ -479,17 +530,65 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
             switch (status & 0xF0)
             {
                 case 0x90 when data2 > 0:
-                    _on.Add((channel, data1));
+                    _held[(channel, data1)] = _held.GetValueOrDefault((channel, data1)) + 1;
                     break;
                 case 0x90 or 0x80:
-                    _on.Remove((channel, data1));
+                    if (_held.TryGetValue((channel, data1), out var count))
+                    {
+                        if (count > 1)
+                        {
+                            _held[(channel, data1)] = count - 1;
+                        }
+                        else
+                        {
+                            _held.Remove((channel, data1));
+                        }
+
+                        if (_pedal.Contains(channel))
+                        {
+                            _sustained.Add((channel, data1));
+                        }
+                    }
+
+                    break;
+                case 0xB0 when data1 == 64:
+                    if (data2 >= 64)
+                    {
+                        _pedal.Add(channel);
+                    }
+                    else
+                    {
+                        _pedal.Remove(channel);
+                        _sustained.RemoveWhere(n => n.Channel == channel);
+                    }
+
+                    break;
+                case 0xB0 when data1 == 121:
+                    _pedal.Remove(channel);
+                    _sustained.RemoveWhere(n => n.Channel == channel);
                     break;
                 case 0xB0 when data1 is 120 or 123:
-                    _on.RemoveWhere(n => n.Channel == channel);
+                    foreach (var key in _held.Keys.Where(n => n.Channel == channel).ToList())
+                    {
+                        _held.Remove(key);
+                    }
+
+                    _sustained.RemoveWhere(n => n.Channel == channel);
                     break;
             }
         }
 
-        public string Held() => string.Join(" ", _on.Select(n => string.Create(CultureInfo.InvariantCulture, $"ch{n.Channel + 1}:{n.Key}")));
+        public string Held()
+        {
+            var parts = new List<string>();
+            foreach (var ((channel, key), count) in _held)
+            {
+                parts.Add(count > 1 ? string.Create(CultureInfo.InvariantCulture, $"ch{channel + 1}:{key}x{count}") : string.Create(CultureInfo.InvariantCulture, $"ch{channel + 1}:{key}"));
+            }
+
+            parts.AddRange(_sustained.Where(n => !_held.ContainsKey(n)).Select(n => string.Create(CultureInfo.InvariantCulture, $"ch{n.Channel + 1}:{n.Key}(sustained)")));
+            parts.AddRange(_pedal.Select(c => string.Create(CultureInfo.InvariantCulture, $"ch{c + 1}:sustain")));
+            return string.Join(" ", parts);
+        }
     }
 }

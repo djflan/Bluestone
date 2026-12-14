@@ -1,6 +1,7 @@
 # bluestone-golden v1
 scenario: note-source-receiver
 class: exact
+audio-platform: osx-arm64
 rate: 48000 block: 256 ppqn: 480 tempo: 120
 setup: Bass (arranged) -> Note Source on Lead; Lead (arranged and live) -> [Note Source, probe] -> Master
 [render 1 frames=12288 latency=256]

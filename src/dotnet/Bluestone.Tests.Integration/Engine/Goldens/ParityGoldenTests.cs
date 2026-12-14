@@ -87,27 +87,30 @@ public sealed class ParityGoldenTests
             var thru = s.Track("Thru");
             s.Chain(thru, BuiltInDevices.CreateTranspose(12));
             s.Output(thru, "Synth");
+            s.Input("Keys");
         });
 
-        var take = new GoldenTake(rig, "thru-to-software-endpoint", GoldenClass.Exact, "live input on the thru track Thru -> [Transpose +12] -> Synth (loopback port)");
-
-        // Live input arrives through Live.Post at a time the test chooses; ingress from a MIDI input port is covered by
-        // EnginePlaybackTests. Both reach the same live route to the output.
-        await take.BetweenAsync("make Thru the thru track", () =>
+        // MIDI thru proper: bytes into a loopback input (a hardware keyboard's stand-in), through the thru track's live
+        // route, to the output. The input opens on a refresh; neither the transport nor recording is needed.
+        var take = new GoldenTake(rig, "thru-to-software-endpoint", GoldenClass.Exact, "Keys (loopback input) -> thru track Thru -> [Transpose +12] -> Synth (loopback port)");
+        await take.BetweenAsync("select Keys as the input and Thru as the thru track", async () =>
         {
+            rig.Controller.SelectInputs([rig.Ports["Keys"].InputId]);
             rig.Controller.SetThruTrack(rig.Track("Thru"));
-            return Task.CompletedTask;
+            await rig.RefreshAsync();
+            Assert.Empty(rig.Controller.InputProblems);
         });
-        await take.BetweenAsync("play", () =>
+        await take.BetweenAsync("play, with a short system exclusive message among the channel messages", () =>
         {
-            take.Post("Thru", Message(0x90, 60, 100));
-            take.Post("Thru", Message(0x90, 64, 90));
-            take.Post("Thru", Message(0xB0, 64, 127));
-            take.Post("Thru", Message(0xE0, 0, 72));
-            take.Post("Thru", Message(0x80, 60, 64));
-            take.Post("Thru", Message(0x80, 64, 0));
-            take.Post("Thru", Message(0xB0, 64, 0));
-            take.Post("Thru", Message(0xC1, 5, 0));
+            take.Inject("Keys", 0x90, 60, 100);
+            take.Inject("Keys", 0x90, 64, 90);
+            take.Inject("Keys", 0xB0, 64, 127);
+            take.Inject("Keys", 0xF0, 0x7D, 0x01, 0x02, 0xF7);
+            take.Inject("Keys", 0xE0, 0, 72);
+            take.Inject("Keys", 0x80, 60, 64);
+            take.Inject("Keys", 0x80, 64, 0);
+            take.Inject("Keys", 0xB0, 64, 0);
+            take.Inject("Keys", 0xC1, 5);
             return Task.CompletedTask;
         });
         Verify(take);
@@ -229,7 +232,7 @@ public sealed class ParityGoldenTests
         {
             rig.Controller.Panic();
             return Task.CompletedTask;
-        }, () => synth.Sent.Count > 1);
+        }, () => synth.Sent.Count > 1, unordered: "the held note's release and the all-notes-off sweep reach the port from different engine threads (#222)");
         await take.RenderAsync(16);
         Verify(take, instrument);
     }
@@ -240,17 +243,38 @@ public sealed class ParityGoldenTests
         await using var host = new PluginTestHost();
         await using var rig = await StartAsync(host, s =>
         {
+            // Echo silent (Level 0), so Master carries only the probe's records.
             var lead = s.Track("Lead", Melody(), toMaster: true);
-            var echo = s.Echo();
+            var echo = s.Echo().WithParameter(new ParameterId(0), ControlValue.FromFraction(0));
             s.Chain(lead, echo);
             var harmony = s.Track("Harmony");
             s.Output(harmony, "Synth");
             s.Connect(SignalKind.Events, SignalNode.Device(echo.Id), SignalNode.Track(harmony));
+            var probe = s.Track("Probe", toMaster: true);
+            s.Chain(probe, s.Probe(0));
+            s.Connect(SignalKind.Events, SignalNode.Device(echo.Id), SignalNode.Track(probe));
         });
 
-        var take = new GoldenTake(rig, "arrangement-via-plugin-event-source", GoldenClass.Exact, "Lead (melody) -> [Test Echo] -> Master; Echo's events -> Harmony -> Synth");
-        await take.RenderAsync(48);
+        var take = new GoldenTake(rig, "arrangement-via-plugin-event-source", GoldenClass.Exact,
+            "Lead (melody and live) -> [Test Echo, silent] -> Master; Echo's events -> Harmony -> Synth, and -> Probe [probe] -> Master");
+        await take.RenderAsync(48, rig.Key("Lead", (20 * Block) + 17, 0x90, 81, 127), rig.Key("Lead", 24 * Block, 0x80, 81, 64));
         Verify(take);
+    }
+
+    [Fact]
+    public async Task ArrangementThroughAPluginMidiEffect()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await StartAsync(host, s =>
+        {
+            var lead = s.Track("Lead", Melody(), toMaster: true);
+            s.Chain(lead, s.PluginTranspose(5), s.Probe(0));
+        });
+
+        // Playback through a plugin MIDI effect: a reference golden (ADR 0057).
+        var take = new GoldenTake(rig, "arrangement-through-plugin-midi-effect", GoldenClass.Reference, "Lead (melody) -> [Reference Transpose +5, probe] -> Master");
+        await take.RenderAsync(48);
+        Verify(take, "probe");
     }
 
     [Fact]

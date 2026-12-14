@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Bluestone.Tests.Integration.Engine.Goldens;
@@ -9,13 +9,13 @@ namespace Bluestone.Tests.Integration.Engine.Goldens;
 /// </summary>
 /// <remarks>
 /// <para><b>What a scenario drives.</b> Only surviving Application-level APIs against the real engine process:
-/// <c>ProjectSession</c> commands, <c>PlaybackController</c> (refresh, thru track, <c>Live.Post</c>, Panic),
+/// <c>ProjectSession</c> commands, <c>PlaybackController</c> (refresh, inputs, thru track, <c>Live.Post</c>, Panic),
 /// <c>EngineAudio</c> (graph rebuild, <c>RenderForTestAsync</c> with <c>TestNote</c>s) and loopback endpoints. Nothing
-/// here names <c>EngineRoute</c>, <c>MidiEngine</c> or a route handle. After P2c the engine must still honour
-/// <c>TestRender</c>'s live notes (posted to a track at a render frame) at graph ingress, or the scenarios lose their
-/// driver.</para>
-/// <para><b>Golden format v1</b> (<c>Expected/&lt;name&gt;.golden.txt</c>, UTF-8, LF). A header (<c>#</c> line,
-/// <c>scenario:</c>, <c>class:</c>, <c>setup:</c>) and then, in the order things happened, sections:
+/// here names the engine's route classes or a route handle. After P2c the engine must still honour <c>TestRender</c>'s
+/// live notes (posted to a track at a render frame) at graph ingress, or the scenarios lose their driver.</para>
+/// <para><b>Golden format v1</b> (<c>src/dotnet/Bluestone.Tests.Integration/Engine/Goldens/Expected/&lt;name&gt;.golden.txt</c>,
+/// found from the repository root, UTF-8, LF). A header (<c>#</c> line, <c>scenario:</c>, <c>class:</c>,
+/// <c>audio-platform:</c>, <c>rate:</c>, <c>setup:</c>) and then, in the order things happened, sections:
 /// <c>[render n frames=F latency=L]</c> for a test render (frames are render-local: frame 0 is the render's first frame
 /// and song start), and <c>[between] what</c> for a step taken between renders (no audio renders then, so what it does
 /// to an instrument lands at frame 0 of the next render). Lines in a section:
@@ -27,25 +27,46 @@ namespace Bluestone.Tests.Integration.Engine.Goldens;
 /// not hashed: its decoded events are its output. A negative F is the previous render's last block, still in the
 /// instrument's pipeline when that render ended, so every render ends with idle blocks: what an instrument does in a
 /// final render's last <c>latency</c> frames is never seen.</item>
-/// <item><c>out PORT #i now HEX</c>: a message sent to an external output, in send order. <c>now</c> is the time class:
-/// the current engine sends route output immediately, with no due time or frame. A later engine that stamps due times
-/// matches a <c>now</c> line when the bytes and order match, whatever the due time; for live input the due time should
-/// be the arrival time the test gave <c>Live.Post</c>. <c>due</c> marks a timestamped send (none are expected today).</item>
-/// <item><c>post TRACK HEX</c>: a live message the test posted between renders (its arrival time is the test's choice and
-/// is not written).</item>
+/// <item><c>out PORT #i now HEX</c>: a message sent to an external output, in that port's send order. v1 records no
+/// dispatch time: the current engine sends these immediately, so a <c>now</c> line is a bytes-and-order oracle only. The
+/// story that first stamps due times (P2b-3, #214) defines format v2 and rebaselines the <c>out</c> lines in one reviewed
+/// diff: <c>due f=F</c> for block-derived sends (the render frame of the due time on the render's clock) and
+/// <c>due arrival</c> for live thru (the due time equals the arrival time the test gave). Bytes and per-port order must
+/// stay unchanged; from then on those lines are exact. Until then a timestamped send is written <c>due</c> with no time:
+/// a v1 placeholder that no golden contains and no comparison treats specially.</item>
+/// <item><c>out PORT * now HEX</c>, in a <c>[between] what (unordered: why)</c> section: the step's sends to the port
+/// come from producers whose relative order is not specified today, so they are written sorted, without an index.</item>
+/// <item><c>post TRACK HEX</c>: a live message the test posted between renders; <c>in-port PORT HEX</c>: a message the
+/// test injected into a loopback input port. Arrival times are the test's and are not written.</item>
 /// <item><c>hanging …</c> and <c>tail …</c>: the hanging-note check, after the last step: each port's and probe's notes
-/// left on (a note-on without its note-off, all-notes-off or all-sound-off), and whether Master's last block is
-/// silent (Sine renders only: a probe always writes its header). A scenario fails if anything hangs.</item>
+/// left sounding (note-ons counted per channel and key; a released note stays sounding while that channel's sustain pedal
+/// (CC64) is down, shown as <c>chN:sustain</c>; CC120, CC121 and CC123 clear the channel), and whether Master's last
+/// block is silent (Sine renders only: a probe always writes its header). A scenario fails if anything hangs.</item>
 /// </list></para>
 /// <para><b>Classes.</b> <c>exact</c>: built-in processing and deterministic test plugins; every line must match.
-/// <c>reference</c>: through a plugin MIDI effect, whose processing may legitimately change at cutover (ADR 0057); only
-/// the event bytes in each section (as multisets) and the hanging check must match; other differences are reported in
-/// the test output, not failed.</para>
+/// <c>reference</c>: through a plugin MIDI effect, whose processing may legitimately change at cutover (ADR 0057): per
+/// section (matched in order), each port's, probe's and input's events must keep their bytes and order (indexes, frames
+/// and time classes are dropped), and the hanging and tail lines must match; other differences are reported in the test
+/// output, not failed.</para>
+/// <para><b>Platforms.</b> Master audio depends on the platform's math library, so <c>audio-platform:</c> names where the
+/// golden was recorded. There, <c>audio master</c> lines compare whole. On any other platform they compare only their
+/// <c>first=</c> field; hash and peak differences are reported, not failed. Probe <c>in</c> lines, <c>out</c> lines,
+/// and the hanging and tail lines are exact everywhere.</para>
 /// <para><b>Modes</b> (<c>BLUESTONE_GOLDENS</c>): unset compares by class; <c>record</c> writes the actual transcript
 /// over the expected file in the source tree (review the diff before committing); <c>strict</c> compares every class
-/// exactly (the determinism runs). On a mismatch the actual transcript is written to
+/// exactly (the determinism runs; the platform rule still applies). On a mismatch the actual transcript is written to
 /// <c>golden-actual/&lt;name&gt;.actual.txt</c> under the test output directory, and the failure shows the first
 /// differing line in context.</para>
+/// <para><b>Known expected changes.</b>
+/// <list type="bullet">
+/// <item><c>live-builtins-to-instrument</c>, render 1: the arpeggiator's frames are one early at depth 2 (#234). P2b-2
+/// may rebaseline them, but only onto the 3,000/1,500-frame grid.</item>
+/// <item><c>panic</c>: the order of the held note's release and the all-notes-off sweep at the port is not specified
+/// (#222; #229 fences immediate sends on main; #230), so that step is unordered.</item>
+/// <item><c>arrangement-via-plugin-event-source</c>: not an expected change, a constraint. Echo's events (arranged and
+/// live) reach the Probe track's instrument in the same block, at Echo's input frames: <c>DelayEventsOneBlock</c> is off
+/// in production today, so removing it in P2b-1 (#212) must leave these frames as they are.</item>
+/// </list></para>
 /// </remarks>
 internal static class Golden
 {
@@ -53,13 +74,18 @@ internal static class Golden
 
     private const string ModeVariable = "BLUESTONE_GOLDENS";
 
-    public static void Verify(string name, string actual, [CallerFilePath] string source = "")
+    /// <summary>Where Master audio is rendered now: the runtime identifier (for example <c>osx-arm64</c>).</summary>
+    public static string Platform => RuntimeInformation.RuntimeIdentifier;
+
+    public static string ExpectedDirectory => Path.Combine(RepositoryPaths.Root, "src", "dotnet", "Bluestone.Tests.Integration", "Engine", "Goldens", "Expected");
+
+    public static void Verify(string name, string actual)
     {
-        var expectedPath = Path.Combine(Path.GetDirectoryName(source)!, "Expected", name + ".golden.txt");
+        var expectedPath = Path.Combine(ExpectedDirectory, name + ".golden.txt");
         var mode = Environment.GetEnvironmentVariable(ModeVariable);
         if (string.Equals(mode, "record", StringComparison.OrdinalIgnoreCase))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(expectedPath)!);
+            Directory.CreateDirectory(ExpectedDirectory);
             File.WriteAllText(expectedPath, actual, new UTF8Encoding(false));
             return;
         }
@@ -74,36 +100,39 @@ internal static class Golden
         var actualPath = Path.Combine(AppContext.BaseDirectory, "golden-actual", name + ".actual.txt");
         Directory.CreateDirectory(Path.GetDirectoryName(actualPath)!);
         File.WriteAllText(actualPath, actual, new UTF8Encoding(false));
-        var diff = Diff(expected, actual);
-        var reference = ClassOf(expected) == "reference" && !string.Equals(mode, "strict", StringComparison.OrdinalIgnoreCase);
-        if (!reference)
-        {
-            Assert.Fail($"Golden '{name}' differs (actual: {actualPath}).\n{diff}");
-        }
-
-        var expectedEvents = EventsBySection(expected);
-        var actualEvents = EventsBySection(actual);
-        Assert.True(expectedEvents == actualEvents, $"Reference golden '{name}': the events or the hanging check differ (actual: {actualPath}).\n{diff}");
-        TestContext.Current.TestOutputHelper?.WriteLine($"Reference golden '{name}' differs only in timing or audio (reported, not failed):\n{diff}");
+        var reference = Field(expected, "class") == "reference" && !string.Equals(mode, "strict", StringComparison.OrdinalIgnoreCase);
+        var samePlatform = Field(expected, "audio-platform") == Platform;
+        string View(string text) => reference ? ReferenceView(text) : samePlatform ? text : OtherPlatformView(text);
+        var expectedView = View(expected);
+        var actualView = View(actual);
+        Assert.True(expectedView == actualView, $"Golden '{name}' differs (actual: {actualPath}).\n{Diff(expectedView, actualView)}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"Golden '{name}' differs only where its class or platform allows (reported, not failed):\n{Diff(expected, actual)}");
     }
 
-    private static string? ClassOf(string text) =>
-        text.Split('\n').FirstOrDefault(l => l.StartsWith("class: ", StringComparison.Ordinal))?["class: ".Length..];
+    private static string? Field(string text, string name) =>
+        text.Split('\n').FirstOrDefault(l => l.StartsWith(name + ": ", StringComparison.Ordinal))?[(name.Length + 2)..];
 
-    // Per section: the multiset of event bytes (in, out, post) with indexes and times dropped, and the hanging check.
-    private static string EventsBySection(string text)
+    // Recorded elsewhere: audio lines keep only their first sound.
+    private static string OtherPlatformView(string text) =>
+        string.Join('\n', text.Split('\n').Select(line =>
+            line.StartsWith("audio-platform: ", StringComparison.Ordinal) ? "audio-platform: *"
+            : line.StartsWith("audio master ", StringComparison.Ordinal) ? "audio master " + line.Split(' ').Single(f => f.StartsWith("first=", StringComparison.Ordinal))
+            : line));
+
+    // Per section, in order: each stream's event bytes in order (indexes, frames and time classes dropped), then the
+    // hanging and tail lines.
+    private static string ReferenceView(string text)
     {
         var result = new StringBuilder();
-        var section = new List<string>();
+        var streams = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         void Flush()
         {
-            section.Sort(StringComparer.Ordinal);
-            foreach (var line in section)
+            foreach (var (stream, events) in streams)
             {
-                result.Append(line).Append('\n');
+                result.Append(stream).Append(": ").AppendJoin(' ', events).Append('\n');
             }
 
-            section.Clear();
+            streams.Clear();
         }
 
         foreach (var line in text.Split('\n'))
@@ -114,13 +143,20 @@ internal static class Golden
                 Flush();
                 result.Append(line.StartsWith("[render", StringComparison.Ordinal) ? "[render]" : line).Append('\n');
             }
-            else if (fields[0] is "in" or "out" or "post")
+            else if (fields[0] is "in" or "out" or "post" or "in-port")
             {
-                section.Add($"{fields[0]} {fields[1]} {fields[^1]}");
+                var stream = $"{fields[0]} {fields[1]}";
+                if (!streams.TryGetValue(stream, out var events))
+                {
+                    streams[stream] = events = [];
+                }
+
+                events.Add(fields[^1]);
             }
-            else if (fields[0] is "hanging")
+            else if (fields[0] is "hanging" or "tail")
             {
-                section.Add(line);
+                Flush();
+                result.Append(line).Append('\n');
             }
         }
 

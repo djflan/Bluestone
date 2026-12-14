@@ -1,6 +1,7 @@
 # bluestone-golden v1
 scenario: route-change-while-held
 class: exact
+audio-platform: osx-arm64
 rate: 48000 block: 256 ppqn: 480 tempo: 120
 setup: Lead (live) -> [Transpose, sine] -> Master; Ext (live) -> [Transpose] -> Synth; both Transposes 0 then +7
 [between] hold E4 on Lead and Ext

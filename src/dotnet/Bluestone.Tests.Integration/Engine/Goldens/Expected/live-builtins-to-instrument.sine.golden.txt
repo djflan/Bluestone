@@ -1,6 +1,7 @@
 # bluestone-golden v1
 scenario: live-builtins-to-instrument
 class: exact
+audio-platform: osx-arm64
 rate: 48000 block: 256 ppqn: 480 tempo: 120
 setup: Lead (live) -> [Transpose +7, Arpeggiator 1/32 up, sine] -> Master; not monitored, then monitored
 [render 1 frames=8192 latency=256]

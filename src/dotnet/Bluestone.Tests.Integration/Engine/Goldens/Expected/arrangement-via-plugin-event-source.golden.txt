@@ -1,17 +1,29 @@
 # bluestone-golden v1
 scenario: arrangement-via-plugin-event-source
 class: exact
+audio-platform: osx-arm64
 rate: 48000 block: 256 ppqn: 480 tempo: 120
-setup: Lead (melody) -> [Test Echo] -> Master; Echo's events -> Harmony -> Synth
+setup: Lead (melody and live) -> [Test Echo, silent] -> Master; Echo's events -> Harmony -> Synth, and -> Probe [probe] -> Master
 [render 1 frames=12288 latency=256]
-audio master sha256=2BFD2AC88791257413A21CDED3DCBC2A first=257 peaks=0*1 0.1968*2 0.1969*1 0.1968*1 0.1969*1 0.3393*1 0.3730*1 0.1998*1 0.3545*1 0.3738*1 0.1977*1 0.3655*1 0.1772*5 0.2879*1 0.2886*1 0.2870*1 0.2893*1 0.2900*1 0.2737*1 0.2906*1 0.1575*5 0.1574*1 0*17
+in probe0 f=0 904864
+in probe0 f=1500 904C5A
+in probe0 f=3000 804840
+in probe0 f=4500 804C40
+in probe0 f=4500 904F50
+in probe0 f=4500 905446
+in probe0 f=5120 905D7F
+in probe0 f=6000 805440
+in probe0 f=6144 805D40
+in probe0 f=7500 804F40
 out Synth #0 now 904864
 out Synth #1 now 904C5A
 out Synth #2 now 804840
 out Synth #3 now 804C40
 out Synth #4 now 904F50
 out Synth #5 now 905446
-out Synth #6 now 805440
-out Synth #7 now 804F40
+out Synth #6 now 905D7F
+out Synth #7 now 805440
+out Synth #8 now 805D40
+out Synth #9 now 804F40
 hanging Synth: none
-tail master: silent
+hanging probe0: none
