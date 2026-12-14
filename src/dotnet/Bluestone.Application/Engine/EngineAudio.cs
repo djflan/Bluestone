@@ -369,7 +369,7 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             if (_describer is null || _described != (rate, block))
             {
                 _describer?.Dispose();
-                _describer = new ProjectAudioGraph(rate, block, _instances);
+                _describer = new ProjectAudioGraph(rate, block, _instances, eventWires: true);
                 _described = (rate, block);
             }
 
