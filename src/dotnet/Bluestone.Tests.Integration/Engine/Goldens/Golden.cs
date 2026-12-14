@@ -66,7 +66,13 @@ namespace Bluestone.Tests.Integration.Engine.Goldens;
 /// <item><c>arrangement-via-plugin-event-source</c>: not an expected change, a constraint. Echo's events (arranged and
 /// live) reach the Probe track's instrument in the same block, at Echo's input frames: <c>DelayEventsOneBlock</c> is off
 /// in production today, so removing it in P2b-1 (#212) must leave these frames as they are.</item>
+/// <item><c>thru-to-software-endpoint</c>: thru drops system exclusive today (<c>F07D0102F7</c> is injected and not
+/// sent; the live runner bypasses the ring). The story that passes bounded system exclusive to outputs (ADR 0057, #214)
+/// changes this golden deliberately.</item>
 /// </list></para>
+/// <para><b>Known limits.</b> Events at a source plugin's input (Test Echo) and at a plugin MIDI effect's input
+/// (Reference Transpose on Harmony) are not probed directly: Echo's input shows only through the Master hash (exact only
+/// on the recording platform), and the effect only through the v1 <c>out</c> bytes.</para>
 /// </remarks>
 internal static class Golden
 {

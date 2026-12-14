@@ -112,7 +112,7 @@ public sealed class ParityGoldenTests
             take.Inject("Keys", 0xB0, 64, 0);
             take.Inject("Keys", 0xC1, 5);
             return Task.CompletedTask;
-        });
+        }, sends: 8);
         Verify(take);
     }
 
@@ -133,7 +133,7 @@ public sealed class ParityGoldenTests
 
         // A plugin MIDI effect on the way: a reference golden (ADR 0057).
         var take = new GoldenTake(rig, "plugin-source-midi-effect-to-external", GoldenClass.Reference, "Lead (live) -> [Test Echo] -> Master; Echo's events -> Harmony [Reference Transpose +5] -> Synth");
-        await take.RenderAsync(32, LiveKeys(rig));
+        await take.RenderAsync(32, 4, LiveKeys(rig));
         Verify(take);
     }
 
@@ -173,13 +173,12 @@ public sealed class ParityGoldenTests
         });
 
         var take = new GoldenTake(rig, "route-change-while-held", GoldenClass.Exact, $"Lead (live) -> [Transpose, {instrument}] -> Master; Ext (live) -> [Transpose] -> Synth; both Transposes 0 then +7");
-        var synth = rig.Ports["Synth"];
         await take.BetweenAsync("hold E4 on Lead and Ext", () =>
         {
             take.Post("Lead", Message(0x90, 64, 100));
             take.Post("Ext", Message(0x90, 64, 100));
             return Task.CompletedTask;
-        }, () => synth.Sent.Count >= 1);
+        }, sends: 1);
         await take.RenderAsync(16);
         await take.BetweenAsync("set both Transposes to +7 (the routes change)", async () =>
         {
@@ -193,7 +192,7 @@ public sealed class ParityGoldenTests
                 return project;
             }));
             await rig.RefreshAsync();
-        });
+        }, sends: 1);
         await take.BetweenAsync("release E4 on both, and play C4 on Ext", () =>
         {
             take.Post("Lead", Message(0x80, 64, 64));
@@ -201,7 +200,7 @@ public sealed class ParityGoldenTests
             take.Post("Ext", Message(0x90, 60, 100));
             take.Post("Ext", Message(0x80, 60, 64));
             return Task.CompletedTask;
-        });
+        }, sends: 2);
         await take.RenderAsync(16, rig.Key("Lead", 2 * Block, 0x90, 60, 100), rig.Key("Lead", 6 * Block, 0x80, 60, 64));
         Verify(take, instrument);
     }
@@ -220,19 +219,18 @@ public sealed class ParityGoldenTests
         });
 
         var take = new GoldenTake(rig, "panic", GoldenClass.Exact, $"Lead (live) -> [{instrument}] -> Master; Ext (live) -> Synth; keys held, then Panic");
-        var synth = rig.Ports["Synth"];
         await take.BetweenAsync("hold A4 on Lead and C4 on Ext", () =>
         {
             take.Post("Lead", Message(0x90, 69, 100));
             take.Post("Ext", Message(0x90, 60, 100));
             return Task.CompletedTask;
-        }, () => synth.Sent.Count >= 1);
+        }, sends: 1);
         await take.RenderAsync(16);
         await take.BetweenAsync("panic", () =>
         {
             rig.Controller.Panic();
             return Task.CompletedTask;
-        }, () => synth.Sent.Count > 1, unordered: "the held note's release and the all-notes-off sweep reach the port from different engine threads (#222)");
+        }, sends: 49, unordered: "the held note's release and the all-notes-off sweep reach the port from different engine threads (#222)");
         await take.RenderAsync(16);
         Verify(take, instrument);
     }
@@ -257,7 +255,7 @@ public sealed class ParityGoldenTests
 
         var take = new GoldenTake(rig, "arrangement-via-plugin-event-source", GoldenClass.Exact,
             "Lead (melody and live) -> [Test Echo, silent] -> Master; Echo's events -> Harmony -> Synth, and -> Probe [probe] -> Master");
-        await take.RenderAsync(48, rig.Key("Lead", (20 * Block) + 17, 0x90, 81, 127), rig.Key("Lead", 24 * Block, 0x80, 81, 64));
+        await take.RenderAsync(48, 10, rig.Key("Lead", (20 * Block) + 17, 0x90, 81, 127), rig.Key("Lead", 24 * Block, 0x80, 81, 64));
         Verify(take);
     }
 
@@ -293,7 +291,7 @@ public sealed class ParityGoldenTests
         });
 
         var take = new GoldenTake(rig, "source-route-to-external", GoldenClass.Exact, "Lead (live) -> [Test Echo] -> Master; Echo's events -> Harmony [Transpose -5] -> Synth");
-        await take.RenderAsync(32, LiveKeys(rig));
+        await take.RenderAsync(32, 4, LiveKeys(rig));
         Verify(take);
     }
 

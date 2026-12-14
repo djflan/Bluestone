@@ -329,8 +329,15 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
     public List<string> Hanging { get; } = [];
 
     /// <summary>Renders, then records Master (or the probes' events) and what the ports were sent.</summary>
-    public async Task<float[]> RenderAsync(int blocks, params TestNote[] notes)
+    public Task<float[]> RenderAsync(int blocks, params TestNote[] notes) => RenderAsync(blocks, 0, notes);
+
+    /// <summary>
+    /// Renders, then records Master (or the probes' events) and what the ports were sent, once they have been sent at
+    /// least <paramref name="sends"/> messages (all ports together) and then stay quiet.
+    /// </summary>
+    public async Task<float[]> RenderAsync(int blocks, int sends, params TestNote[] notes)
     {
+        var until = Expect(sends);
         var samples = await rig.RenderAsync(blocks, [.. notes]);
         var latency = rig.LatencyFrames;
         Line(string.Create(CultureInfo.InvariantCulture, $"[render {++_renders} frames={blocks * GoldenRig.Block} latency={latency}]"));
@@ -356,19 +363,21 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
             _lastAudio = samples;
         }
 
-        await rig.SettleAsync();
+        await rig.SettleAsync(until);
         RecordPorts();
         return samples;
     }
 
     /// <summary>
-    /// A step between renders; <paramref name="until"/>, if given, is a barrier for what the step sends to ports. When the
-    /// order of what the step sends to a port is not specified (several producers), <paramref name="unordered"/> says why,
-    /// and those sends are written sorted, without indexes.
+    /// A step between renders. Its port output is recorded once the ports have been sent at least <paramref name="sends"/>
+    /// messages (all ports together, the number the scenario expects) and then stay quiet. When the order of what the step
+    /// sends to a port is not specified (several producers), <paramref name="unordered"/> says why, and those sends are
+    /// written sorted, without indexes.
     /// </summary>
-    public async Task BetweenAsync(string what, Func<Task> step, Func<bool>? until = null, string? unordered = null)
+    public async Task BetweenAsync(string what, Func<Task> step, int sends = 0, string? unordered = null)
     {
         Line(unordered is null ? "[between] " + what : $"[between] {what} (unordered: {unordered})");
+        var until = Expect(sends);
         await step();
         await rig.SettleAsync(until);
         RecordPorts(unordered is not null);
@@ -414,6 +423,19 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
         }
 
         return _text.ToString();
+    }
+
+    // A barrier for a step's or render's sends: without it, a stall longer than the quiet window would push them into the
+    // next section. More than expected is still caught: the quiet window records any extra.
+    private Func<bool>? Expect(int sends)
+    {
+        if (sends == 0)
+        {
+            return null;
+        }
+
+        var target = rig.Outputs.Sum(p => p.Port.Sent.Count) + sends;
+        return () => rig.Outputs.Sum(p => p.Port.Sent.Count) >= target;
     }
 
     private void RecordPorts(bool unordered = false)
@@ -518,7 +540,7 @@ internal sealed class GoldenTake(GoldenRig rig, string scenario, GoldenClass kin
     /// a note released while the channel's sustain pedal (CC64 at 64 or more) is down keeps sounding until pedal-up. CC120
     /// (all sound off), CC121 (reset controllers: the pedal) and CC123 (all notes off) clear what they cover.
     /// </summary>
-    private sealed class NoteLedger
+    internal sealed class NoteLedger
     {
         private readonly SortedDictionary<(int Channel, int Key), int> _held = [];
         private readonly SortedSet<(int Channel, int Key)> _sustained = [];
