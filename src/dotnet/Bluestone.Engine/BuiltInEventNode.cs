@@ -58,8 +58,10 @@ internal sealed class BuiltInEventNode : EventNode
         }
         else
         {
-            var id = new DeviceDefinitionId(events.Definition);
-            if (DeviceCatalog.BuiltIn.Find(id) is not { } definition || DeviceCatalog.BuiltIn.CreateLiveProcessor(id, ppqn) is not { } processor)
+            // The description comes from another process: a definition the catalog does not know runs nowhere.
+            if (string.IsNullOrWhiteSpace(events.Definition) || events.Definition.Length > DeviceDefinitionId.MaxLength
+                || DeviceCatalog.BuiltIn.Find(new DeviceDefinitionId(events.Definition)) is not { } definition
+                || DeviceCatalog.BuiltIn.CreateLiveProcessor(definition.Id, ppqn) is not { } processor)
             {
                 return null;
             }

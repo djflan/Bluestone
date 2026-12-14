@@ -58,21 +58,24 @@ public sealed class GraphRetirementTests
                 first.CompleteBlock(ref release, BlockStatus.PluginError);
             }
 
-            // Stalled: the worker never completes the release block, though nothing tells the engine it died.
-            var bound = (int)Math.Ceiling(AudioHost.ReleaseTimeout.TotalSeconds * Rate / Frames);
-            var blocks = 0;
+            // Stalled: the worker never completes the release block, though nothing tells the engine it died. The bound is
+            // wall-clock time, however often the job is advanced.
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             WorkerBlock replacement;
             while (!next.TryBeginBlock(out replacement))
             {
-                Assert.True(++blocks <= bound + 4, $"The successor was still held back after {blocks} blocks (bound {bound}).");
+                Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(started) < AudioHost.ReleaseTimeout * 6,
+                    "The successor was still held back long after the release bound.");
                 Render();
+                Thread.Sleep(5);
             }
 
+            var waited = System.Diagnostics.Stopwatch.GetElapsedTime(started);
             AssertNote(replacement, 61);
             next.CompleteBlock(ref replacement, BlockStatus.Ok);
             Assert.True(first.IsStopped, "The failed exchange is marked faulted, so nothing plays on it again.");
-            Assert.True(pluginError ? blocks <= 2 : blocks >= bound - 2,
-                $"The successor played after {blocks} blocks; a failed release ends at once and a stalled one at the bound ({bound}).");
+            Assert.True(pluginError ? waited < AudioHost.ReleaseTimeout : waited >= AudioHost.ReleaseTimeout * 0.9,
+                $"The successor played after {waited.TotalMilliseconds:0} ms; a failed release ends at once and a stalled one at the bound.");
 
             Load(3, nextPath);
             var reports = new List<EngineMessage>();

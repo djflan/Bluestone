@@ -17,7 +17,8 @@ internal static partial class PluginPipelineProbe
     /// a note every 40 blocks, puts out events that an event wire of the graph hands to the reference sine instrument in the
     /// same block. Both run in real worker processes at depth 1, attached to their exchanges as the engine attaches them,
     /// and every collect in a block shares one bound of 60% of the period, as the engine's device callback sets it. A
-    /// block either plugin does not deliver counts as a miss. The single-worker run is the control.
+    /// block either plugin does not deliver counts as a miss, and every scheduled event must reach the sine's input. The
+    /// single-worker run is the control.
     /// </summary>
     private static void RunSerial(ProbeOptions options)
     {
@@ -119,7 +120,8 @@ internal static partial class PluginPipelineProbe
                     }
 
                     durations[b] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                    delivered += b >= warmUp ? sourceNode.BlockEventCount : 0;
+                    // What reached the instrument through the wire, not what the source put out.
+                    delivered += b >= warmUp ? instrumentNode.BlockInputEventCount : 0;
                     if (sourceNode.FailedBlocks + instrumentNode.FailedBlocks != failedBefore)
                     {
                         _ = b < warmUp ? startupMisses++ : steadyMisses++;
@@ -151,7 +153,7 @@ internal static partial class PluginPipelineProbe
             report.Add(new Metric("plugin.call-start-lateness", "ms", Distribution: Distribution.Of(lateness)));
             report.Add(new Metric("plugin.source-deadline-misses", "blocks", source.LiveDeadlineMisses));
             report.Add(new Metric("plugin.instrument-deadline-misses", "blocks", instrument.LiveDeadlineMisses));
-            report.Notes.Add($"wire events: the transpose's steady-state output handed to the sine in the same block ({expected} scheduled after startup).");
+            report.Notes.Add($"wire events: events the sine received from the transpose through the wire in the same block, after startup ({expected} scheduled).");
             if (missed.Count > 0)
             {
                 report.Notes.Add("blocks not processed: " + string.Join("; ", missed));

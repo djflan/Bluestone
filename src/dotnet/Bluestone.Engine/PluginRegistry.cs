@@ -4,7 +4,12 @@ using Bluestone.Plugins.Protocol;
 
 namespace Bluestone.Engine;
 
-/// <summary>One driver per mapped exchange. Candidates, published owners and retiring readers each pin their instance.</summary>
+/// <summary>
+/// One driver per mapped exchange. Candidates, published owners and retiring readers each pin their instance. Leases
+/// that may drive an exchange queue for it in the order they were acquired: a route's lease, or the graph's (every graph
+/// lease for a node shares the graph's turn). A plugin MIDI effect can pass between a track's live route and the graph
+/// (ADR 0057 P2b-1) this way; the next owner drives only once the leases ahead of it are gone, after their releases.
+/// </summary>
 internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>? beforeAttach = null, Action? beforeReclaim = null,
     LeaseTiming? leaseTiming = null) : IDisposable
 {
@@ -44,8 +49,7 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
                 }
                 else
                 {
-                    var routeHandoff = driver.Route is not null && current.Driver.Route is not null;
-                    if (current.Device != device || (current.Driver != driver && !routeHandoff) || current.Link.DataPlane!.Generation != plane!.Generation
+                    if (current.Device != device || current.Link.DataPlane!.Generation != plane!.Generation
                         || current.Link.Shape != link.Shape || current.Link.CollectWait != link.CollectWait || current.Link.BypassOnFailure != link.BypassOnFailure)
                     {
                         throw new InvalidOperationException($"{name}: its plugin exchange is still owned by an incompatible binding.");
@@ -227,7 +231,7 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
                 var wasOwner = ReferenceEquals(entry.RouteOwner, lease);
                 entry.RouteHandoffs.Remove(routeNode);
                 lease.RouteNode = null;
-                if (wasOwner)
+                if (wasOwner || entry.RouteOwner is null)
                 {
                     Volatile.Write(ref entry.RouteOwner, entry.RouteHandoffs.First?.Value);
                 }
@@ -252,12 +256,7 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
 
     private Lease CreateLease(Entry entry, DescribedPluginLink link, Driver driver)
     {
-        if (driver.Route is null)
-        {
-            return new Lease(this, entry, link);
-        }
-
-        var lease = new Lease(this, entry, link, routeOwner: true);
+        var lease = new Lease(this, entry, link, routeOwner: true, graph: driver.Route is null);
         lease.RouteNode = entry.RouteHandoffs.AddLast(lease);
         if (entry.RouteOwner is null)
         {
@@ -301,21 +300,28 @@ internal sealed class PluginRegistry(bool restarted, Action<DescribedPluginLink>
         private readonly Entry _entry;
         private readonly DescribedPluginLink _link;
         private readonly bool _routeOwner;
+        private readonly bool _graph;
         private PluginRegistry? _registry;
 
         internal LinkedListNode<Lease>? RouteNode { get; set; }
 
-        public Lease(PluginRegistry registry, Entry entry, DescribedPluginLink link, bool routeOwner = false)
+        public Lease(PluginRegistry registry, Entry entry, DescribedPluginLink link, bool routeOwner = false, bool graph = false)
         {
             _registry = registry;
             _entry = entry;
             _link = link;
             _routeOwner = routeOwner;
+            _graph = graph;
         }
 
         public AttachedPluginInstance Instance => _entry.Instance!;
 
-        public bool CanActivate => !_routeOwner || ReferenceEquals(Volatile.Read(ref _entry.RouteOwner), this);
+        /// <summary>
+        /// Whether this lease may drive the exchange now: it is first in the queue, or it is the graph's and the graph's
+        /// turn has come. A lease that never drives (one the graph only keeps) is not queued. Any thread; allocation-free.
+        /// </summary>
+        public bool CanActivate => !_routeOwner || Volatile.Read(ref _entry.RouteOwner) is var owner
+            && (ReferenceEquals(owner, this) || (_graph && owner is { _graph: true }));
 
         public int PreparedLatency
         {

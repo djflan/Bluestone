@@ -48,6 +48,9 @@ public sealed class EventWireEngineTests
         Assert.Equal(["f=0 904D64", "f=1500 90515A", "f=3000 804D40", "f=4500 805140", "f=4500 905450", "f=4500 905946", "f=6000 805940", "f=7500 805440"], a);
         Assert.Equal(a, b);
         Assert.Empty(take.Hanging);
+
+        // Neither way is left out for sharing the effect, as one route per effect once did.
+        Assert.Empty(rig.Controller.Live.RouteProblems);
     }
 
     [Fact]
@@ -75,6 +78,7 @@ public sealed class EventWireEngineTests
         // Both sources' notes (Echo puts out its input an octave up), transposed, at their own frames.
         Assert.Equal(["f=0 904D64", "f=1500 90545A", "f=3000 804D40", "f=4500 805440"], probe);
         Assert.Empty(take.Hanging);
+        Assert.Empty(rig.Controller.Live.RouteProblems);
     }
 
     private static string[] Lines(GoldenTake take) => take.Finish().Split('\n');

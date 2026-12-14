@@ -529,7 +529,7 @@ internal sealed class AudioHost : IDisposable
         var old = Interlocked.Exchange(ref _realizer, null);
         old?.Dispose();
         var empty = new Dictionary<Guid, (PluginNode, int)>();
-        var release = PrepareReleases(empty, engine?.BlockFrames ?? 0, engine?.SampleRate ?? 0);
+        var release = PrepareReleases(empty, engine?.BlockFrames ?? 0);
         if (RouteOwner is { } midi)
         {
             var clear = midi.PrepareInstruments(null, null, empty, static () => { }, release.Pending, release.Jobs);
@@ -736,7 +736,7 @@ internal sealed class AudioHost : IDisposable
             prepared = realizer.PrepareGraph(description, node =>
             {
                 var lease = candidate[node.Key];
-                return (lease.PreparedLatency, lease.Activate);
+                return (lease.PreparedLatency, lease.Activate, () => lease.CanActivate);
             });
         }
         catch
@@ -763,7 +763,7 @@ internal sealed class AudioHost : IDisposable
             }
         }
 
-        var release = PrepareReleases(instruments, engine.BlockFrames, engine.SampleRate);
+        var release = PrepareReleases(instruments, engine.BlockFrames);
         realized.Graph.PrepareReleaseBarriers(instruments.Where(p => release.Pending.ContainsKey(p.Key))
             .ToDictionary(p => p.Value.Item1, p => release.Pending[p.Key]));
         engine.PreparePublication(realized.Graph);
@@ -848,12 +848,12 @@ internal sealed class AudioHost : IDisposable
 
     private sealed record ReleasePlan(Dictionary<Guid, PluginNode.Retirement> Pending, Dictionary<PluginNode, PluginNode.Retirement> Jobs);
 
-    // A retired node's releases that a worker has not completed by then fail, boundedly (#225).
+    // A retired node's release block that a worker leaves pending this long fails, boundedly (#225).
     internal static readonly TimeSpan ReleaseTimeout = TimeSpan.FromMilliseconds(500);
 
-    private ReleasePlan PrepareReleases(IReadOnlyDictionary<Guid, (PluginNode Node, int Delay)> instruments, int frames, int sampleRate)
+    private ReleasePlan PrepareReleases(IReadOnlyDictionary<Guid, (PluginNode Node, int Delay)> instruments, int frames)
     {
-        var bound = frames > 0 && sampleRate > 0 ? Math.Max(1, (int)Math.Ceiling(ReleaseTimeout.TotalSeconds * sampleRate / frames)) : int.MaxValue;
+        var bound = (long)(ReleaseTimeout.TotalSeconds * Stopwatch.Frequency);
         var pending = _pendingPluginReleases.Where(p => !p.Value.IsComplete).ToDictionary();
         var jobs = new Dictionary<PluginNode, PluginNode.Retirement>();
         foreach (var (key, entry) in _graphInstruments)

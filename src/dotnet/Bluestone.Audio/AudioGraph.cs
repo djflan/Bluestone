@@ -376,78 +376,78 @@ public sealed class AudioGraph
         return delayed;
     }
 
-    // What a consumer's event wires bring this block, in the same block (ADR 0057): first the releases owed by wires that
-    // went or lost a release, then every source's events in wire order. When they do not all fit, new notes are shed
-    // first; a note-off or pedal-up that still does not fit makes its wire release everything it holds next.
-    private int Gather(NodeEntry entry, Span<PluginEvent> into)
+    // The releases a consumer's event wires owe (ADR 0057), ahead of anything else it is given this block: wires that went,
+    // and wires that lost a release. What does not fit stays owed.
+    private static int GatherReleases(NodeEntry entry, Span<PluginEvent> into)
     {
         var count = 0;
         foreach (var wire in entry.RetiredWires)
         {
+            wire.Seal();
             count += wire.Release(into[count..]);
         }
 
-        var inputs = entry.EventInputs;
-        var total = 0;
-        foreach (var input in inputs)
+        foreach (var input in entry.EventInputs)
         {
             if (input.Wire.ReleaseOwed)
             {
                 count += input.Wire.Release(into[count..]);
             }
+        }
 
-            if (!input.Wire.ReleaseOwed)
+        return count;
+    }
+
+    // What a consumer's event wires bring this block, in the same block, in wire order and each source's order. When it
+    // does not all fit, new notes are shed first, keeping the order of what is delivered; a note-off or pedal-up that
+    // still does not fit makes its wire release everything it holds next (and deliver nothing new until then).
+    private int GatherEvents(NodeEntry entry, Span<PluginEvent> into)
+    {
+        var inputs = entry.EventInputs;
+        var total = 0;
+        var reserved = 0;
+        foreach (var input in inputs)
+        {
+            if (input.Wire.ReleaseOwed)
             {
-                total += _nodes[input.From].EventCount;
+                continue;
+            }
+
+            var source = _nodes[input.From];
+            total += source.EventCount;
+            for (var i = 0; i < source.EventCount; i++)
+            {
+                reserved += PluginSchedule.IsNoteOn(source.EventBuffer[i]) ? 0 : 1;
             }
         }
 
-        if (total <= into.Length - count)
+        var count = 0;
+        var overflow = total > into.Length;
+        foreach (var input in inputs)
         {
-            foreach (var input in inputs)
+            var wire = input.Wire;
+            var source = _nodes[input.From];
+            for (var i = 0; i < source.EventCount && !wire.ReleaseOwed; i++)
             {
-                if (input.Wire.ReleaseOwed)
+                ref readonly var e = ref source.EventBuffer[i];
+                var start = PluginSchedule.IsNoteOn(e);
+                if (!start)
                 {
+                    reserved--;
+                }
+
+                // A start goes in only if the releases and other events still to come keep their places.
+                if (start ? count + 1 + (overflow ? reserved : 0) <= into.Length : count < into.Length)
+                {
+                    wire.Track(e);
+                    into[count++] = e;
                     continue;
                 }
 
-                var source = _nodes[input.From];
-                for (var i = 0; i < source.EventCount; i++)
+                wire.Drop();
+                if (EventWire.EndsSomething(e))
                 {
-                    input.Wire.Track(source.EventBuffer[i]);
-                    into[count++] = source.EventBuffer[i];
-                }
-            }
-
-            return count;
-        }
-
-        for (var pass = 0; pass < 2; pass++)
-        {
-            foreach (var input in inputs)
-            {
-                var wire = input.Wire;
-                var source = _nodes[input.From];
-                for (var i = 0; i < source.EventCount && !wire.ReleaseOwed; i++)
-                {
-                    ref readonly var e = ref source.EventBuffer[i];
-                    if (PluginSchedule.IsNoteOn(e) != (pass == 1))
-                    {
-                        continue;
-                    }
-
-                    if (count < into.Length)
-                    {
-                        wire.Track(e);
-                        into[count++] = e;
-                        continue;
-                    }
-
-                    wire.Drop();
-                    if (EventWire.EndsSomething(e))
-                    {
-                        wire.LatchRelease();
-                    }
+                    wire.LatchRelease();
                 }
             }
         }
@@ -471,8 +471,18 @@ public sealed class AudioGraph
 
         public EventWire[] Retired => _entry?.RetiredWires ?? [];
 
+        /// <summary>Writes the releases the wires owe into <paramref name="into"/>; returns how many. Call before anything else the node is given.</summary>
+        public int GatherReleases(Span<PluginEvent> into) => _entry is null ? 0 : AudioGraph.GatherReleases(_entry, into);
+
         /// <summary>Writes this block's wired events into <paramref name="into"/>; returns how many.</summary>
-        public int Gather(Span<PluginEvent> into) => _graph is null || _entry is null ? 0 : _graph.Gather(_entry, into);
+        public int GatherEvents(Span<PluginEvent> into) => _graph is null || _entry is null ? 0 : _graph.GatherEvents(_entry, into);
+
+        /// <summary>The releases owed, then this block's wired events; returns how many.</summary>
+        public int Gather(Span<PluginEvent> into)
+        {
+            var count = GatherReleases(into);
+            return count + GatherEvents(into[count..]);
+        }
     }
 
     internal readonly record struct EventWireInput(int From, EventWire Wire);

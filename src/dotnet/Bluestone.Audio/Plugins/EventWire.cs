@@ -17,6 +17,7 @@ public sealed class EventWire
     private readonly bool[] _pedals = new bool[16];
     private int _held;
     private int _releaseOwed;
+    private int _sealed;
     private long _dropped;
 
     /// <param name="source">The node whose output events the wire carries.</param>
@@ -34,8 +35,14 @@ public sealed class EventWire
     /// <summary>Events the wire could not deliver (the consumer's input was full, or a release was owed). Any thread.</summary>
     public long Dropped => Interlocked.Read(ref _dropped);
 
-    /// <summary>Whether the wire holds nothing at its consumer and owes no release. Any thread.</summary>
-    public bool IsQuiet => Volatile.Read(ref _held) == 0 && Volatile.Read(ref _releaseOwed) == 0;
+    /// <summary>
+    /// Whether the wire holds nothing at its consumer, owes no release, and can hold nothing again: a graph that no
+    /// longer carries it has rendered its consumer, so no older graph still rendering can deliver on it. Any thread.
+    /// </summary>
+    public bool IsQuiet => Volatile.Read(ref _sealed) != 0 && Volatile.Read(ref _held) == 0 && Volatile.Read(ref _releaseOwed) == 0;
+
+    /// <summary>A graph that retired the wire renders its consumer: nothing delivers on it after this. Executor thread.</summary>
+    internal void Seal() => Volatile.Write(ref _sealed, 1);
 
     /// <summary>Whether a release is owed: the wire delivers nothing new until it has released what it holds.</summary>
     internal bool ReleaseOwed => _releaseOwed != 0;
