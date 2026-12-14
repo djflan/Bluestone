@@ -1,0 +1,17 @@
+# bluestone-golden v1
+scenario: arrangement-to-instrument
+class: exact
+audio-platform: osx-arm64
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Lead (melody) -> [probe] -> Master
+[render 1 frames=12288 latency=256]
+in probe0 f=0 903C64
+in probe0 f=1500 90405A
+in probe0 f=2250 B00140
+in probe0 f=3000 803C40
+in probe0 f=4500 804040
+in probe0 f=4500 904350
+in probe0 f=4500 904846
+in probe0 f=6000 804840
+in probe0 f=7500 804340
+hanging probe0: none

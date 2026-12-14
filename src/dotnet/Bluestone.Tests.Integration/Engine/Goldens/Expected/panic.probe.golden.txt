@@ -1,0 +1,66 @@
+# bluestone-golden v1
+scenario: panic
+class: exact
+audio-platform: osx-arm64
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Lead (live) -> [probe] -> Master; Ext (live) -> Synth; keys held, then Panic
+[between] hold A4 on Lead and C4 on Ext
+post Lead 904564
+post Ext 903C64
+out Synth #0 now 903C64
+[render 1 frames=4096 latency=256]
+in probe0 f=0 904564
+[between] panic (unordered: the held note's release and the all-notes-off sweep reach the port from different engine threads (#222))
+out Synth * now 803C40
+out Synth * now B04000
+out Synth * now B07800
+out Synth * now B07B00
+out Synth * now B14000
+out Synth * now B17800
+out Synth * now B17B00
+out Synth * now B24000
+out Synth * now B27800
+out Synth * now B27B00
+out Synth * now B34000
+out Synth * now B37800
+out Synth * now B37B00
+out Synth * now B44000
+out Synth * now B47800
+out Synth * now B47B00
+out Synth * now B54000
+out Synth * now B57800
+out Synth * now B57B00
+out Synth * now B64000
+out Synth * now B67800
+out Synth * now B67B00
+out Synth * now B74000
+out Synth * now B77800
+out Synth * now B77B00
+out Synth * now B84000
+out Synth * now B87800
+out Synth * now B87B00
+out Synth * now B94000
+out Synth * now B97800
+out Synth * now B97B00
+out Synth * now BA4000
+out Synth * now BA7800
+out Synth * now BA7B00
+out Synth * now BB4000
+out Synth * now BB7800
+out Synth * now BB7B00
+out Synth * now BC4000
+out Synth * now BC7800
+out Synth * now BC7B00
+out Synth * now BD4000
+out Synth * now BD7800
+out Synth * now BD7B00
+out Synth * now BE4000
+out Synth * now BE7800
+out Synth * now BE7B00
+out Synth * now BF4000
+out Synth * now BF7800
+out Synth * now BF7B00
+[render 2 frames=4096 latency=256]
+in probe0 f=0 804540
+hanging Synth: none
+hanging probe0: none

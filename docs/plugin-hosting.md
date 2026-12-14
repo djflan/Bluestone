@@ -41,7 +41,7 @@ verified is listed under [Not done](#not-done).
 | `Bluestone.Engine` | engine | Plugins, Protocol | With the engine process (ADR 0044), drives the data plane through its own handle on each exchange; Bluestone keeps the control plane ([Data plane](#data-plane)) |
 | `Bluestone.PluginWorker` | worker | Protocol, `bluestone_plugin_host` | Instance-host mode and scan mode; the reference plugins; `NativePlugin` over the Rust host |
 | `src/native/crates/bluestone_plugin_host` | worker | (Rust) `vst3`, `clap-sys` | Loads VST 3 and CLAP modules: instances, parameters, state, processing (with a sidechain), host callbacks, editor windows and their header; C ABI version 5 (adds whether a plugin has an event output and an instrument's sidechain) |
-| `src/native/crates/bluestone_test_plugins` | tests only | (Rust) `vst3`, `clap-sys` | Test Gain, Test Sine, Test Transpose as a `.vst3` bundle and a `.clap` module, packaged by `src/dotnet/NativeTestPlugins.targets` |
+| `src/native/crates/bluestone_test_plugins` | tests only | (Rust) `vst3`, `clap-sys` | Test Gain, Test Sine, Test Transpose, Test Key, Test Echo, Test Trigger, Test Carrier and Test Probe (writes the events it receives into its audio output; the parity goldens read it through CLAP) as a `.vst3` bundle and a `.clap` module, packaged by `src/dotnet/NativeTestPlugins.targets` |
 
 Everything is C# except the plugin host, which is Rust because it loads native plugin binaries (ADR 0026's
 native-interface reason; ADR 0033). The data plane stays C#: nothing has measured a need for anything else.

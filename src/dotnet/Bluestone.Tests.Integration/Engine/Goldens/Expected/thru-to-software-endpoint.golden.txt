@@ -1,0 +1,26 @@
+# bluestone-golden v1
+scenario: thru-to-software-endpoint
+class: exact
+audio-platform: osx-arm64
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Keys (loopback input) -> thru track Thru -> [Transpose +12] -> Synth (loopback port)
+[between] select Keys as the input and Thru as the thru track
+[between] play, with a short system exclusive message among the channel messages
+in-port Keys 903C64
+in-port Keys 90405A
+in-port Keys B0407F
+in-port Keys F07D0102F7
+in-port Keys E00048
+in-port Keys 803C40
+in-port Keys 804000
+in-port Keys B04000
+in-port Keys C105
+out Synth #0 now 904864
+out Synth #1 now 904C5A
+out Synth #2 now B0407F
+out Synth #3 now E00048
+out Synth #4 now 804840
+out Synth #5 now 804C00
+out Synth #6 now B04000
+out Synth #7 now C105
+hanging Synth: none

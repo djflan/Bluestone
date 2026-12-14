@@ -1,0 +1,12 @@
+# bluestone-golden v1
+scenario: live-builtins-to-instrument
+class: exact
+audio-platform: osx-arm64
+rate: 48000 block: 256 ppqn: 480 tempo: 120
+setup: Lead (live) -> [Transpose +7, Arpeggiator 1/32 up, sine] -> Master; not monitored, then monitored
+[render 1 frames=8192 latency=256]
+audio master sha256=93CC8251BA7930A44C0169C8BF80144F first=1281 peaks=0*5 0.1968*1 0.1969*1 0.1968*1 0.1969*1 0.1968*2 0.1497*1 0*4 0.1769*1 0.1772*6 0.0893*1 0*8
+[between] monitor Lead (its instrument at depth 1)
+[render 2 frames=8192 latency=0]
+audio master sha256=3BA274EC11C9953218487CECE8B58545 first=1025 peaks=0*4 0.1968*1 0.1969*1 0.1968*1 0.1969*1 0.1968*1 0.1969*1 0.1505*1 0*4 0.1758*1 0.1772*6 0.0893*1 0*9
+tail master: silent

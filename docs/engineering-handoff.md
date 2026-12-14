@@ -195,6 +195,10 @@ Format 3 projects must play and export exactly as they did before the routing mo
 
 Hash = `PlanDump.Hash(PlanDump.PlaybackStream(plan))` / `ExportStream`. Old diagnostics for `format3-routing-full`: Orphan, Settings only, Unrouted are "not routed"; Pad has 1 clip event replaced by automation and 1 lane dropped after the channel override. `MidiOneOutputGoldenTests` and `PlanEquivalenceTests` (format 2 fixtures) must stay green unchanged. The fixtures live in `src/dotnet/Bluestone.Tests.Unit/Infrastructure/Fixtures/` and must never be regenerated.
 
+The engine-graph migration (epic #208) is checked against the P2a parity goldens
+(`src/dotnet/Bluestone.Tests.Integration/Engine/Goldens/`). Their format, comparison classes and known expected
+changes are documented in `Golden.cs`. Re-record them only in a reviewed diff (`BLUESTONE_GOLDENS=record`).
+
 Ordering that must be preserved: plan events sort by `(tick, EventPhase, source track index, index within source)`; initial voice events use negative indexes so they precede the track's events in the same phase; split SysEx joining is per source track.
 
 ## 6. Not verified
@@ -240,6 +244,14 @@ follow-ups.
 
 - **Panic:** a queued immediate MIDI note-on can be sent after the Panic sweep. The shared playback queue ordering
   is tracked in [#222](https://github.com/djflan/Bluestone/issues/222), separately from engine plugin lease retirement.
+- **P2a parity goldens ([#211](https://github.com/djflan/Bluestone/issues/211)):**
+  - The plugin-source → external-output goldens can fail spuriously if a test render stalls for more than 250 ms
+    while a source note is held: the engine route's silent-source release runs on the wall clock. This is deferred
+    to P2b-1 ([#212](https://github.com/djflan/Bluestone/issues/212)), which removes that pump.
+  - External `out` lines record no dispatch time (format v1). P2b-3
+    ([#214](https://github.com/djflan/Bluestone/issues/214)) defines v2 due times.
+  - Audio hashes are exact only on the platform that recorded them.
+  - The Arpeggiator one-frame offset at depth 2 is [#234](https://github.com/djflan/Bluestone/issues/234).
 - **P1b MIDI output lease hardware validation ([#210](https://github.com/djflan/Bluestone/issues/210)):** software
   tests prove forwarded close/release ordering through `Local.Send`, not physical delivery. Hardware endpoint timing,
   unplug/reconnect, and stuck-note behavior remain unverified; software-only results are preliminary for these checks.
