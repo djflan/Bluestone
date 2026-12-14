@@ -451,6 +451,7 @@ reserved/padding words do not add graph behavior. Invalid images are rejected du
 | `Connect` | Audio output `A` wire tapped at node `B` main audio input. |
 | `ConnectSidechain` | Audio output `A` tapped at node `B` sidechain input, mixed/aligned separately. |
 | `ConnectEvents` | Event output `A` tapped at `B` event input, imposing source-before-target order. At the base this step is only an order/latency dependency; delivery comes from the paired live route. `Level` is a nonnegative integral frame count, **not dB**. `ProjectAudioGraph.ConnectEventSources` uses it to account for intermediate plugin MIDI effects; lower those as real nodes and count their latency once. Compensation delays use typed frame metadata. |
+| `WireEvents` (image 8, P2b-1) | Event output `A` delivered to `B`'s event input in the same block, at each event's frame; `A` renders first and its latency is compensated at `B`. `B` is a plugin or an `EventDevice` node (a built-in live device, a connection's channel map, or a silent stand-in for a plugin effect that cannot run). The engine-mode describer lowers every way from a run-time source to a plugin instrument into these wires and nodes; `ConnectEvents` remains the in-process host's order-only form. |
 | `Monitor` | `A` marks a node/path for low-latency monitor compensation policy. It neither opens an input nor creates a display tap. |
 | `ConnectToStrip` | Output of node `A` tapped at strip `B`'s summed input. |
 | `ConnectToMaster` | Output of node `A` tapped at the Master input bus. |
@@ -598,6 +599,21 @@ are the three P2e landings listed above.
 - **Stalled-worker retirement.** [#225](https://github.com/djflan/Bluestone/issues/225)
   (bounded retirement when a plugin DSP worker stalls) is resolved on the permanent graph
   retirement path in P2b-1 #212, before M1. Route-side retirement is not hardened further.
+  Implemented: a retired plugin node's release job fails after 500 ms of blocks without the
+  worker completing its release block, or at once on a release `PluginError`. It marks that
+  exchange faulted, so no successor plays on it, and the engine reports an `EngineProblem`.
+  Recovery is not automatic: the plugin stays silent until its worker is restarted, and notes
+  it held may still sound inside it.
+- **P2b-1 event wires (#212).** Each wire's consumer keeps a per-wire ledger of the notes and
+  pedals it delivered. When the wire goes (removed, rebound to another node object, or refused
+  for closing a loop) the consumer releases them first; a release that does not fit latches a
+  release of everything the wire holds, and new note-ons are shed before releases without
+  reordering what is delivered. This covers input-capacity overflow only: a release carried by a
+  block the consumer's worker withdraws is lost like any other input of that block until
+  [#236](https://github.com/djflan/Bluestone/issues/236) (an M1 gate). Wires are identified by
+  their two node objects, not by route handles. A plugin MIDI effect can pass between a track's
+  live route and the graph until P2b-2: registry leases queue for its exchange in turns, and a
+  graph node renders silent until its turn comes.
 - **Evidence policy.** The full 0043 matrix runs in P2a (the single pre-cutover baseline), in
   stories whose deliverable is a timing path (P2b-2, P2b-3, P2e.2, P2e.3) and at milestone
   gates. Other stories run the allocation check (**0 bytes**) and the targeted probe for the

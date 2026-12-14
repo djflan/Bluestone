@@ -8,10 +8,11 @@ namespace Bluestone.Tests.Unit.Engine;
 public sealed class EngineChannelTests
 {
     [Fact]
-    public void Protocol17_RejectsProtocolsWithoutAcknowledgedOutputClose()
+    public void Protocol18_RejectsProtocolsWithoutGraphEventWires()
     {
-        Assert.Equal(17, EngineLimits.Version);
-        Assert.True(EngineLimits.IsCompatible(17));
+        Assert.Equal(18, EngineLimits.Version);
+        Assert.True(EngineLimits.IsCompatible(18));
+        Assert.False(EngineLimits.IsCompatible(17));
         Assert.False(EngineLimits.IsCompatible(16));
         Assert.False(EngineLimits.IsCompatible(15));
         Assert.False(EngineLimits.IsCompatible(14));

@@ -22,9 +22,10 @@ namespace Bluestone.Engine;
 /// plugin instrument at depth 1, from the input path into the device callback, through a block exchange that a stand-in
 /// worker thread answers. Prints the bytes allocated by each; exits 0 when there were none, the notes came out
 /// transposed, the clip was heard, and the live notes were heard and measured. Step 8 (ADR 0056): live notes go into a
-/// stand-in plugin with an event output, whose audio reaches nothing, and its events go on through run-time source routes
-/// into an instrument and to a forwarded output; its worker stalls now and then, so what it sounded is released. The
-/// routes are bound before the graph that holds the source is published, and the rendering and live threads allocate nothing.
+/// stand-in plugin with an event output, whose audio reaches nothing, and its events go on through event wires and a
+/// built-in event node into an instrument (ADR 0057) and through a run-time source route to a forwarded output; its worker
+/// stalls now and then, so what it sounded is released. The route is bound before the graph that holds the source is
+/// published, and the rendering and live threads allocate nothing.
 /// The published-lease check separately exercises AudioHost's production binding path, with an old reader held across
 /// commit, worker acknowledgement of retired input releases, and a new reader during registry reclaim.
 /// </summary>
@@ -296,7 +297,6 @@ internal static partial class AllocationCheck
             Apply(midi, new OpenOutput(1, "test", "out", "Out", Forwarded: true, Scheduled: false));
             Apply(midi, new SetSlots([1]));
             Apply(midi, new SetRoute(1, keys, -1, 960 * 34, [], source));
-            Apply(midi, new SetRoute(2, Guid.NewGuid(), -1, 960 * 34, [], synth, source));
             Apply(midi, new SetRoute(3, Guid.NewGuid(), 1, 960 * 34, [], null, source));
             host.Apply(new LoadAudioGraph(2, SourceGraph(folder, 2, shape, synth, source), Rate, Block));
             host.RunPending();
@@ -359,7 +359,8 @@ internal static partial class AllocationCheck
         }
     }
 
-    // An instrument at depth 1 into the master, and (in the second graph) a plugin with an event output whose audio goes nowhere.
+    // An instrument at depth 1 into the master, and (in the second graph) a plugin with an event output whose audio goes
+    // nowhere and whose events reach the instrument through a built-in event node.
     private static string SourceGraph(string folder, int id, ExchangeOptions shape, Guid synth, Guid? source)
     {
         var builder = new AudioGraphDescriptionBuilder();
@@ -371,11 +372,19 @@ internal static partial class AllocationCheck
         List<Guid> keys = [synth];
         if (source is { } key)
         {
-            builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, key, "Source")
+            var from = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, key, "Source")
             {
                 Link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(2), false, 0, new PluginDataPlane(Path.Combine(folder, "source.bsx"), 1, shape)),
             });
             keys.Add(key);
+
+            // Its events reach the instrument through event wires and a built-in event node, in the same block (ADR 0057).
+            var transpose = builder.AddNode(new DescribedNode(DescribedNodeKind.EventDevice, new Guid(9, 0, 0, [0, 0, 0, 0, 0, 0, 0, 9]), "Transpose")
+            {
+                Events = new DescribedEventDevice(Domain.Devices.BuiltInDevices.Transpose.Id.Value, 0, 960 * 34),
+            });
+            builder.WireEvents(from, transpose);
+            builder.WireEvents(transpose, node);
         }
 
         var path = Path.Combine(folder, $"graph-{id}.bsgr");

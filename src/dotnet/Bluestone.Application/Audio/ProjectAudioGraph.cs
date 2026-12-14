@@ -14,6 +14,7 @@ using Bluestone.Domain.Time;
 using Bluestone.Plugins;
 using Bluestone.Plugins.Protocol.Exchange;
 using Bluestone.Signal;
+using Bluestone.Signal.Live;
 
 namespace Bluestone.Application.Audio;
 
@@ -53,6 +54,7 @@ public sealed class ProjectAudioGraph : IDisposable
     private readonly int _sampleRate;
     private readonly int _blockFrames;
     private readonly Func<DeviceId, PluginInstance?> _instances;
+    private readonly bool _eventWires;
     private readonly AudioGraphRealizer _realizer;
     private readonly Lock _monitorGate = new();
     private ImmutableHashSet<DeviceId> _monitored = [];
@@ -61,11 +63,16 @@ public sealed class ProjectAudioGraph : IDisposable
     /// <param name="sampleRate">The engine's rate.</param>
     /// <param name="blockFrames">The engine's block size.</param>
     /// <param name="instances">The running plugin instance of a device, if any (the plugin bridge).</param>
-    public ProjectAudioGraph(int sampleRate, int blockFrames, Func<DeviceId, PluginInstance?> instances)
+    /// <param name="eventWires">
+    /// Describe a run-time source's events into plugin instruments as event wires through graph nodes (ADR 0057), for the
+    /// engine process. Otherwise (the in-process host) the graph only orders the source first, and live routes deliver.
+    /// </param>
+    public ProjectAudioGraph(int sampleRate, int blockFrames, Func<DeviceId, PluginInstance?> instances, bool eventWires = false)
     {
         _sampleRate = sampleRate;
         _blockFrames = blockFrames;
         _instances = instances ?? throw new ArgumentNullException(nameof(instances));
+        _eventWires = eventWires;
         _realizer = new AudioGraphRealizer(sampleRate, blockFrames, described => instances(new DeviceId(described.Key)));
         _realizer.LatencyChanged += (_, _) => LatencyChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -253,6 +260,8 @@ public sealed class ProjectAudioGraph : IDisposable
         private readonly ImmutableHashSet<DeviceId> _livePlayed = owner.LivePlayed;
         private readonly Dictionary<TrackId, int> _stripIndex = [];
         private readonly Dictionary<DeviceId, int> _pluginNodes = [];
+        private readonly Dictionary<Guid, int> _eventNodes = [];
+        private readonly HashSet<(int From, int To)> _wired = [];
         private int? _masterInput;
         private ImmutableArray<SignalConnection> _audio = [];
 
@@ -334,7 +343,14 @@ public sealed class ProjectAudioGraph : IDisposable
                 _builder.AddMasterBusMeterPoint(MasterInputJunctionOf(project.Id));
             }
 
-            ConnectEventSources();
+            if (owner._eventWires)
+            {
+                WireEventSources();
+            }
+            else
+            {
+                ConnectEventSources();
+            }
 
             // Nodes of every device and track in the project are kept, even those this graph does not play.
             var retained = project.Chains.SelectMany(c => c.Devices).Select(d => d.Id.Value).Concat(project.Sequence.Tracks.Select(t => t.Id.Value));
@@ -662,11 +678,126 @@ public sealed class ProjectAudioGraph : IDisposable
             }
         }
 
+        // A run-time source's output reaches the plugin instruments it plays through event wires (ADR 0057), in the same
+        // block: every way from the source to an instrument becomes wires through nodes for what it passes. A plugin MIDI
+        // effect, a built-in live device and a connection's channel mapping are each one node, whatever reaches them: ways
+        // that share one fan out from it, and several sources reaching one merge at its input. Built-in devices the engine
+        // has no live processor for pass events through, as at plan time.
+        private void WireEventSources()
+        {
+            foreach (var chain in project.Chains.Where(c => !_chains.ContainsKey(c.Id)
+                && c.Devices.Any(d => LiveRoutePlan.IsRunTimeSource(d, devices) && FeedsAnInstrument(d.Id))))
+            {
+                Fold(chain);
+            }
+
+            var ppqn = LiveContext.PpqnOf(project).TicksPerQuarterNote;
+            foreach (var (device, source) in _pluginNodes.ToList())
+            {
+                foreach (var plan in LiveRoutePlan.FindAllFrom(project, device, devices, (_, _) => null))
+                {
+                    if (plan.Target != LiveTargetKind.Software || plan.Instrument is not { } instrument || !_pluginNodes.TryGetValue(instrument, out var target))
+                    {
+                        continue;
+                    }
+
+                    var from = source;
+                    foreach (var stage in plan.Stages)
+                    {
+                        if (StageNode(stage, from, ppqn) is { } node)
+                        {
+                            Wire(from, node);
+                            from = node;
+                        }
+                    }
+
+                    Wire(from, target);
+                }
+            }
+        }
+
+        private void Wire(int from, int to)
+        {
+            if (_wired.Add((from, to)))
+            {
+                _builder.WireEvents(from, to);
+            }
+        }
+
+        // The node a way's stage runs in, after node `from`; null for a device that passes events through.
+        private int? StageNode(LiveRouteStage stage, int from, int ppqn)
+        {
+            if (stage.Device is not { } device)
+            {
+                // A connection's forced channel or mapping, applied to what comes from `from`.
+                int[] table = stage.Mapping is { } mapping ? LiveMappingProcessor.Table(mapping) : [.. Enumerable.Repeat(stage.Channel!.Value.Index, 16)];
+                var key = MapKey(_builder.KeyOf(from), table);
+                return EventNode(key, () => new DescribedNode(DescribedNodeKind.EventDevice, key, "Channel mapping")
+                {
+                    Events = new DescribedEventDevice(string.Empty, 0, ppqn) { Map = [.. table] },
+                });
+            }
+
+            var definition = devices.Find(device.Definition.Id);
+            if (DeviceCatalog.BuiltIn.HasLiveProcessor(device.Definition.Id))
+            {
+                return EventNode(device.Id.Value, () => new DescribedNode(DescribedNodeKind.EventDevice, device.Id.Value, device.DisplayName)
+                {
+                    Events = new DescribedEventDevice(device.Definition.Id.Value, 0, ppqn)
+                    {
+                        Parameters = [.. (DeviceCatalog.BuiltIn.Find(device.Definition.Id)?.Parameters ?? [])
+                            .Select(p => new DescribedParameterValue(p.Id.Value, (device.ValueOf(p.Id) ?? p.DefaultValue).Value))],
+                    },
+                });
+            }
+
+            if (!device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal) || definition is null)
+            {
+                return null;
+            }
+
+            // A plugin MIDI effect: its one instance, at depth 1 so its output is played in the same block. One that
+            // cannot run puts out nothing of what it handles (ADR 0056).
+            if (_eventNodes.TryGetValue(device.Id.Value, out var existing))
+            {
+                return existing;
+            }
+
+            if (NodeOf(device, sameBlock: true) is { } plugin)
+            {
+                return _eventNodes[device.Id.Value] = _builder.AddNode(plugin);
+            }
+
+            var handles = definition.Handles == EventClass.None ? EventClass.Transmitted : definition.Handles;
+            return EventNode(device.Id.Value, () => new DescribedNode(DescribedNodeKind.EventDevice, device.Id.Value, device.DisplayName)
+            {
+                Events = new DescribedEventDevice(string.Empty, (int)handles, ppqn),
+            });
+        }
+
+        private int EventNode(Guid key, Func<DescribedNode> create) =>
+            _eventNodes.TryGetValue(key, out var index) ? index : _eventNodes[key] = _builder.AddNode(create());
+
+        // A mapping node's key: the node it maps and its table, so the same mapping of the same output is one node.
+        private static Guid MapKey(Guid from, int[] table)
+        {
+            Span<byte> input = stackalloc byte[16 + (16 * sizeof(int))];
+            from.TryWriteBytes(input);
+            for (var i = 0; i < table.Length; i++)
+            {
+                BitConverter.TryWriteBytes(input[(16 + (i * sizeof(int)))..], table[i]);
+            }
+
+            Span<byte> hash = stackalloc byte[32];
+            SHA256.HashData(input, hash);
+            return new Guid(hash[..16]);
+        }
+
         // Whether a run-time source's output is played by a plugin instrument (ADR 0056): only then is it run at depth 1.
         private bool FeedsAnInstrument(DeviceId device) =>
-            LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null).Any(p => p.Target == LiveTargetKind.Software && p.Instrument is { } i && owner._instances(i) is not null);
+            (owner._eventWires ? LiveRoutePlan.FindAllFrom(project, device, devices, (_, _) => null) : LiveRoutePlan.FindFrom(project, device, devices, (_, _) => null)).Any(p => p.Target == LiveTargetKind.Software && p.Instrument is { } i && owner._instances(i) is not null);
 
-        private DescribedNode? NodeOf(DeviceInstance device)
+        private DescribedNode? NodeOf(DeviceInstance device, bool sameBlock = false)
         {
             if (owner._instances(device.Id) is not { } instance)
             {
@@ -691,7 +822,7 @@ public sealed class ProjectAudioGraph : IDisposable
             var schedule = Schedule(feed?.Events ?? [], parameters?.Changes ?? [], project.Sequence.TempoMap, owner._sampleRate);
             var request = instance.Request;
             // Played live, or a run-time source whose output is played in the same block (ADR 0056): no pipelining.
-            var depth = _livePlayed.Contains(device.Id) || FeedsAnInstrument(device.Id) ? 1 : instance.PipelineDepth;
+            var depth = sameBlock || _livePlayed.Contains(device.Id) || FeedsAnInstrument(device.Id) ? 1 : instance.PipelineDepth;
             var link = new DescribedPluginLink(
                 instance.ExchangeShape,
                 depth,

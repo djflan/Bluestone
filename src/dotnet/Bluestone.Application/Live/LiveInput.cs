@@ -29,13 +29,14 @@ internal sealed record LiveContext(
     /// The live clock's resolution: the sequence's, multiplied as far as it goes up to 64 times, so a tick is finer than a
     /// sample at usual tempos and events keep their frame through plugin stages. Devices measure musical lengths in it.
     /// </summary>
-    public Ppqn Ppqn
+    public Ppqn Ppqn => PpqnOf(Project);
+
+    /// <summary>The live clock's resolution for <paramref name="project"/> (see <see cref="Ppqn"/>).</summary>
+    public static Ppqn PpqnOf(Project project)
     {
-        get
-        {
-            var ppqn = Project.Sequence.Ppqn.TicksPerQuarterNote;
-            return new Ppqn(ppqn * Math.Clamp(Ppqn.MaxValue / ppqn, 1, 64));
-        }
+        ArgumentNullException.ThrowIfNull(project);
+        var ppqn = project.Sequence.Ppqn.TicksPerQuarterNote;
+        return new Ppqn(ppqn * Math.Clamp(Ppqn.MaxValue / ppqn, 1, 64));
     }
 }
 
@@ -60,6 +61,8 @@ public sealed class LiveInput : IDisposable
 
     private readonly IPlaybackTransport _engine;
     private readonly IMonotonicClock _clock;
+    // Plugin effects the engine's graph runs (ADR 0057): no route may drive them. Under _gate.
+    private HashSet<DeviceId> _graphClaims = [];
     private readonly ILiveRemote? _remote;
     private readonly Lock _gate = new();
     // Every way each track's live input is heard (LiveRoutePlan.FindAll), nearest first; never empty.
@@ -479,7 +482,8 @@ public sealed class LiveInput : IDisposable
     private ImmutableArray<LiveRoutePlan> PlansFor(Project project, TrackId track, HashSet<DeviceId>? claimed = null)
     {
         var plans = LiveRoutePlan.FindAll(project, track, _devices, _endpoints);
-        var elsewhere = claimed ?? _runners.Where(r => r.Key != track).SelectMany(r => r.Value).Concat(_sources.Values.SelectMany(r => r)).SelectMany(r => r.Plan.PluginStages).ToHashSet();
+        var elsewhere = claimed ?? _runners.Where(r => r.Key != track).SelectMany(r => r.Value).Concat(_sources.Values.SelectMany(r => r)).SelectMany(r => r.Plan.PluginStages)
+            .Concat(_graphClaims).ToHashSet();
         if (elsewhere.Count == 0)
         {
             return plans;
@@ -538,13 +542,31 @@ public sealed class LiveInput : IDisposable
             sourceReplacements.Add((source, []));
         }
 
+        // With the engine, a source's ways into running plugin instruments are event wires of its graph (ADR 0057), not
+        // routes: the graph runs their plugin effects, so routes may not, including track routes made later.
+        var graphClaims = new HashSet<DeviceId>();
+        if (_remote is not null)
+        {
+            foreach (var source in sources)
+            {
+                graphClaims.UnionWith(LiveRoutePlan.FindAllFrom(project, source, _devices, _endpoints)
+                    .Where(p => p.Target == LiveTargetKind.Software && p.Instrument is { } i && instances.ContainsKey(i)).SelectMany(p => p.PluginStages));
+            }
+        }
+
+        _graphClaims = graphClaims;
+        claimed.UnionWith(graphClaims);
+
         foreach (var source in sources)
         {
             var current = _sources.GetValueOrDefault(source) ?? [];
             var plans = new List<LiveRoutePlan>();
-            foreach (var plan in LiveRoutePlan.FindFrom(project, source, _devices, _endpoints, problems))
+            var found = _remote is null
+                ? LiveRoutePlan.FindFrom(project, source, _devices, _endpoints, problems)
+                : [.. LiveRoutePlan.FindAllFrom(project, source, _devices, _endpoints).Where(p => p.Target != LiveTargetKind.Software)];
+            foreach (var plan in found)
             {
-                var shared = plan.PluginStages.Where(claimed.Contains).ToList();
+                var shared = plan.PluginStages.Where(e => claimed.Contains(e) || plans.Any(p => p.PluginStages.Contains(e))).ToList();
                 if (shared.Count > 0)
                 {
                     problems.Add(LiveRoutePlan.Unshared(project, plan, shared[0]));

@@ -17,6 +17,12 @@ public enum DescribedNodeKind : byte
 
     /// <summary>Its input at <see cref="DescribedNode.Gain"/> (<see cref="GainNode"/>): what an Audio Source brings in.</summary>
     Gain = 3,
+
+    /// <summary>
+    /// An event-only node the engine runs itself (<see cref="Plugins.EventNode"/>, ADR 0057): a built-in event device, a
+    /// connection's channel mapping, or a silent stand-in for a plugin effect that cannot run (<see cref="DescribedNode.Events"/>).
+    /// </summary>
+    EventDevice = 4,
 }
 
 /// <summary>
@@ -39,7 +45,36 @@ public sealed record DescribedNode(DescribedNodeKind Kind, Guid Key, string Name
 
     /// <summary>The linear gain (<see cref="DescribedNodeKind.Gain"/>).</summary>
     public float Gain { get; init; } = 1;
+
+    /// <summary>What an event-only node does (<see cref="DescribedNodeKind.EventDevice"/>); null otherwise.</summary>
+    public DescribedEventDevice? Events { get; init; }
 }
+
+/// <summary>
+/// An event-only node's processing (ADR 0057). With <see cref="Map"/> (16 entries, one per input channel: the output
+/// channel, or -1 to drop it) the node is a connection's channel mapping, or with <see cref="Handles"/> a silent stand-in
+/// that puts out nothing of the classes it handles. Otherwise it runs the built-in device <see cref="Definition"/> with
+/// <see cref="Parameters"/>, at <see cref="Ppqn"/> ticks per quarter note.
+/// </summary>
+/// <param name="Definition">The built-in device's definition id, or empty for a mapping or a stand-in.</param>
+/// <param name="Handles">Event classes (Domain's <c>EventClass</c> bits) a silent stand-in handles; 0 otherwise.</param>
+/// <param name="Ppqn">Ticks per quarter note of the device's timing.</param>
+public sealed record DescribedEventDevice(string Definition, int Handles, int Ppqn)
+{
+    /// <summary>The device's stored parameter values, by parameter id.</summary>
+    public ImmutableArray<DescribedParameterValue> Parameters { get; init; } = [];
+
+    /// <summary>A channel mapping: 16 output channels (or -1), or empty.</summary>
+    public ImmutableArray<int> Map { get; init; } = [];
+
+    /// <summary>Same processing, so a realized node can be kept.</summary>
+    public bool IsSameAs(DescribedEventDevice? other) =>
+        other is not null && Definition == other.Definition && Handles == other.Handles && Ppqn == other.Ppqn
+        && Parameters.SequenceEqual(other.Parameters) && Map.SequenceEqual(other.Map);
+}
+
+/// <summary>A device parameter's stored value.</summary>
+public readonly record struct DescribedParameterValue(uint Id, uint Value);
 
 /// <summary>
 /// A plugin node's instance as the engine process reaches it (ADR 0044): the shape of its block exchange, the host's
@@ -115,8 +150,15 @@ public enum DescribedStepKind : byte
     /// <summary>Strip <c>A</c> has no ordinary output route.</summary>
     UnrouteStrip = 12,
 
-    /// <summary>Node <c>A</c>'s output events reach node <c>B</c> (<see cref="AudioGraphBuilder.ConnectEvents"/>): no audio.</summary>
+    /// <summary>
+    /// Node <c>A</c> renders before node <c>B</c> and its latency (plus <c>Level</c> frames) is compensated at <c>B</c>
+    /// (<see cref="AudioGraphBuilder.ConnectEvents"/>): an order dependency only, for the in-process host, whose live
+    /// routes deliver the events.
+    /// </summary>
     ConnectEvents = 13,
+
+    /// <summary>An event wire: node <c>A</c>'s output events reach node <c>B</c>'s input in the same block (<see cref="AudioGraphBuilder.WireEvents(int, int)"/>).</summary>
+    WireEvents = 14,
 }
 
 /// <summary>
@@ -179,6 +221,14 @@ public sealed class AudioGraphDescriptionBuilder
     public int AddNode(DescribedNode node)
     {
         ArgumentNullException.ThrowIfNull(node);
+        if ((node.Kind == DescribedNodeKind.EventDevice) != (node.Events is not null)
+            || (node.Events is { Map.IsDefaultOrEmpty: false } events && (events.Map.Length != 16 || events.Map.Any(c => c is < -1 or > 15)))
+            || node.Events is { Ppqn: <= 0 or > short.MaxValue }
+            || (node.Events is { } device && (device.Definition.Length > 0 ? 1 : 0) + (device.Handles != 0 ? 1 : 0) + (device.Map.IsDefaultOrEmpty ? 0 : 1) != 1))
+        {
+            throw new ArgumentException("An event device node has a valid processing description, and only it does.", nameof(node));
+        }
+
         _nodes.Add(node);
         _steps.Add(new(DescribedStepKind.AddNode, _nodes.Count - 1));
         return _nodes.Count - 1;
@@ -211,6 +261,19 @@ public sealed class AudioGraphDescriptionBuilder
         CheckNode(to);
         ArgumentOutOfRangeException.ThrowIfNegative(delayFrames);
         _steps.Add(new(DescribedStepKind.ConnectEvents, from, to, delayFrames));
+    }
+
+    /// <summary>An event wire from node <paramref name="from"/>'s event output to node <paramref name="to"/>'s event input (ADR 0057).</summary>
+    public void WireEvents(int from, int to)
+    {
+        CheckNode(from);
+        CheckNode(to);
+        if (from == to || _nodes[to].Kind is not (DescribedNodeKind.Plugin or DescribedNodeKind.EventDevice))
+        {
+            throw new ArgumentException("An event wire goes from one node to another node that takes events.", nameof(to));
+        }
+
+        _steps.Add(new(DescribedStepKind.WireEvents, from, to));
     }
 
     public void Monitor(int node)

@@ -54,46 +54,6 @@ public sealed class PluginNodeEventOutputTests
     }
 
     [Fact]
-    public void WithADelayOfOneBlock_EventsArriveAtTheNextBlock_AtTheSameOffsets()
-    {
-        var processor = new EmittingProcessor();
-        var node = new PluginNode(processor, "Source", Block);
-        node.EventOutput.DelayBlocks = 1;
-        var listener = new Recorder();
-        node.EventOutput.Add(listener);
-        processor.Next = [PluginEvent.NoteOn(9, 0, 72, 100)];
-        Render(node, songFrame: 0);
-        Assert.Empty(listener.Events);
-
-        Render(node, songFrame: Block);
-        var (frame, e) = Assert.Single(listener.Events);
-        Assert.Equal(0, frame);
-        Assert.Equal(9, e.SampleOffset);
-    }
-
-    [Fact]
-    public void SwitchingTheDelayOff_HandsOnWhatIsHeld_WithTheBlockItWasPutOutIn_BeforeTheNewBlock()
-    {
-        var processor = new EmittingProcessor();
-        var node = new PluginNode(processor, "Source", Block);
-        node.EventOutput.DelayBlocks = 1;
-        var listener = new Recorder();
-        node.EventOutput.Add(listener);
-        processor.Next = [PluginEvent.NoteOn(0, 0, 72, 100)];
-        Render(node, songFrame: 0);
-        processor.Next = [PluginEvent.NoteOff(9, 0, 72)];
-        Render(node, songFrame: Block);
-        listener.Events.Clear();
-
-        // Switched off with the note-off held: it is handed on (with its own block's context, even across a seek), then the new block's events.
-        node.EventOutput.DelayBlocks = 0;
-        processor.Next = [PluginEvent.NoteOn(3, 0, 74, 100)];
-        Render(node, songFrame: 40 * Block);
-
-        Assert.Equal([(Block, PluginEventKind.NoteOff, 72), (40 * Block, PluginEventKind.NoteOn, 74)], listener.Events.Select(x => (x.Frame, x.Event.Kind, (int)x.Event.Data1)));
-    }
-
-    [Fact]
     public void AFailedBlock_ReleasesTheSustainPedal_AndEveryOverlappingNote()
     {
         var processor = new EmittingProcessor();
@@ -158,23 +118,6 @@ public sealed class PluginNodeEventOutputTests
         Render(node, songFrame: 0);
         Assert.Empty(listener.Events);
         Assert.Equal(0, node.EventOutput.Count);
-    }
-
-    [Fact]
-    public void DelayedEventsCrossPublicationOnlyForRetainedListeners()
-    {
-        var retained = new Recorder();
-        var detached = new Recorder();
-        var attached = new Recorder();
-        var output = new PluginEventOutput(16);
-        output.Publish(new AudioRenderContext(Block, 48_000, true, 0, true),
-            [PluginEvent.NoteOn(9, 0, 60, 100)], 1, new PluginEventOutput.Selection([retained, detached], [retained, detached]));
-        output.Publish(new AudioRenderContext(Block, 48_000, true, Block, false),
-            [PluginEvent.NoteOn(2, 0, 61, 100)], 0, new PluginEventOutput.Selection([retained, attached], [retained, attached]));
-
-        Assert.Empty(detached.Events);
-        Assert.Equal(61, Assert.Single(attached.Events).Event.Data1);
-        Assert.Equal([60, 61], retained.Events.Select(e => (int)e.Event.Data1));
     }
 
     private static void Render(PluginNode node, long songFrame)
