@@ -81,6 +81,37 @@ public sealed class EventWireEngineTests
         Assert.Empty(rig.Controller.Live.RouteProblems);
     }
 
+    [Fact]
+    public async Task OneSourceThroughTwoWaysIntoOneEffect_ReachesItByBoth()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await StartAsync(host, s =>
+        {
+            var lead = s.Track("Lead", [Note(0, 60, 60, 100)], toMaster: true);
+            var echo = s.Echo().WithParameter(new ParameterId(0), ControlValue.FromFraction(0));
+            s.Chain(lead, echo);
+            var fifth = s.Track("Fifth");
+            s.Chain(fifth, s.PluginTranspose(5));
+            var seventh = s.Track("Seventh");
+            s.Chain(seventh, s.PluginTranspose(7));
+            var shared = s.Track("Shared", toMaster: true);
+            s.Chain(shared, s.PluginTranspose(12), s.Probe(0));
+            s.Connect(SignalKind.Events, SignalNode.Device(echo.Id), SignalNode.Track(fifth));
+            s.Connect(SignalKind.Events, SignalNode.Device(echo.Id), SignalNode.Track(seventh));
+            s.Connect(SignalKind.Events, SignalNode.Track(fifth), SignalNode.Track(shared));
+            s.Connect(SignalKind.Events, SignalNode.Track(seventh), SignalNode.Track(shared));
+        });
+
+        var take = new GoldenTake(rig, "one-source-diamond", GoldenClass.Exact, "Lead -> [Echo]; Echo's events -> Fifth [Transpose +5] and Seventh [Transpose +7] -> Shared [Transpose +12, probe0]");
+        await take.RenderAsync(48);
+        var probe = Lines(take).Where(l => l.StartsWith("in probe0 ", StringComparison.Ordinal)).Select(l => l["in probe0 ".Length..]).Order(StringComparer.Ordinal).ToArray();
+
+        // Echo's note (an octave up, 72) by both ways, +5 and +7, then +12 in the shared effect, at the source's frames.
+        Assert.Equal(["f=0 905964", "f=0 905B64", "f=3000 805940", "f=3000 805B40"], probe);
+        Assert.Empty(take.Hanging);
+        Assert.Empty(rig.Controller.Live.RouteProblems);
+    }
+
     private static string[] Lines(GoldenTake take) => take.Finish().Split('\n');
 
     private static TrackEvent[] Melody() =>

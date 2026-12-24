@@ -143,7 +143,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
             ChainOwnerKind.Rack => SignalNode.Rack(chain.Id),
             _ => null,
         };
-        return owner is { } start ? [.. Walk(project, default, source, start, chain.IndexOf(device.Id) + 1, devices, endpoints)] : [];
+        return owner is { } start ? [.. Walk(project, default, source, start, chain.IndexOf(device.Id) + 1, devices, endpoints, everyPath: true)] : [];
     }
 
     /// <summary>Whether a device is a run-time event source (ADR 0056): not bypassed, and it makes audio and events.</summary>
@@ -154,18 +154,39 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
         return !device.IsBypassed && devices.Find(device.Definition.Id) is { ProducesAudioAndEvents: true };
     }
 
-    // Breadth-first from junction `startJunction` of `start`'s chain (0: its input), along event connections.
-    private static List<LiveRoutePlan> Walk(Project project, TrackId track, DeviceId? source, SignalNode start, int startJunction, DeviceCatalog devices, Func<ExternalInstrumentId, string?, EndpointDescriptor?> endpoints)
+    // Breadth-first from junction `startJunction` of `start`'s chain (0: its input), along event connections. Routes visit
+    // each track or rack and play each instrument once, by the first way that reaches it. With `everyPath` (the engine's
+    // graph) a node reached again through different stages is walked again, so every way into a shared device is found:
+    // routing validation rejects event cycles, so the walk ends.
+    private static List<LiveRoutePlan> Walk(Project project, TrackId track, DeviceId? source, SignalNode start, int startJunction, DeviceCatalog devices, Func<ExternalInstrumentId, string?, EndpointDescriptor?> endpoints, bool everyPath = false)
     {
         var plans = new List<LiveRoutePlan>();
         var played = new HashSet<DeviceId>();
+        var seen = new HashSet<SignalNode> { start };
+        var walked = new List<(SignalNode Node, ImmutableArray<LiveRouteStage> Stages)>();
+        bool Plays(LiveRoutePlan plan) => everyPath ? !plans.Any(p => p.IsSameAs(plan)) : played.Add(plan.Instrument!.Value);
+        bool Visits(SignalNode node, ImmutableArray<LiveRouteStage> stages)
+        {
+            if (!everyPath)
+            {
+                return seen.Add(node);
+            }
+
+            if (node == start || walked.Any(w => w.Node == node && w.Stages.SequenceEqual(stages)))
+            {
+                return false;
+            }
+
+            walked.Add((node, stages));
+            return true;
+        }
+
         var queue = new Queue<(SignalNode Node, ImmutableArray<LiveRouteStage> Stages, int From)>();
 
         // Only connections routing validation accepts, as the signal graph follows them (SignalGraph).
         var rejected = SignalRoutingValidator.Errors(SignalRoutingValidator.Validate(project, devices.Lookup))
             .SelectMany(issue => issue.Connections)
             .ToHashSet();
-        var seen = new HashSet<SignalNode> { start };
         queue.Enqueue((start, [], startJunction));
         while (queue.Count > 0)
         {
@@ -195,9 +216,9 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                         // definition ends the note path (ADR 0037). A plugin that makes audio and events is played the
                         // same way and is never a stage, which would drive its one instance twice; its own output
                         // reaches what follows it only while it runs (ADR 0056), so the route ends there.
-                        if (definition.Produces.HasFlag(SignalKinds.Audio) && device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal) && played.Add(device.Id))
+                        if (definition.Produces.HasFlag(SignalKinds.Audio) && device.Definition.Id.Value.StartsWith(PluginDeviceHost.DefinitionPrefix, StringComparison.Ordinal) && new LiveRoutePlan(track, before, LiveTargetKind.Software, null, device.Id, source) is var plan && Plays(plan))
                         {
-                            plans.Add(new LiveRoutePlan(track, before, LiveTargetKind.Software, null, device.Id, source));
+                            plans.Add(plan);
                         }
 
                         if (definition.ProducesAudioAndEvents || (definition.PassesThrough & EventClass.Notes) == EventClass.None)
@@ -234,7 +255,7 @@ public sealed record LiveRoutePlan(TrackId Track, ImmutableArray<LiveRouteStage>
                         }
                     }
                 }
-                else if (destination.Kind is SignalNodeKind.Track or SignalNodeKind.Rack && seen.Add(destination))
+                else if (destination.Kind is SignalNodeKind.Track or SignalNodeKind.Rack && Visits(destination, next))
                 {
                     queue.Enqueue((destination, next, 0));
                 }
