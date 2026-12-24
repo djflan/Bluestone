@@ -540,7 +540,7 @@ stop at that gate and re-estimate, not broaden the PR.
   collect and release. Include adversarial overload, stale work, replace/unplug, worker
   failure and concurrent snapshot/clock changes in the gates.
 - Use ADR 0043: 48 kHz, **actual** 128 frames, repeated quiet-host 60 s runs under
-  `none`/`app`/`edit`, median/p99.9/max; MIDI and live added ≤2 ms at p99.9 and max,
+  `none`/`app`/`edit` (engine paths take `app` isolated, ADR 0043), median/p99.9/max; MIDI and live added ≤2 ms at p99.9 and max,
   audio render max within period and zero xruns, missing callbacks or underruns. Report
   immediate dispatch, timestamped arrivals, thru and input-to-heard separately. Test
   `--audio-loopback --engine` model agreement within 0.5 ms with software loopback and

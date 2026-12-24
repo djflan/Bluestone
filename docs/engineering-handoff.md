@@ -601,7 +601,9 @@ follow-ups.
       - A release carried by a block the consumer's worker withdraws is lost, for wires as for scheduled and live
         input: [#236](https://github.com/djflan/Bluestone/issues/236) (gates M1).
       - The serial probe misses about 1.5 blocks a minute under in-process `app` load (GC suspension of the probe's
-        managed driver thread; 0 with the load isolated, 0 under `none`): [#237](https://github.com/djflan/Bluestone/issues/237).
+        managed driver thread; 0 with the load isolated, 0 under `none`). Engine paths are accepted isolated (ADR 0043);
+        the engine's own GC exposure under `--child-pressure edit` is unmeasured and gates M1:
+        [#237](https://github.com/djflan/Bluestone/issues/237).
       - Wire events into a consumer that does not render a block (gated by its lease turn or a release barrier) are
         dropped without being counted; a built-in event node drops output beyond 512 events a block, releases included.
       - Not verified: Windows and Linux (macOS only); third-party plugins with event outputs; real device callbacks
