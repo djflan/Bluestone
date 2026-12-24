@@ -625,8 +625,9 @@ events through as before (ADR 0037). A bypassed plugin passes events and audio t
   on. The source owns its note-offs: a stop or jump does not force releases while it still renders.
 - **With the engine (ADR 0057, P2b-1):** a source's events into plugin instruments are event wires of the engine's
   graph. Each plugin MIDI effect, built-in live device and channel mapping on the way is one graph node: a shared
-  effect runs once per block and fans out to every instrument after it, and several sources reaching one effect are
-  merged at its input. A wire that would close a loop across audio and events carries nothing and is reported. A route
+  effect runs once per block and fans out to every instrument after it, and several sources, or one source by several
+  ways, reaching one effect are merged at its input. A wire that would close a loop across audio and events carries
+  nothing and is reported. A route
   from a source to an external output, or a track's live route, that would drive an effect the graph runs is left out
   and reported (`LiveInput.RouteProblems`).
 - In Bluestone's own process (`BLUESTONE_ENGINE=0`), a plugin MIDI effect serves one source route at a time; routes

@@ -1,3 +1,4 @@
+using Bluestone.Application.Live;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
 using Bluestone.Domain.Routing;
@@ -50,7 +51,7 @@ public sealed class EventWireEngineTests
         Assert.Empty(take.Hanging);
 
         // Neither way is left out for sharing the effect, as one route per effect once did.
-        Assert.Empty(rig.Controller.Live.RouteProblems);
+        Assert.Empty(SourceRouteProblems(rig));
     }
 
     [Fact]
@@ -78,7 +79,7 @@ public sealed class EventWireEngineTests
         // Both sources' notes (Echo puts out its input an octave up), transposed, at their own frames.
         Assert.Equal(["f=0 904D64", "f=1500 90545A", "f=3000 804D40", "f=4500 805440"], probe);
         Assert.Empty(take.Hanging);
-        Assert.Empty(rig.Controller.Live.RouteProblems);
+        Assert.Empty(SourceRouteProblems(rig));
     }
 
     [Fact]
@@ -109,10 +110,44 @@ public sealed class EventWireEngineTests
         // Echo's note (an octave up, 72) by both ways, +5 and +7, then +12 in the shared effect, at the source's frames.
         Assert.Equal(["f=0 905964", "f=0 905B64", "f=3000 805940", "f=3000 805B40"], probe);
         Assert.Empty(take.Hanging);
-        Assert.Empty(rig.Controller.Live.RouteProblems);
+        Assert.Empty(SourceRouteProblems(rig));
+    }
+
+    [Fact]
+    public async Task ATracksLiveRouteIntoAnEffectTheGraphRuns_IsLeftOut_AndReported()
+    {
+        await using var host = new PluginTestHost();
+        string? effect = null;
+        await using var rig = await StartAsync(host, s =>
+        {
+            var lead = s.Track("Lead", [Note(0, 60, 60, 100)], toMaster: true);
+            var echo = s.Echo().WithParameter(new ParameterId(0), ControlValue.FromFraction(0));
+            s.Chain(lead, echo);
+            var transpose = s.PluginTranspose(5);
+            effect = transpose.DisplayName;
+            var harmony = s.Track("Harmony", toMaster: true);
+            s.Chain(harmony, transpose, s.Probe(0));
+            var keys = s.Track("Keys");
+            s.Connect(SignalKind.Events, SignalNode.Device(echo.Id), SignalNode.Track(harmony));
+            s.Connect(SignalKind.Events, SignalNode.Track(keys), SignalNode.Track(harmony));
+        });
+
+        // Made when the track is first played: the graph runs the effect, so the route is left out and says why.
+        var live = rig.Controller.Live;
+        Assert.Equal(LiveTargetKind.None, Assert.Single(live.PlansOf(rig.Track("Keys"))).Target);
+        Assert.Contains(effect!, Assert.Single(live.RouteProblems), StringComparison.Ordinal);
+
+        // And again when every route is planned afresh.
+        await rig.RefreshAsync();
+        Assert.Equal(LiveTargetKind.None, Assert.Single(live.PlansOf(rig.Track("Keys"))).Target);
+        Assert.Contains(effect!, Assert.Single(live.RouteProblems), StringComparison.Ordinal);
     }
 
     private static string[] Lines(GoldenTake take) => take.Finish().Split('\n');
+
+    // Ways from a source left out. A track's own live route into an effect the graph runs is left out until P2b-2 (#213).
+    private static IEnumerable<string> SourceRouteProblems(GoldenRig rig) =>
+        rig.Controller.Live.RouteProblems.Where(p => !p.StartsWith("Live input ", StringComparison.Ordinal));
 
     private static TrackEvent[] Melody() =>
     [

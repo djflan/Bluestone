@@ -593,7 +593,10 @@ follow-ups.
     - **P2b-1 ([#212](https://github.com/djflan/Bluestone/issues/212), with #225), deferred or not built:**
       - A source → external output route (still a route until P2b-3, [#214](https://github.com/djflan/Bluestone/issues/214))
         or a track's live route that would drive a plugin MIDI effect the graph now runs for a source → instrument way
-        is left out and reported. Before P2b-1 the nearer way claimed the effect; now the graph always does.
+        is left out and reported. Before P2b-1 the nearer way claimed the effect; now the graph always does. Reported
+        means `LiveInput.RouteProblems`: no UI shows it yet, so a track whose keyboard input is left out this way is
+        silent without an explanation until P2b-2 ([#213](https://github.com/djflan/Bluestone/issues/213)) makes live
+        input a graph source.
       - A plugin whose release the engine abandoned (stalled worker or release `PluginError`) stays silent until its
         worker is restarted; recovery is not automatic, and notes it held may still sound inside it (#225 boundary).
       - Event-only built-in nodes keep their own tick clock from the block tempo; they do not follow song position or
