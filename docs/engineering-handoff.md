@@ -606,7 +606,7 @@ follow-ups.
       - The serial probe misses blocks under in-process `app` load (GC suspension of the probe's managed driver thread):
         about 1.5 a minute on macOS, 27 in 60 s on Windows. Both have 0 with the load isolated and 0 under `none`.
         Engine paths are accepted isolated (ADR 0043). The engine's own GC exposure under `--child-pressure edit` had 0
-        misses on Windows (2 runs, GC pauses max 1.75 ms); macOS is still to be measured for M1:
+        misses on Windows (2 × 60 s and 3 × 300 s, GC pauses max 2.17 ms); macOS is still to be measured for M1:
         [#237](https://github.com/djflan/Bluestone/issues/237).
       - Wire events into a consumer that does not render a block (gated by its lease turn or a release barrier) are
         dropped without being counted; a built-in event node drops output beyond 512 events a block, releases included.
