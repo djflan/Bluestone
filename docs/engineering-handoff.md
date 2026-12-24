@@ -242,8 +242,10 @@ known gaps, but it is not priority order. Use the [Release 1.0 plan](https://git
 The [platform support policy](platform-support.md) is authoritative for Tier 2 Linux commitments and its linked
 follow-ups.
 
-- **Panic:** a queued immediate MIDI note-on can be sent after the Panic sweep. The shared playback queue ordering
-  is tracked in [#222](https://github.com/djflan/Bluestone/issues/222), separately from engine plugin lease retirement.
+- **Immediate MIDI across Stop and Seek:** Panic drops immediate note-ons given before it (#222), but Stop and Seek
+  still apply before earlier immediate sends, so a note queued just before them can sound after their release sweep.
+  Tracked in [#230](https://github.com/djflan/Bluestone/issues/230). A non-note immediate message given at the same
+  moment as a Panic (for example a sustain-on) is still sent after the sweep, which matches the controller's state.
 - **P2a parity goldens ([#211](https://github.com/djflan/Bluestone/issues/211)):**
   - The plugin-source → external-output goldens can fail spuriously if a test render stalls for more than 250 ms
     while a source note is held: the engine route's silent-source release runs on the wall clock. This is deferred

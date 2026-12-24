@@ -98,6 +98,11 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     private long _loopWraps;
     private ChaseMessage[] _stoppedChase = [];
 
+    // Panics requested so far, and the latest the playback thread has applied. Each immediate send carries the count
+    // at its request, so a note-on requested before a Panic is never started after that Panic's sweep (#222).
+    private long _panicsRequested;
+    private long _panicsApplied;
+
     // Caller-visible state.
     private PlaybackPlan _latestPlan;
     private long _positionTick;
@@ -296,7 +301,7 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
     public void SendNow(IMidiOutput output, ChannelMessage message)
     {
         ArgumentNullException.ThrowIfNull(output);
-        _immediateSends.Enqueue(new ImmediateMessage(output, message));
+        _immediateSends.Enqueue(new ImmediateMessage(output, message, Volatile.Read(ref _panicsRequested)));
         _workSignal.Set();
     }
 
@@ -472,9 +477,10 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
 
     /// <summary>
     /// Releases every sounding note, then sends sustain off, All Notes Off, and All Sound Off on all
-    /// sixteen channels of every output. Playback continues if it was running.
+    /// sixteen channels of every output. Playback continues if it was running. Note-ons given to <see cref="SendNow"/>
+    /// before this call and not yet sent are dropped; anything given after it is sent after the sweep.
     /// </summary>
-    public void Panic() => Enqueue(new PanicCommand());
+    public void Panic() => Enqueue(new PanicCommand(Interlocked.Increment(ref _panicsRequested)));
 
     /// <summary>
     /// Applies queued commands and dispatches everything due. Call from one thread only.
@@ -498,6 +504,12 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
 
             while (_immediateSends.TryDequeue(out var immediate))
             {
+                // Commands, including a Panic's sweep, run first: a note-on given before an applied Panic would outlive it.
+                if (immediate.PanicsBefore < _panicsApplied && immediate.Message.IsNoteOn)
+                {
+                    continue;
+                }
+
                 Record(Send(immediate.Output, immediate.Message, MidiTimestamp.Immediate), TimeSpan.Zero);
             }
 
@@ -642,7 +654,8 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
                 }
 
                 break;
-            case PanicCommand:
+            case PanicCommand panic:
+                _panicsApplied = Math.Max(_panicsApplied, panic.Sequence);
                 ReleaseAll(now);
                 SweepAllChannels();
                 break;
@@ -1232,7 +1245,8 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
         }
     }
 
-    private readonly record struct ImmediateMessage(IMidiOutput Output, ChannelMessage Message);
+    // PanicsBefore: how many Panics had been requested when this was given.
+    private readonly record struct ImmediateMessage(IMidiOutput Output, ChannelMessage Message, long PanicsBefore);
 
     private readonly record struct ActiveNote(int Slot, IMidiOutput Output, ChannelMessage Off, TimeSpan StartTime, TimeSpan ReleaseTime, bool Scheduled);
 
@@ -1256,7 +1270,8 @@ public sealed class PlaybackEngine : IPlaybackTransport, IAudioMetronome, IDispo
 
     private sealed record LoopCommand(LoopRegion? Loop, ChaseMessage[] WrapChase) : Command;
 
-    private sealed record PanicCommand : Command;
+    // Sequence: this Panic's place among all requested; immediate sends given before it carry a smaller PanicsBefore.
+    private sealed record PanicCommand(long Sequence) : Command;
 
     private sealed record DisposeAfterSendsCommand(IDisposable Resource) : Command;
 

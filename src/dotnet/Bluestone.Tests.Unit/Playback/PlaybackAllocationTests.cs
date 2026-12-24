@@ -1,6 +1,8 @@
+using Bluestone.Domain.Midi;
 using Bluestone.Domain.Time;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
+using Bluestone.Midi.Wire;
 using Bluestone.Playback;
 using static Bluestone.Tests.Unit.Playback.PlaybackFixture;
 
@@ -8,7 +10,7 @@ namespace Bluestone.Tests.Unit.Playback;
 
 /// <summary>
 /// The playback thread allocates nothing (ADR 0044): not while playing, and not when it applies a command (load, new
-/// outputs, seek while stopped or playing, play with a count-in, loop, stop, panic). The work that needs memory, such as
+/// outputs, seek while stopped or playing, play with a count-in, loop, stop, panic, immediate sends either side of a panic). The work that needs memory, such as
 /// computing chased state, is done by whoever gives the command.
 /// </summary>
 public sealed class PlaybackAllocationTests
@@ -27,6 +29,7 @@ public sealed class PlaybackAllocationTests
         using var engine = new PlaybackEngine(clock, plan.TempoMap);
         var outputs = new IMidiOutput[] { new SilentOutput(EndpointCapabilities.None), new SilentOutput(EndpointCapabilities.ScheduledDelivery) };
         var countIn = new CountIn(TimeSpan.FromMilliseconds(500), [new CountInClick(TimeSpan.Zero, true), new CountInClick(TimeSpan.FromMilliseconds(250), false)]);
+        var thru = ChannelMessage.NoteOn(One, new NoteNumber(61), new Velocity(90));
         engine.SetMetronome(new MetronomeClick(1), enabled: true);
         var pumped = 0L;
         var ms = 0.0;
@@ -64,7 +67,9 @@ public sealed class PlaybackAllocationTests
             Elsewhere(() => engine.Load(plan));
             Pump(300);
             Elsewhere(() => engine.SetLoop(null));
+            Elsewhere(() => engine.SendNow(outputs[0], thru));
             Elsewhere(engine.Panic);
+            Elsewhere(() => engine.SendNow(outputs[0], thru));
             Pump(50);
             Elsewhere(engine.Stop);
             Pump(20);
