@@ -8,6 +8,11 @@
 > and replaces the separate plan-time/live MIDI-effect paths in phases. It retains same-block dependencies
 > with bounded collect and removes the migrated engine's code-only `DelayEventsOneBlock` switch rather than
 > adding an edge option. The pre-cutover measurements and limitations below are historical evidence.
+>
+> **P2b-1 (#212, 2026-12-13):** in the engine process a source's events into plugin instruments are event wires of
+> the graph, not routes; a shared plugin MIDI effect runs once per block and fans out, several sources merge at its
+> input (#189 resolved there), and `DelayEventsOneBlock` is deleted. Bluestone's own process keeps the routes below
+> until P3c. Source → external output stays a route until P2b-3 (#214).
 
 ## Context
 

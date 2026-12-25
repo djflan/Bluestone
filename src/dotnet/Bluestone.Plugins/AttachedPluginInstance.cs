@@ -240,6 +240,13 @@ public sealed class AttachedPluginInstance : IPluginProcessor, IDisposable
         return ReleaseStatus.Delivered;
     }
 
+    /// <summary>
+    /// On the driver thread: gives up on a release the worker did not complete in time. The exchange is marked faulted:
+    /// a worker that does not process cannot be trusted to have released anything, so nothing plays on this attachment
+    /// (the output follows the failure policy) until Bluestone attaches another exchange.
+    /// </summary>
+    public void AbandonRelease() => Volatile.Read(ref _exchange)?.MarkFaulted();
+
     public BlockOutcome ProcessBlock(int frames, ReadOnlySpan<float> input, Span<float> output, ReadOnlySpan<PluginEvent> inputEvents, Span<PluginEvent> outputEvents, in TransportState transport, ReadOnlySpan<float> sidechain = default)
         => ProcessBlockTracked(frames, input, output, inputEvents, outputEvents, transport, sidechain, out _, out _);
 

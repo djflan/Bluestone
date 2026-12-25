@@ -507,8 +507,9 @@ Bluestone describes the graph (`ProjectAudioGraph.Describe`) for the stream the 
 over as an `AudioGraphImage` file, with each plugin instance's block exchange; the engine realizes it off
 the real-time thread and attaches to the exchanges of workers that Bluestone still supervises
 (`AttachedPluginInstance`). `EngineAudio` mirrors the device's state, meters, and figures. The Audio
-window and the mixer read either through `IAudioPlayback`. The engine control channel is protocol 15,
-paired with graph image version 7 for plugin event-source routes ([ADR 0056](adr/0056-plugin-event-output.md)).
+window and the mixer read either through `IAudioPlayback`. The engine control channel is protocol 18,
+paired with graph image version 8, whose event wires and event-only nodes carry a plugin's output events to the plugin
+instruments after it ([ADR 0057](adr/0057-single-engine-graph.md) phase P2b-1).
 The version handshake rejects a mismatched Engine binary.
 
 **Implemented first-session behavior:** the default metronome click is rendered as audio on the Master

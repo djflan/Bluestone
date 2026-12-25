@@ -938,6 +938,13 @@ internal sealed class MidiEngine : IDisposable
 
     private void SetRoute(SetRoute spec, List<EngineProblem> problems)
     {
+        if (spec.Source is not null && spec.Instrument is not null)
+        {
+            // A source's events into a plugin instrument are event wires of the audio graph (ADR 0057), never a route.
+            problems.Add(new EngineProblem(-1, "A live route from a plugin's events into a plugin instrument is not supported; the audio graph carries them."));
+            return;
+        }
+
         IMidiOutput? output = null;
         OutputEntry.OutputLease? outputLease = null;
         var request = new object();

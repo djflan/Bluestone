@@ -559,13 +559,15 @@ follow-ups.
 20. **Design-language follow-ups:** comparing ruler numerals in `Font.Ui` and `Font.Mono` remains deferred; they
     continue to use `Font.Ui`. This style-guide pass did not include a broader screen-reader audit.
 21. **Plugin event output (ADR 0056, [#185](https://github.com/djflan/Bluestone/issues/185)), deferred or not built:**
-    - Fan-out through one shared plugin MIDI-effect instance to several source routes: [#189](https://github.com/djflan/Bluestone/issues/189).
+    - Fan-out through one shared plugin MIDI-effect instance to several source routes: resolved in the engine by event
+      wires (P2b-1, [#212](https://github.com/djflan/Bluestone/issues/212)); Bluestone's own process
+      (`BLUESTONE_ENGINE=0`, frozen until P3c) still serves one source route per effect.
     - Sample offsets and heard-time scheduling for external MIDI outputs after a plugin event source: [#190](https://github.com/djflan/Bluestone/issues/190).
     - External MIDI outputs get no system exclusive from a source route: [#190](https://github.com/djflan/Bluestone/issues/190).
     - In Bluestone's own process, a depth-1 source does not fall back to depth 2 after repeated misses (each miss is a
       silent block); the engine's instance does: [#193](https://github.com/djflan/Bluestone/issues/193).
-    - The one-block-delayed event edge (`AudioGraphRealizer.DelayEventsOneBlock`) is code-only: tested at the realizer,
-      with no setting or measurement that switches it on: [#194](https://github.com/djflan/Bluestone/issues/194).
+    - The one-block-delayed event edge (`AudioGraphRealizer.DelayEventsOneBlock`) was deleted in P2b-1
+      ([#212](https://github.com/djflan/Bluestone/issues/212)); a future block-delay feature needs an ADR.
     - During a count-in, the negative song position given to run-time plugin stages on routes is not clamped: [#194](https://github.com/djflan/Bluestone/issues/194).
     - Engine-side tests are missing for source routes to external outputs, arrangement playback through a source route
       in the engine, and the engine route's per-block SysEx reset, song position for pumped stages, and source-node
@@ -588,3 +590,27 @@ follow-ups.
       seek handling trusts the plugin rather than retriggering held live notes.
     - Offline export cannot synthesize a physical instrument's return. The P2e export/capture boundary must be
       explicit; hardware return and capture behavior is tracked in [#177](https://github.com/djflan/Bluestone/issues/177).
+    - **P2b-1 ([#212](https://github.com/djflan/Bluestone/issues/212), with #225), deferred or not built:**
+      - A source → external output route (still a route until P2b-3, [#214](https://github.com/djflan/Bluestone/issues/214))
+        or a track's live route that would drive a plugin MIDI effect the graph now runs for a source → instrument way
+        is left out and reported. Before P2b-1 the nearer way claimed the effect; now the graph always does. Reported
+        means `LiveInput.RouteProblems`: no UI shows it yet, so a track whose keyboard input is left out this way is
+        silent without an explanation until P2b-2 ([#213](https://github.com/djflan/Bluestone/issues/213)) makes live
+        input a graph source.
+      - A plugin whose release the engine abandoned (stalled worker or release `PluginError`) stays silent until its
+        worker is restarted; recovery is not automatic, and notes it held may still sound inside it (#225 boundary).
+      - Event-only built-in nodes keep their own tick clock from the block tempo; they do not follow song position or
+        jumps (as the routes they replace did not).
+      - A release carried by a block the consumer's worker withdraws is lost, for wires as for scheduled and live
+        input: [#236](https://github.com/djflan/Bluestone/issues/236) (gates M1).
+      - The serial probe misses blocks under in-process `app` load (GC suspension of the probe's managed driver thread):
+        about 1.5 a minute on macOS, 27 in 60 s on Windows. Both have 0 with the load isolated and 0 under `none`.
+        Engine paths are accepted isolated (ADR 0043). The serial probe with `--pressure app --isolate --child-pressure edit`
+        had 0 steady-state misses and 0 lost wire events on both macOS and Windows (2 × 60 s and 3 × 300 s each at
+        48 kHz, 128 frames; max GC pause 0.983 ms on macOS, 2.17 ms on Windows). This completes the M1 measurement in
+        [#237](https://github.com/djflan/Bluestone/issues/237); it is probe evidence, not a physical device test.
+      - Wire events into a consumer that does not render a block (gated by its lease turn or a release barrier) are
+        dropped without being counted; a built-in event node drops output beyond 512 events a block, releases included.
+      - Not verified: Linux (the probe and `--check-allocations` ran on macOS and Windows); third-party plugins with
+        event outputs; real device callbacks
+        (the serial probe paces blocks on a real-time thread with reference plugins in real worker processes).

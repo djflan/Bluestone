@@ -16,11 +16,12 @@ namespace Bluestone.Audio;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Layout (version 6), native-endian, which is little-endian on every supported platform, every section 8-aligned:
-/// a 144-byte header (magic "BSGR", version, each section's count and offset, and the master settings), then nodes, clip
+/// Layout (version 8), native-endian, which is little-endian on every supported platform, every section 8-aligned:
+/// a 160-byte header (magic "BSGR", version, each section's count and offset, and the master settings), then nodes, clip
 /// regions, plugin events, plugin parameter changes, strips, steps, retained keys, strings, bytes (UTF-8 names and
 /// paths, and SysEx), plugin links (each plugin instance's block exchange file, generation, and shape, for the
-/// engine to attach to), chain junction meter points with the node indices each sums, and sample-timed strip/Master automation. A plugin event is stored compactly, with its SysEx in the bytes section, not as the 272-byte
+/// engine to attach to), chain junction meter points with the node indices each sums, sample-timed strip/Master automation,
+/// and event-only nodes' parameter values and channel maps (ADR 0057). A plugin event is stored compactly, with its SysEx in the bytes section, not as the 272-byte
 /// <see cref="PluginEvent"/>.
 /// </para>
 /// <para>
@@ -33,13 +34,13 @@ namespace Bluestone.Audio;
 /// </remarks>
 public static class AudioGraphImage
 {
-    public const int Version = 7;
+    public const int Version = 8;
 
     private const uint Magic = 0x52475342; // "BSGR"
-    private const int HeaderSize = 144;
-    private const int MasterGainAt = 120;
-    private const int MasterPanAt = 128;
-    private const int MasterMutedAt = 136;
+    private const int HeaderSize = 160;
+    private const int MasterGainAt = 136;
+    private const int MasterPanAt = 144;
+    private const int MasterMutedAt = 152;
 
     private const int NodeSection = 0;
     private const int RegionSection = 1;
@@ -54,7 +55,9 @@ public static class AudioGraphImage
     private const int MeterPointSection = 10;
     private const int MeterNodeSection = 11;
     private const int AutomationSection = 12;
-    private const int SectionCount = 13;
+    private const int SettingSection = 13;
+    private const int MapSection = 14;
+    private const int SectionCount = 15;
     private static readonly long MaxCollectWaitTicks = TimeSpan.FromMinutes(1).Ticks;
 
     private static readonly int[] ElementSizes =
@@ -72,6 +75,8 @@ public static class AudioGraphImage
         Unsafe.SizeOf<MeterPointEntry>(),
         sizeof(int),
         Unsafe.SizeOf<AutomationEntry>(),
+        Unsafe.SizeOf<DescribedParameterValue>(),
+        sizeof(int),
     ];
 
     /// <summary>Writes <paramref name="description"/> to a new array.</summary>
@@ -153,6 +158,8 @@ public static class AudioGraphImage
         var meterPoints = Section<MeterPointEntry>(image, counts, offsets, MeterPointSection);
         var meterNodes = Section<int>(image, counts, offsets, MeterNodeSection);
         var automation = Section<AutomationEntry>(image, counts, offsets, AutomationSection);
+        var settings = Section<DescribedParameterValue>(image, counts, offsets, SettingSection);
+        var maps = Section<int>(image, counts, offsets, MapSection);
 
         try
         {
@@ -180,7 +187,7 @@ public static class AudioGraphImage
             var described = new DescribedNode[nodes.Length];
             for (var i = 0; i < nodes.Length; i++)
             {
-                described[i] = Node(nodes[i], regions, events, parameters, strings, bytes, links);
+                described[i] = Node(nodes[i], regions, events, parameters, strings, bytes, links, settings, maps);
             }
 
             var added = 0;
@@ -207,6 +214,9 @@ public static class AudioGraphImage
                         builder.ConnectEvents(step.A, step.B, step.Level is >= 0 and <= int.MaxValue && step.Level == Math.Floor(step.Level)
                             ? (int)step.Level
                             : throw new InvalidDataException("The audio graph image is damaged: an event connection's delay is not a frame count."));
+                        break;
+                    case DescribedStepKind.WireEvents:
+                        builder.WireEvents(step.A, step.B);
                         break;
                     case DescribedStepKind.Monitor:
                         builder.Monitor(step.A);
@@ -270,8 +280,14 @@ public static class AudioGraphImage
         }
     }
 
-    private static DescribedNode Node(in NodeEntry node, ReadOnlySpan<RegionEntry> regions, ReadOnlySpan<EventEntry> events, ReadOnlySpan<ParameterEntry> parameters, ReadOnlySpan<StringEntry> strings, ReadOnlySpan<byte> bytes, ReadOnlySpan<LinkEntry> links)
+    private static DescribedNode Node(in NodeEntry node, ReadOnlySpan<RegionEntry> regions, ReadOnlySpan<EventEntry> events, ReadOnlySpan<ParameterEntry> parameters, ReadOnlySpan<StringEntry> strings, ReadOnlySpan<byte> bytes, ReadOnlySpan<LinkEntry> links,
+        ReadOnlySpan<DescribedParameterValue> settings, ReadOnlySpan<int> maps)
     {
+        if ((DescribedNodeKind)node.Kind != DescribedNodeKind.EventDevice && (node.Device != -1 || node.SettingCount != 0 || node.MapCount != 0))
+        {
+            throw new InvalidDataException("The audio graph image is damaged: a node that is not an event device has event settings.");
+        }
+
         if (node.Link != -1 && ((DescribedNodeKind)node.Kind != DescribedNodeKind.Plugin || (uint)node.Link >= (uint)links.Length))
         {
             throw new InvalidDataException("The audio graph image is damaged: a node's plugin link is missing.");
@@ -317,6 +333,15 @@ public static class AudioGraphImage
                 };
             case DescribedNodeKind.Gain:
                 return new DescribedNode(DescribedNodeKind.Gain, node.Key, name) { Gain = Finite(node.Gain) };
+            case DescribedNodeKind.EventDevice:
+                return new DescribedNode(DescribedNodeKind.EventDevice, node.Key, name)
+                {
+                    Events = new DescribedEventDevice(node.Device == -1 ? string.Empty : Text(node.Device, strings, bytes), node.Handles, node.Ppqn)
+                    {
+                        Parameters = [.. Range(settings, node.FirstSetting, node.SettingCount)],
+                        Map = [.. Range(maps, node.FirstMap, node.MapCount)],
+                    },
+                };
             default:
                 throw new InvalidDataException($"The audio graph image is damaged: unknown node kind {node.Kind}.");
         }
@@ -473,6 +498,8 @@ public static class AudioGraphImage
         private readonly List<StringEntry> _strings = [];
         private readonly List<LinkEntry> _links = [];
         private readonly List<MeterPointEntry> _meterPoints = [];
+        private readonly List<DescribedParameterValue> _settings = [];
+        private readonly List<int> _maps = [];
         private readonly List<int> _meterNodes = [];
         private readonly List<byte> _bytes = [];
         private readonly int[] _counts;
@@ -483,7 +510,18 @@ public static class AudioGraphImage
             _description = description;
             foreach (var node in description.Nodes)
             {
-                var entry = new NodeEntry { Key = node.Key, Kind = (int)node.Kind, Name = String(node.Name), FirstRegion = _regions.Count, FirstEvent = _events.Count, FirstParameter = _parameters.Count, Link = -1, Gain = node.Gain };
+                var entry = new NodeEntry { Key = node.Key, Kind = (int)node.Kind, Name = String(node.Name), FirstRegion = _regions.Count, FirstEvent = _events.Count, FirstParameter = _parameters.Count, Link = -1, Gain = node.Gain, Device = -1, FirstSetting = _settings.Count, FirstMap = _maps.Count };
+                if (node.Events is { } device)
+                {
+                    entry.Device = device.Definition.Length == 0 ? -1 : String(device.Definition);
+                    entry.Handles = device.Handles;
+                    entry.Ppqn = device.Ppqn;
+                    _settings.AddRange(device.Parameters);
+                    _maps.AddRange(device.Map);
+                    entry.SettingCount = device.Parameters.Length;
+                    entry.MapCount = device.Map.Length;
+                }
+
                 if (node.Link is { } link)
                 {
                     entry.Link = _links.Count;
@@ -582,6 +620,8 @@ public static class AudioGraphImage
                 _meterPoints.Count,
                 _meterNodes.Count,
                 _automation.Count,
+                _settings.Count,
+                _maps.Count,
             ];
             long position = HeaderSize;
             for (var section = 0; section < SectionCount; section++)
@@ -632,6 +672,8 @@ public static class AudioGraphImage
             CollectionsMarshal.AsSpan(_meterPoints).CopyTo(Section<MeterPointEntry>(image, MeterPointSection));
             CollectionsMarshal.AsSpan(_meterNodes).CopyTo(Section<int>(image, MeterNodeSection));
             CollectionsMarshal.AsSpan(_automation).CopyTo(Section<AutomationEntry>(image, AutomationSection));
+            CollectionsMarshal.AsSpan(_settings).CopyTo(Section<DescribedParameterValue>(image, SettingSection));
+            CollectionsMarshal.AsSpan(_maps).CopyTo(Section<int>(image, MapSection));
         }
 
         private void AddAutomation(int strip, int kind, ImmutableArray<DescribedAutomationPoint> points)
@@ -675,6 +717,13 @@ public static class AudioGraphImage
         public int ParameterCount;
         public int Link;
         public float Gain;
+        public int Device;
+        public int Handles;
+        public int Ppqn;
+        public int FirstSetting;
+        public int SettingCount;
+        public int FirstMap;
+        public int MapCount;
     }
 
     [StructLayout(LayoutKind.Sequential)]

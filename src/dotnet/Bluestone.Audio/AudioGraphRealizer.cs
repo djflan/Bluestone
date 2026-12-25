@@ -29,6 +29,9 @@ public sealed class AudioGraphRealizer : IDisposable
     private readonly int _sampleRate;
     private readonly int _blockFrames;
     private readonly Func<DescribedNode, IPluginProcessor?> _instances;
+    private readonly Func<DescribedNode, EventNode?>? _eventNodes;
+    private Dictionary<Guid, (DescribedEventDevice Description, EventNode Node)> _events = [];
+    private WireBook _wires = WireBook.Empty;
     private ConcurrentDictionary<Guid, MixerStripState> _strips = new();
     private readonly ConcurrentDictionary<Guid, AudioMeter> _junctions = new();
     private readonly Lock _watchGate = new();
@@ -49,11 +52,16 @@ public sealed class AudioGraphRealizer : IDisposable
     /// engine an <see cref="AttachedPluginInstance"/> attached to the exchange the description names. The same object for
     /// the same instance from one graph to the next, so the node keeps its note tracking.
     /// </param>
-    public AudioGraphRealizer(int sampleRate, int blockFrames, Func<DescribedNode, IPluginProcessor?> instances)
+    /// <param name="eventNodes">
+    /// What runs a described event-only node (<see cref="DescribedNodeKind.EventDevice"/>, ADR 0057), or null where the
+    /// host runs none (such a node then passes nothing on).
+    /// </param>
+    public AudioGraphRealizer(int sampleRate, int blockFrames, Func<DescribedNode, IPluginProcessor?> instances, Func<DescribedNode, EventNode?>? eventNodes = null)
     {
         _sampleRate = sampleRate;
         _blockFrames = blockFrames;
         _instances = instances ?? throw new ArgumentNullException(nameof(instances));
+        _eventNodes = eventNodes;
         Master = new MixerStripState();
         Master.Meter.Prepare(sampleRate);
     }
@@ -110,12 +118,6 @@ public sealed class AudioGraphRealizer : IDisposable
         }
     }
 
-    /// <summary>
-    /// How a plugin's output events reach a plugin node after it (ADR 0056): false (the default), in the same block, the
-    /// source rendering first; true, one block later, compensated. Takes effect at the next realization. Control thread.
-    /// </summary>
-    public bool DelayEventsOneBlock { get; set; }
-
     /// <summary>Every plugin node kept, by device key. Any thread.</summary>
     public ImmutableDictionary<Guid, PluginNode> PluginNodes { get; private set; } = ImmutableDictionary<Guid, PluginNode>.Empty;
 
@@ -123,10 +125,14 @@ public sealed class AudioGraphRealizer : IDisposable
     public AudioGraphRealization Realize(AudioGraphDescription description) => Realize(description, null);
 
     /// <summary>Prepares a graph without writing settings into retained render nodes.</summary>
-    public PreparedGraph PrepareGraph(AudioGraphDescription description, Func<DescribedNode, (int Latency, Action? Activate)>? configure = null)
+    public PreparedGraph PrepareGraph(AudioGraphDescription description, Func<DescribedNode, (int Latency, Action? Activate, Func<bool>? CanDrive)>? configure = null)
     {
         var basis = _plugins;
-        var prepared = new Preparation(new(basis), new(_schedules), new(_gains), new(_clips), new(_strips), _compensation.Fork(), configure);
+        var prepared = new Preparation(new(basis), new(_schedules), new(_gains), new(_clips), new(_strips), _compensation.Fork(), configure)
+        {
+            Events = new(_events),
+            Wires = _wires,
+        };
         AudioGraphRealization realization;
         try
         {
@@ -152,6 +158,8 @@ public sealed class AudioGraphRealizer : IDisposable
             _clips = prepared.Clips;
             Volatile.Write(ref _strips, prepared.Strips);
             _compensation = prepared.Compensation;
+            _events = prepared.Events;
+            _wires = prepared.Wires;
             PluginNodes = nodes;
         }, DisposeOpened);
 
@@ -180,10 +188,19 @@ public sealed class AudioGraphRealizer : IDisposable
         Dictionary<Guid, ClipEntry> Clips,
         ConcurrentDictionary<Guid, MixerStripState> Strips,
         LatencyCompensation Compensation,
-        Func<DescribedNode, (int Latency, Action? Activate)>? Configure)
+        Func<DescribedNode, (int Latency, Action? Activate, Func<bool>? CanDrive)>? Configure)
     {
         public List<ClipPlayerNode> Opened { get; } = [];
         public List<ClipPlayerNode> Retired { get; } = [];
+        public Dictionary<Guid, (DescribedEventDevice Description, EventNode Node)> Events { get; init; } = [];
+        public WireBook Wires { get; set; } = WireBook.Empty;
+    }
+
+    // The event wires of the last graph (by their two node objects) and the wires that went but may still hold notes at
+    // their consumer. Immutable: a preparation makes a new book that its commit publishes.
+    private sealed record WireBook(Dictionary<(AudioNode From, AudioNode To), EventWire> Active, EventWire[] Retired)
+    {
+        public static WireBook Empty { get; } = new(new(), []);
     }
 
     private AudioGraphRealization Realize(AudioGraphDescription description, Preparation? preparation)
@@ -222,7 +239,7 @@ public sealed class AudioGraphRealizer : IDisposable
         var indices = new int[description.Nodes.Length];
         var nodes = new AudioNode[description.Nodes.Length];
         var byIndex = new Dictionary<int, AudioNode>();
-        var eventSources = new HashSet<PluginNode>();
+        var wired = new List<(int From, int To)>();
         foreach (var step in description.Steps)
         {
             switch (step.Kind)
@@ -249,10 +266,13 @@ public sealed class AudioGraphRealizer : IDisposable
                     builder.ConnectSidechain(indices[step.A], indices[step.B]);
                     break;
                 case DescribedStepKind.ConnectEvents:
-                    builder.ConnectEvents(indices[step.A], indices[step.B], (int)step.Level + (DelayEventsOneBlock ? _blockFrames : 0));
-                    if (nodes[step.A] is PluginNode source)
+                    builder.ConnectEvents(indices[step.A], indices[step.B], (int)step.Level);
+                    break;
+                case DescribedStepKind.WireEvents:
+                    // A consumer that stopped before it could be realized takes nothing.
+                    if (nodes[step.B] is PluginNode or EventNode)
                     {
-                        eventSources.Add(source);
+                        wired.Add((step.A, step.B));
                     }
 
                     break;
@@ -288,6 +308,8 @@ public sealed class AudioGraphRealizer : IDisposable
             }
         }
 
+        WireEvents(builder, nodes, indices, wired, problems, preparation);
+
         var gains = description.Nodes.Where(n => n.Kind == DescribedNodeKind.Gain).Select(n => n.Key).ToHashSet();
         var gainNodes = preparation?.Gains ?? _gains;
         foreach (var gone in gainNodes.Keys.Where(key => !gains.Contains(key)).ToList())
@@ -313,15 +335,14 @@ public sealed class AudioGraphRealizer : IDisposable
         }
 
         LetGo(description.Retained, preparation);
-        if (preparation is null)
+        var events = preparation?.Events ?? _events;
+        var describedEvents = description.Nodes.Where(n => n.Kind == DescribedNodeKind.EventDevice).Select(n => n.Key).ToHashSet();
+        foreach (var gone in events.Keys.Where(key => !describedEvents.Contains(key)).ToList())
         {
-            foreach (var plugin in _plugins.Values)
-            {
-                plugin.EventOutput.DelayBlocks = DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0;
-            }
+            events.Remove(gone);
         }
 
-        // A source route that would close a loop is refused (ADR 0056): its events would arrive a block late.
+        // An in-process source route that would close a loop is refused (ADR 0056): its events would arrive a block late.
         var looping = new Dictionary<PluginNode, List<PluginNode>>();
         foreach (var (from, to) in builder.LoopingEventEdges())
         {
@@ -353,14 +374,14 @@ public sealed class AudioGraphRealizer : IDisposable
                 if (nodes[i] is PluginNode plugin)
                 {
                     var describedNode = description.Nodes[i];
-                    var (frames, activate) = preparation.Configure?.Invoke(describedNode) ?? (plugin.LatencyFrames, null);
+                    var (frames, activate, canDrive) = preparation.Configure?.Invoke(describedNode) ?? (plugin.LatencyFrames, null, null);
                     latency[describedNode.Key] = frames;
                     builder.ConfigurePlugin(indices[i], new PluginNode.BlockConfiguration(
                         preparation.Schedules[describedNode.Key],
                         looping.TryGetValue(plugin, out var sources) ? [.. sources] : [],
-                        DelayEventsOneBlock && eventSources.Contains(plugin) ? 1 : 0,
                         frames,
-                        activate));
+                        activate,
+                        canDrive));
                 }
             }
         }
@@ -401,8 +422,86 @@ public sealed class AudioGraphRealizer : IDisposable
             DescribedNodeKind.Clips => ClipsFor(described, problems, preparation),
             DescribedNodeKind.Plugin => PluginFor(described, problems, latency, preparation),
             DescribedNodeKind.Gain => GainFor(described, preparation),
+            DescribedNodeKind.EventDevice => EventNodeFor(described, problems, preparation),
             _ => throw new ArgumentException($"Unknown node kind {described.Kind}.", nameof(described)),
         };
+
+    // The event wires of this graph (ADR 0057). A wire keeps its delivery state while both its node objects stay; a wire
+    // that went, or that would close a loop, is handed to its consumer to release what it still holds, for as long as it
+    // holds anything. A wire whose consumer left the graph is released by that consumer's own retirement.
+    private void WireEvents(AudioGraphBuilder builder, AudioNode[] nodes, int[] indices, List<(int From, int To)> wired,
+        ImmutableArray<string>.Builder problems, Preparation? preparation)
+    {
+        var book = preparation?.Wires ?? _wires;
+        var active = new Dictionary<(AudioNode From, AudioNode To), EventWire>();
+        foreach (var (from, to) in wired)
+        {
+            var key = (nodes[from], nodes[to]);
+            if (!active.ContainsKey(key))
+            {
+                var wire = book.Active.GetValueOrDefault(key) ?? new EventWire(nodes[from], nodes[to]);
+                active.Add(key, wire);
+                builder.WireEvents(indices[from], indices[to], wire);
+            }
+        }
+
+        foreach (var (from, to) in builder.LoopingEventWires())
+        {
+            var source = nodes[Array.IndexOf(indices, from)];
+            var consumer = nodes[Array.IndexOf(indices, to)];
+            active.Remove((source, consumer));
+            problems.Add($"{source.Name}'s events cannot reach {consumer.Name}: {consumer.Name}'s output already reaches {source.Name}, so the wire would close a loop. Nothing is sent on it.");
+        }
+
+        var present = new Dictionary<AudioNode, int>(ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            present.TryAdd(nodes[i], indices[i]);
+        }
+
+        var retired = new List<EventWire>();
+        foreach (var wire in book.Active.Values.Where(w => !active.ContainsValue(w)).Concat(book.Retired.Where(w => !w.IsQuiet)))
+        {
+            if (present.ContainsKey(wire.Consumer) && !retired.Contains(wire))
+            {
+                retired.Add(wire);
+            }
+        }
+
+        foreach (var group in retired.GroupBy(w => w.Consumer))
+        {
+            builder.RetireWires(present[group.Key], [.. group]);
+        }
+
+        var next = new WireBook(active, [.. retired]);
+        if (preparation is null)
+        {
+            _wires = next;
+        }
+        else
+        {
+            preparation.Wires = next;
+        }
+    }
+
+    private EventNode EventNodeFor(DescribedNode described, ImmutableArray<string>.Builder problems, Preparation? preparation)
+    {
+        var events = preparation?.Events ?? _events;
+        var description = described.Events!;
+        if (events.TryGetValue(described.Key, out var kept) && kept.Description.IsSameAs(description))
+        {
+            return kept.Node;
+        }
+
+        if (_eventNodes?.Invoke(described) is not { } node)
+        {
+            problems.Add($"{described.Name} cannot run here, so nothing passes it.");
+            node = new SilentEventNode(described.Name);
+        }
+
+        events[described.Key] = (description, node);
+        return node;
+    }
 
     private GainNode GainFor(DescribedNode described, Preparation? preparation)
     {
@@ -545,6 +644,13 @@ public sealed class AudioGraphRealizer : IDisposable
         {
             LatencyChanged?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    /// <summary>Stands in for an event-only node this host cannot run: it passes nothing on.</summary>
+    private sealed class SilentEventNode(string name) : EventNode(name, 1)
+    {
+        protected override int Process(in AudioRenderContext context, ReadOnlySpan<Bluestone.Plugins.Protocol.Exchange.PluginEvent> input,
+            Span<Bluestone.Plugins.Protocol.Exchange.PluginEvent> output) => 0;
     }
 
     /// <summary>Stands in for a plugin that stopped between describing and realizing the graph.</summary>

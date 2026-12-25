@@ -91,19 +91,20 @@ public sealed class AudioGraphImageTests : IDisposable
         Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(With(image, 0, 0)));
         Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, 4, AudioGraphImage.Version + 1)));
         Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(image.AsSpan(0, image.Length - 8)));
-        Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithDouble(image, 120, double.NaN)));
+        Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithDouble(image, 136, double.NaN)));
 
         // A node claiming more events or regions than its section holds is refused before anything is sized by the
-        // claim (this once ran out of memory). A node entry is 56 bytes: key, kind, name, first region, region count,
-        // first event, event count, parameters, and plugin link. The first node is the plugin, the second the clips.
+        // claim (this once ran out of memory). A node entry is 84 bytes: key, kind, name, first region, region count,
+        // first event, event count, parameters, plugin link, gain, and event-device settings. The first node is the
+        // plugin, the second the clips.
         var nodes = BitConverter.ToInt32(image, 12);
         Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, nodes + 36, int.MaxValue)));
-        Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, nodes + 56 + 28, int.MaxValue)));
+        Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, nodes + 84 + 28, int.MaxValue)));
 
         // A plugin link that is missing, on a clips node, or out of range is refused too. A link entry is 56 bytes:
         // collect wait, path, generation, the exchange's shape (six ints), pipeline depth, latency, and bypass.
         Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, nodes + 48, 7)));
-        Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, nodes + 56 + 48, 0)));
+        Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, nodes + 84 + 48, 0)));
         var links = BitConverter.ToInt32(image, 4 + (4 * 20));
         Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, links + 40, 3)));
         Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(WithInt(image, links + 16, 0)));
@@ -117,6 +118,53 @@ public sealed class AudioGraphImageTests : IDisposable
             Link = new DescribedPluginLink(new ExchangeOptions(256, 0, 2), 2, TimeSpan.Zero, false, 0, new PluginDataPlane("instance.bsx", 1, new ExchangeOptions(256, 0, 2))),
         });
         Assert.Throws<InvalidDataException>(() => AudioGraphImage.Read(AudioGraphImage.ToArray(relative.Build(0, []))));
+    }
+
+    [Fact]
+    public void EventDeviceNodesAndEventWires_RoundTrip()
+    {
+        var builder = new AudioGraphDescriptionBuilder();
+        var source = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, Guid.NewGuid(), "Source"));
+        var transpose = builder.AddNode(new DescribedNode(DescribedNodeKind.EventDevice, Guid.NewGuid(), "Transpose")
+        {
+            Events = new DescribedEventDevice("bluestone.transpose", 0, 960) { Parameters = [new DescribedParameterValue(1, 71)] },
+        });
+        var map = builder.AddNode(new DescribedNode(DescribedNodeKind.EventDevice, Guid.NewGuid(), "Channel mapping")
+        {
+            Events = new DescribedEventDevice(string.Empty, 0, 960) { Map = [.. Enumerable.Range(0, 16).Select(c => c == 0 ? 3 : -1)] },
+        });
+        var silent = builder.AddNode(new DescribedNode(DescribedNodeKind.EventDevice, Guid.NewGuid(), "Missing effect")
+        {
+            Events = new DescribedEventDevice(string.Empty, 15, 960),
+        });
+        var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, Guid.NewGuid(), "Synth"));
+        builder.WireEvents(source, transpose);
+        builder.WireEvents(transpose, map);
+        builder.WireEvents(map, silent);
+        builder.WireEvents(silent, instrument);
+        builder.ConnectToMaster(instrument);
+        var description = builder.Build(0, []);
+
+        var read = AudioGraphImage.Read(AudioGraphImage.ToArray(description));
+
+        Assert.Equal(description.Steps, read.Steps);
+        for (var i = 0; i < description.Nodes.Length; i++)
+        {
+            Assert.Equal(description.Nodes[i].Kind, read.Nodes[i].Kind);
+            Assert.True(description.Nodes[i].Events?.IsSameAs(read.Nodes[i].Events) ?? read.Nodes[i].Events is null);
+        }
+
+        Assert.Throws<ArgumentException>(() => builder.WireEvents(instrument, instrument));
+
+        // A payload the engine could not run is refused when read, never thrown while realizing.
+        Assert.Throws<ArgumentException>(() => builder.AddNode(new DescribedNode(DescribedNodeKind.EventDevice, Guid.NewGuid(), "Fine")
+        {
+            Events = new DescribedEventDevice("bluestone.transpose", 0, short.MaxValue + 1),
+        }));
+        Assert.Throws<ArgumentException>(() => builder.AddNode(new DescribedNode(DescribedNodeKind.EventDevice, Guid.NewGuid(), "Nothing")
+        {
+            Events = new DescribedEventDevice(string.Empty, 0, 960),
+        }));
     }
 
     [Fact]
