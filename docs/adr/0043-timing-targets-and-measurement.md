@@ -44,6 +44,13 @@ next one in every host. The device's reported output latency already contains th
 - **isolated**: the probe runs in a child process (`--isolate`) while the parent process carries the **app** load. This
   is the experiment for a separate real-time engine process.
 
+**Engine paths are accepted under the isolated load** (owner decision, 2026-12-24,
+[#237](https://github.com/djflan/Bluestone/issues/237)). With the engine process (ADR 0044), the app's allocations
+happen in the UI process and cannot suspend the engine's render thread. So acceptance for code that runs in the
+engine uses `--pressure app --isolate`, not **app** in the same process. Same-process **app** results are still
+reported for diagnosis. The engine's own allocations remain in scope: measure them with
+`--isolate --child-pressure edit`.
+
 ### How it is measured
 
 `src/dotnet/Bluestone.Benchmarks` holds the probes. Each prints its metrics and writes a JSON report with the machine,

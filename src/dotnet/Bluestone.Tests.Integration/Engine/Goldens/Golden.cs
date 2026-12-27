@@ -64,8 +64,9 @@ namespace Bluestone.Tests.Integration.Engine.Goldens;
 /// <item><c>panic</c>: the order of the held note's release and the all-notes-off sweep at the port is not specified
 /// (#222; #229 fences immediate sends on main; #230), so that step is unordered.</item>
 /// <item><c>arrangement-via-plugin-event-source</c>: not an expected change, a constraint. Echo's events (arranged and
-/// live) reach the Probe track's instrument in the same block, at Echo's input frames: <c>DelayEventsOneBlock</c> is off
-/// in production today, so removing it in P2b-1 (#212) must leave these frames as they are.</item>
+/// live) reach the Probe track's instrument in the same block, at Echo's input frames. Since P2b-1 (#212) they arrive
+/// through an event wire of the engine's graph, not a route, and <c>DelayEventsOneBlock</c> is gone; the frames did not
+/// change.</item>
 /// <item><c>thru-to-software-endpoint</c>: thru drops system exclusive today (<c>F07D0102F7</c> is injected and not
 /// sent; the live runner bypasses the ring). The story that passes bounded system exclusive to outputs (ADR 0057, #214)
 /// changes this golden deliberately.</item>

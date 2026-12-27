@@ -5,7 +5,8 @@
   audio-metronome protocol amendment implemented 2026-11-27; amended by [0056](0056-plugin-event-output.md)
   (graph image version 7); amended by [0057](0057-single-engine-graph.md) phase P1a (engine protocol 16);
   P1b forwarded-output close-ack implemented 2026-12-13 (engine protocol 17); amended by
-  [0058](0058-audio-input-clocking-and-drift.md) (input streams open and reopen with the output)
+  [0058](0058-audio-input-clocking-and-drift.md) (input streams open and reopen with the output); 0057 phase P2b-1
+  implemented 2026-12-13 (engine protocol 18, graph image version 8: event wires and event-only nodes)
 - Date: 2026-11-03
 
 > **Accepted migration decision (2026-12-06; implementation phased):** [ADR 0057](0057-single-engine-graph.md) defines the successor to the

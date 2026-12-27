@@ -15,14 +15,21 @@ namespace Bluestone.Benchmarks;
 /// </summary>
 /// <remarks>
 /// Run: <c>dotnet run -c Release --project src/dotnet/Bluestone.Benchmarks -- --plugin-pipeline [seconds]
-/// [--depth 1|2] [--buffer 128] [--pressure none|app] [--collect-wait-us 1500]</c>.
+/// [--depth 1|2] [--buffer 128] [--pressure none|app] [--collect-wait-us 1500] [--serial]</c>. With <c>--serial</c> the
+/// engine's same-block chain runs instead (ADR 0057): see <see cref="RunSerial"/>.
 /// </remarks>
-internal static class PluginPipelineProbe
+internal static partial class PluginPipelineProbe
 {
     private const int SampleRate = 48_000;
 
     public static void Run(ProbeOptions options)
     {
+        if (options.Args.Contains("--serial"))
+        {
+            RunSerial(options);
+            return;
+        }
+
         var depth = options.Int("--depth", 1);
         var frames = options.Int("--buffer", 128);
         var period = TimeSpan.FromSeconds((double)frames / SampleRate);

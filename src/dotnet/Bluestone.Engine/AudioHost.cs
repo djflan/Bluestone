@@ -464,7 +464,7 @@ internal sealed class AudioHost : IDisposable
         };
         var device = Math.Max(Math.Max(wanted.BufferFrames, output.Status.MaxBufferFrames), block);
         engine.Transport.Follow(_timeline, ToleranceFrames(rate, device, block));
-        var realizer = new AudioGraphRealizer(rate, block, ProcessorFor);
+        var realizer = new AudioGraphRealizer(rate, block, ProcessorFor, BuiltInEventNode.Create);
         realizer.SetMixerMeterSettings(_mixerMeterSettings);
         lock (_watchGate)
         {
@@ -736,7 +736,7 @@ internal sealed class AudioHost : IDisposable
             prepared = realizer.PrepareGraph(description, node =>
             {
                 var lease = candidate[node.Key];
-                return (lease.PreparedLatency, lease.Activate);
+                return (lease.PreparedLatency, lease.Activate, () => lease.CanActivate);
             });
         }
         catch
@@ -848,15 +848,19 @@ internal sealed class AudioHost : IDisposable
 
     private sealed record ReleasePlan(Dictionary<Guid, PluginNode.Retirement> Pending, Dictionary<PluginNode, PluginNode.Retirement> Jobs);
 
+    // A retired node's release block that a worker leaves pending this long fails, boundedly (#225).
+    internal static readonly TimeSpan ReleaseTimeout = TimeSpan.FromMilliseconds(500);
+
     private ReleasePlan PrepareReleases(IReadOnlyDictionary<Guid, (PluginNode Node, int Delay)> instruments, int frames)
     {
+        var bound = (long)(ReleaseTimeout.TotalSeconds * Stopwatch.Frequency);
         var pending = _pendingPluginReleases.Where(p => !p.Value.IsComplete).ToDictionary();
         var jobs = new Dictionary<PluginNode, PluginNode.Retirement>();
         foreach (var (key, entry) in _graphInstruments)
         {
             if (!ReferenceEquals(entry.Node, instruments.GetValueOrDefault(key).Node))
             {
-                var job = new PluginNode.Retirement(entry.Node, frames, pending.GetValueOrDefault(key));
+                var job = new PluginNode.Retirement(entry.Node, frames, pending.GetValueOrDefault(key), bound);
                 pending[key] = job;
                 jobs.Add(entry.Node, job);
             }
@@ -905,7 +909,7 @@ internal sealed class AudioHost : IDisposable
             {
                 if (job.Failed)
                 {
-                    Post(new EngineProblem(-1, Shorten($"{job.Name}: the old worker could not acknowledge its note releases."), EngineProblemArea.Audio));
+                    Post(new EngineProblem(-1, Shorten($"{job.Name}: its worker did not complete its note releases in time, so the engine stopped playing it; notes it held may still sound."), EngineProblemArea.Audio));
                 }
             }
 

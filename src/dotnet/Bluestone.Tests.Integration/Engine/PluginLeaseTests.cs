@@ -283,7 +283,11 @@ public sealed class PluginLeaseTests
             Assert.Equal(new byte[] { 0xB0, 120, 0 }, outputs[3]);
             Assert.Equal(new byte[] { 0x90, 61, 100 }, outputs[^1]);
             var link = new DescribedPluginLink(shape, 1, TimeSpan.Zero, false, 0, new PluginDataPlane(first, 1, shape));
-            Assert.Throws<InvalidOperationException>(() => registry.Acquire(one.Device, default, "Graph", link, []));
+            // The graph may queue for the effect (ADR 0057 P2b-1) but not drive it while the retiring route holds it.
+            using (var queued = registry.Acquire(one.Device, default, "Graph", link, []))
+            {
+                Assert.False(queued.CanActivate);
+            }
         }
         finally
         {
@@ -844,148 +848,6 @@ public sealed class PluginLeaseTests
         }
     }
 
-    [Fact]
-    public async Task PreparedRouteSelections_DoNotChangeThePublishedSourceOrListener_UntilValidated()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var entered = new ManualResetEventSlim();
-        using var resume = new ManualResetEventSlim();
-        using var processor = new AttachedPluginInstance(new ExchangeOptions(64, 0, 0), 1, TimeSpan.Zero, false);
-        var firstSource = new PluginNode(processor, "First source", 64);
-        var nextSource = new PluginNode(processor, "Next source", 64);
-        var firstTarget = new PluginNode(processor, "First target", 64);
-        var nextTarget = new PluginNode(processor, "Next target", 64);
-        var from = Guid.NewGuid();
-        var to = Guid.NewGuid();
-        var nextFrom = Guid.NewGuid();
-        var nextTo = Guid.NewGuid();
-        var attempts = 0;
-        using var midi = new MidiEngine(restarted: false, startThreads: false, beforeRouteCommit: _ =>
-        {
-            if (Interlocked.Increment(ref attempts) == 2)
-            {
-                entered.Set();
-                Assert.True(resume.Wait(Limit, ct));
-            }
-        });
-        midi.UseInstruments(new Dictionary<Guid, (PluginNode, int)>
-        {
-            [from] = (firstSource, 0),
-            [to] = (firstTarget, 0),
-            [nextFrom] = (nextSource, 0),
-            [nextTo] = (nextTarget, 0),
-        });
-        var route = new SetRoute(1, Guid.Empty, -1, 960, [], to, from);
-        Assert.Empty(midi.Apply(route));
-        var replacing = Task.Run(() => midi.Apply(route with { Instrument = nextTo, Source = nextFrom }), ct);
-        try
-        {
-            Assert.True(entered.Wait(Limit, ct));
-            Assert.Equal(1, firstSource.EventOutput.Count);
-            Assert.Equal(1, Assert.IsType<LiveSourceSet>(firstTarget.LiveSource).Count);
-            Assert.Equal(0, nextSource.EventOutput.Count);
-            Assert.Null(nextTarget.LiveSource);
-            Assert.Empty(midi.Apply(new RemoveRoute(1)));
-        }
-        finally
-        {
-            resume.Set();
-            await replacing.WaitAsync(Limit, ct);
-        }
-
-        Assert.Equal(0, firstSource.EventOutput.Count);
-        Assert.Equal(0, Assert.IsType<LiveSourceSet>(firstTarget.LiveSource).Count);
-        Assert.Equal(0, nextSource.EventOutput.Count);
-        Assert.Null(nextTarget.LiveSource);
-    }
-
-    [Fact]
-    public async Task WholeGraphActivation_PinsOldBindingsAndReleasesBeforeFirstNewNote()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var entered = new ManualResetEventSlim();
-        using var resume = new ManualResetEventSlim();
-        var samples = new List<LeaseSample>();
-        using var midi = new MidiEngine(restarted: false, startThreads: false, leaseTiming: new LeaseTiming(samples.Add));
-        using var engine = new AudioEngine(48_000, 64, streamFromDisk: false, trackRetirements: true);
-        var sourceId = Guid.NewGuid();
-        var targetId = Guid.NewGuid();
-        var oldSource = new PluginNode(new EventProcessor(60), "Old source", 64);
-        var newSource = new PluginNode(new EventProcessor(61), "New source", 64);
-        var instrument = new EventProcessor();
-        var target = new PluginNode(instrument, "Target", 64);
-        var oldGraph = Graph(oldSource, new BarrierNode(entered, resume, ct));
-        var newGraph = Graph(newSource);
-        Assert.Empty(midi.Apply(new SetRoute(1, Guid.NewGuid(), -1, 960, [], targetId, sourceId)));
-        Assert.Equal(MidiEngine.RoutingCommit.Published, Prepare(oldGraph, oldSource)());
-        var driver = new OfflineAudioDriver(engine);
-        var rendering = Task.Run(() => driver.Render(new float[128], 64), ct);
-        try
-        {
-            Assert.True(entered.Wait(Limit, ct));
-            var stale = Prepare(newGraph, newSource);
-            Assert.Empty(midi.Apply(new SetRoute(2, Guid.NewGuid(), -1, 960, [], targetId)));
-            Assert.Equal(MidiEngine.RoutingCommit.Stale, stale());
-            Assert.Same(oldGraph, engine.Graph);
-            Assert.Equal(MidiEngine.RoutingCommit.Published, Prepare(newGraph, newSource)());
-        }
-        finally
-        {
-            resume.Set();
-            await rendering.WaitAsync(Limit, ct);
-        }
-
-        var rejected = Assert.Single(samples, s => s.Phase == LeasePhase.GraphCommitStale);
-        Assert.Equal((0L, 0L, 1), (rejected.Start, rejected.End, rejected.Count));
-        Assert.Equal(2, samples.Count(s => s.Phase == LeasePhase.GraphCommit));
-
-        Assert.Collection(instrument.Blocks[0], e =>
-        {
-            Assert.Equal(PluginEventKind.NoteOn, e.Kind);
-            Assert.Equal(60, e.Data1);
-        });
-        driver.Render(new float[128], 64);
-        Assert.Collection(instrument.Blocks[1],
-            e => AssertRelease(e, 60),
-            e =>
-            {
-                Assert.Equal(PluginEventKind.NoteOn, e.Kind);
-                Assert.Equal(61, e.Data1);
-            });
-        Assert.Empty(midi.Apply(new RemoveRoute(1)));
-        driver.Render(new float[128], 64);
-        Assert.Collection(instrument.Blocks[2], e => AssertRelease(e, 61));
-
-        Func<MidiEngine.RoutingCommit> Prepare(AudioGraph graph, PluginNode source)
-        {
-            var instruments = new Dictionary<Guid, (PluginNode, int)> { [sourceId] = (source, 0), [targetId] = (target, 0) };
-            engine.PreparePublication(graph);
-            return midi.PrepareInstruments(engine, graph, instruments, () => engine.CommitPublication(graph));
-        }
-
-        AudioGraph Graph(PluginNode source, AudioNode? barrier = null)
-        {
-            var builder = new AudioGraphBuilder();
-            var gate = barrier is null ? -1 : builder.AddNode(barrier);
-            var from = builder.AddNode(source);
-            var to = builder.AddNode(target);
-            if (gate >= 0)
-            {
-                builder.Connect(gate, from);
-            }
-
-            builder.Connect(from, to);
-            builder.ConnectToMaster(to);
-            return builder.Build(64, new MixerStripState());
-        }
-
-        static void AssertRelease(PluginEvent e, int note)
-        {
-            Assert.Equal(PluginEventKind.NoteOff, e.Kind);
-            Assert.Equal(note, e.Data1);
-        }
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1517,103 +1379,6 @@ public sealed class PluginLeaseTests
     }
 
     [Fact]
-    public void ResumingAnEffectRoute_WithNoFedNotes_PrimesASeparateCollectionEpoch()
-    {
-        using var folder = new ScratchFolder();
-        using var registry = new PluginRegistry(restarted: false);
-        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
-        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2, eventCapacity: 8, parameterChangeCapacity: 0);
-        var path = Path.Combine(folder.Path, "zero-release-epoch.bsx");
-        using var worker = WorkerBlockExchange.Create(path, shape, 1);
-        var link = new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, 0, new PluginDataPlane(path, 1, shape));
-        var device = Guid.NewGuid();
-        var instrument = Guid.NewGuid();
-        var oldSourceId = Guid.NewGuid();
-        var newSourceId = Guid.NewGuid();
-        using var lease = registry.Acquire(device, new PluginRegistry.Driver(1, instrument), "Effect", link, []);
-        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
-            shape.ParameterChangeCapacity, 2, link.CollectWait.Ticks, 0, path, 1, false);
-        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), -1, 960,
-            [new RouteStageSpec("Effect", -1, [], effect)], Instrument: instrument, Source: oldSourceId),
-            null, midi.Playback, midi.Meter, _ => lease.Instance, out _);
-        var target = new PluginNode(new EventProcessor(), "Instrument", 64);
-        var first = route.PrepareGraphBinding(null, target, 0, new PluginNode(new EventProcessor(), "Old source", 64));
-        var events = new PluginEvent[8];
-        var context = new AudioRenderContext(64, 48_000, true, 0, true);
-
-        first.Listener.Receive(context, []);
-        first.Render(context, events);
-        Assert.True(worker.TryBeginBlock(out var pending));
-        Assert.Equal(0, pending.InputEventCount);
-        Assert.True(pending.TryWriteOutputEvent(PluginEvent.NoteOn(0, 0, 65, 100)));
-        worker.CompleteBlock(ref pending, BlockStatus.Ok);
-
-        var successor = route.PrepareGraphBinding(first, target, 0, new PluginNode(new EventProcessor(), "New source", 64));
-        successor.Listener.Receive(context with { SongFrame = 64, Jumped = false }, [PluginEvent.NoteOn(0, 0, 67, 100)]);
-        first.Release(events);
-        Assert.False(first.ReleasePending);
-        Assert.Equal(0, successor.Render(context with { SongFrame = 64, Jumped = false }, events));
-        Assert.DoesNotContain(events, e => e.Kind == PluginEventKind.NoteOn && e.Data1 == 65);
-
-        Assert.True(worker.TryBeginBlock(out var fresh));
-        var firstInput = default(PluginEvent);
-        Assert.True(fresh.TryReadInputEvent(0, ref firstInput));
-        Assert.Equal((PluginEventKind.NoteOn, 67), (firstInput.Kind, (int)firstInput.Data1));
-        worker.CompleteBlock(ref fresh, BlockStatus.Ok);
-    }
-
-    [Fact]
-    public void ReboundSourceEvents_WaitInTheInboxUntilEffectReleaseIsAcknowledged()
-    {
-        using var folder = new ScratchFolder();
-        using var registry = new PluginRegistry(restarted: false);
-        using var midi = new MidiEngine(restarted: false, startThreads: false, plugins: registry);
-        var shape = new ExchangeOptions(64, 0, 2, slotCount: 2, eventCapacity: 8, parameterChangeCapacity: 0);
-        var path = Path.Combine(folder.Path, "rebound-input.bsx");
-        using var worker = WorkerBlockExchange.Create(path, shape, 1);
-        var link = new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, 0, new PluginDataPlane(path, 1, shape));
-        var device = Guid.NewGuid();
-        var instrument = Guid.NewGuid();
-        using var lease = registry.Acquire(device, new PluginRegistry.Driver(1, instrument), "Effect", link, []);
-        var effect = new PluginStageSpec(device, "Effect", 48_000, 64, 0, 0, shape.SlotCount, shape.EventCapacity,
-            shape.ParameterChangeCapacity, 2, link.CollectWait.Ticks, 0, path, 1, false);
-        var route = EngineRoute.Create(new SetRoute(1, Guid.NewGuid(), -1, 960,
-            [new RouteStageSpec("Effect", -1, [], effect)], Instrument: instrument, Source: Guid.NewGuid()),
-            null, midi.Playback, midi.Meter, _ => lease.Instance, out _);
-        var target = new PluginNode(new EventProcessor(), "Instrument", 64);
-        var first = route.PrepareGraphBinding(null, target, 0, new PluginNode(new EventProcessor(), "Old source", 64));
-        var successor = route.PrepareGraphBinding(first, target, 0, new PluginNode(new EventProcessor(), "New source", 64));
-        var events = new PluginEvent[8];
-        var context = new AudioRenderContext(64, 48_000, true, 0, true);
-
-        first.Listener.Receive(context, [PluginEvent.NoteOn(0, 0, 60, 100)]);
-        first.Render(context, events);
-        Assert.True(worker.TryBeginBlock(out var original));
-        Assert.Equal((PluginEventKind.NoteOn, 60), (ReadEvent(original).Kind, (int)ReadEvent(original).Data1));
-        worker.CompleteBlock(ref original, BlockStatus.Ok);
-
-        successor.Listener.Receive(context with { SongFrame = 64, Jumped = false }, [PluginEvent.NoteOn(0, 0, 62, 100)]);
-        successor.Render(context with { SongFrame = 64, Jumped = false }, events);
-        Assert.True(first.ReleasePending);
-
-        Assert.True(worker.TryBeginBlock(out var release));
-        Assert.Equal((PluginEventKind.NoteOff, 60), (ReadEvent(release).Kind, (int)ReadEvent(release).Data1));
-        worker.CompleteBlock(ref release, BlockStatus.Ok);
-
-        successor.Render(context with { SongFrame = 128, Jumped = false }, events);
-        Assert.True(worker.TryBeginBlock(out var resumed));
-        Assert.Equal((PluginEventKind.NoteOn, 62), (ReadEvent(resumed).Kind, (int)ReadEvent(resumed).Data1));
-        worker.CompleteBlock(ref resumed, BlockStatus.Ok);
-
-        static PluginEvent ReadEvent(WorkerBlock block)
-        {
-            var e = default(PluginEvent);
-            Assert.True(block.TryReadInputEvent(0, ref e));
-            return e;
-        }
-    }
-
-    [Fact]
     public void DelayOnlyGraphBindingChange_KeepsTheRoutesNotesAndPedalHeld()
     {
         using var midi = new MidiEngine(restarted: false, startThreads: false);
@@ -1732,7 +1497,11 @@ public sealed class PluginLeaseTests
         midi.ReclaimRoutes();
         Assert.DoesNotContain(samples, s => s.Phase == LeasePhase.RouteReclaim);
         Assert.DoesNotContain(samples, s => s.Phase is LeasePhase.GraphReclaim or LeasePhase.MappedDetach);
-        Assert.Throws<InvalidOperationException>(() => registry.Acquire(device, new PluginRegistry.Driver(2, null), "Conflicting", Link(firstPath), []));
+        // A route may queue for the old graph's exchange but not drive it before the graph lets go of it.
+        using (var queued = registry.Acquire(device, new PluginRegistry.Driver(2, null), "Conflicting", Link(firstPath), []))
+        {
+            Assert.False(queued.CanActivate);
+        }
 
         if (workerDied)
         {
@@ -1765,7 +1534,7 @@ public sealed class PluginLeaseTests
         Assert.Single(samples, s => s.Phase == LeasePhase.RouteCommit && s.Key == 1);
         var reports = new List<EngineMessage>();
         host.Report(reports.Add);
-        Assert.Equal(workerDied, reports.OfType<EngineProblem>().Any(p => p.Message.Contains("could not acknowledge", StringComparison.Ordinal)));
+        Assert.Equal(workerDied, reports.OfType<EngineProblem>().Any(p => p.Message.Contains("did not complete its note releases", StringComparison.Ordinal)));
         using var reclaimed = registry.Acquire(device, new PluginRegistry.Driver(2, null), "Reclaimed", Link(firstPath), []);
         Assert.True(reclaimed.Instance.IsAttached);
 
