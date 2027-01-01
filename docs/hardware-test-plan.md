@@ -181,6 +181,11 @@ $P --live 60 --engine --pressure app --buffer 128 --device "NAME"    # keys into
 $P --audio-loopback 60 --engine --pressure app --buffer 128          # BlackHole 2ch by default; skipped if it is missing
 ```
 
+For the engine loopback, `loopback.model-error` is the absolute difference between each captured onset and its paired
+modeled-heard timestamp; both p99.9 and maximum must be ≤ 0.5 ms. A run also requires zero unmatched model/capture
+events and zero capture overflows. This is a software-loopback measurement; physical MIDI and audio behavior still
+requires the M1 hardware session.
+
 Run each with `--pressure none`, `app`, and `edit` (and `churn`/`full` for stress), with `--repeat 3`, at every buffer
 size the device actually offers (64 and 128 frames where it does) and at `--buffer 0`, the device's automatic size. A
 device can give a different size than requested (WASAPI shared mode often gives 480 frames for any request), so these

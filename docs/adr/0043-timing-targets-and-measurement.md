@@ -163,6 +163,13 @@ is looped back to an input; the probe finds the click in the captured audio and 
 stream's own timestamps. It compares that with the model's heard time: the callback's time, plus the device's
 reported output latency, plus any render-ahead queue. The Rust audio layer gained an input stream for this (ABI 2).
 
+The engine variant records bounded per-event input and modeled-heard timestamps at graph ingress and pairs each
+captured onset with at most one event. Its model-error distribution is the absolute per-event timestamp difference;
+both p99.9 and maximum must be ≤ 0.5 ms, with no unmatched events or capture overflows. The captured-onset detector
+uses a 5 ms continuous-quiet rearm interval so zero crossings in a sustained reference-sine note are not counted as
+new onsets. This measurement accounts for the input stream's reported latency in its capture timestamps and does not
+subtract it a second time.
+
 BlackHole 2ch at 48 kHz, 128-frame buffer, 10 s, about 100 clicks per run:
 
 | Mode | Model error, median | Spread (max − min) |
@@ -317,3 +324,21 @@ targets, including the 1 ms GC-pause gate, are unchanged. Matched .NET 10 and .N
 and one physical Mac, and the start-up compaction that kept .NET 11's first playback collection under 1 ms in 4 of 4
 experiment runs (2 per runtime) on that Mac, not yet repeated on the migrated commit (ADR 0044), are in the [.NET 11 migration report](https://github.com/djflan/Bluestone/issues/112#issuecomment-7440027650). The earlier measurements in this
 ADR were not repeated on .NET 11 except where that report says so.
+
+## Engine live input and software loopback (P2b-2, 2027-01-01)
+
+On macOS 27.3.1 (Apple M5 Max, .NET 11), the NativeAOT engine was measured with BlackHole 2ch at 48 kHz and an
+actual 128-frame buffer. Each cell summarizes three serial 60-second runs; `app` and `edit` ran in a separate
+process from the measurement probe, per the engine-path isolation rule above.
+
+| Probe metric | `none` | `app` | `edit` |
+| ------------ | ------- | ----- | ------ |
+| Live MIDI input, added max | 0.058 ms | 0.056 ms | 0.033 ms |
+| Forwarded keyboard input, added max | 0.361 ms | 0.091 ms | 0.437 ms |
+| Engine software loopback, model-error max | 0.399 ms | 0.407 ms | 0.395 ms |
+
+All live runs met the 2 ms added-latency p99.9 and maximum targets with zero late callbacks, render faults, depth-1
+misses, or xruns. All loopback runs met the 0.5 ms p99.9 and maximum model-error target, with zero unmatched modeled
+or captured events and zero capture/model overflows. Full run details are recorded on [P2b-2 (#213)](https://github.com/djflan/Bluestone/issues/213).
+This verifies macOS software loopback and injected input, not physical MIDI/audio hardware; physical validation stays
+in the M1 session. Windows engine timing remains P3a, and Linux remains unverified under G3.

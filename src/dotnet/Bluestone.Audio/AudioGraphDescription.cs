@@ -23,6 +23,9 @@ public enum DescribedNodeKind : byte
     /// connection's channel mapping, or a silent stand-in for a plugin effect that cannot run (<see cref="DescribedNode.Events"/>).
     /// </summary>
     EventDevice = 4,
+
+    /// <summary>A track's live MIDI input, which enters the graph through its prepared ingress mailbox.</summary>
+    LiveInput = 5,
 }
 
 /// <summary>

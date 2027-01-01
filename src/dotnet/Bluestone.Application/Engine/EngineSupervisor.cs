@@ -598,7 +598,7 @@ public sealed class EngineSupervisor : IAsyncDisposable
                             _owner.ReportAudioProblem(problem.Message);
                             Deliver(message);
                             break;
-                        case TransportStatus or TimingStatus or MidiBatch or OutputClosed or PlanLoaded or EngineProblem or AudioDeviceStatus or AudioGraphLoaded or AudioStatus or TestRendered:
+                        case TransportStatus or TimingStatus or MidiBatch or OutputClosed or PlanLoaded or EngineProblem or AudioDeviceStatus or AudioGraphLoaded or AudioStatus or TestRendered or LiveModelCaptureStarted or LiveModelCaptureResult:
                             Deliver(message);
                             break;
                         default:

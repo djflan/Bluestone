@@ -178,6 +178,12 @@ public sealed record RouteInput(int Route, long Timestamp, byte Status, byte Dat
     public override EngineMessageType Type => EngineMessageType.RouteInput;
 }
 
+/// <summary>Bluestone → engine: enqueue a track-addressed live MIDI message with its monotonic input timestamp.</summary>
+public sealed record TrackInput(Guid Track, long Timestamp, byte Status, byte Data1, byte Data2) : EngineMessage
+{
+    public override EngineMessageType Type => EngineMessageType.TrackInput;
+}
+
 /// <summary>Bluestone → engine: the track whose live route input from the engine's inputs plays on (MIDI thru), or none.</summary>
 public sealed record SetThru(Guid? Track) : EngineMessage
 {

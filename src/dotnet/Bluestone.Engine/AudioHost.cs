@@ -82,6 +82,7 @@ internal sealed class AudioHost : IDisposable
     private Guid[] _watched = [];
     private (LoadAudioGraph Load, AudioGraphDescription Description)? _lastGraph;
     private (LoadAudioGraph Load, AudioGraphDescription Description)? _deferredGraph;
+    private (LoadAudioGraph Load, AudioGraphDescription Description, GraphRequest Request)? _handoffDeferredGraph;
     private string? _problem;
     private string? _waitingReason;
     private string? _wantedName;
@@ -143,7 +144,7 @@ internal sealed class AudioHost : IDisposable
     internal AudioEngine? Engine => Volatile.Read(ref _engine);
 
     /// <summary>Whether <paramref name="message"/> is an audio command.</summary>
-    public static bool Handles(EngineMessage message) => message is SetAudio or SetMixerMeterSettings or LoadAudioGraph or TestRender or WatchJunctions;
+    public static bool Handles(EngineMessage message) => message is SetAudio or SetMixerMeterSettings or LoadAudioGraph or TestRender or WatchJunctions or ResetLiveLatencyWindow or BeginLiveModelCapture or EndLiveModelCapture;
 
     /// <summary>
     /// Queues one command from Bluestone for the audio thread, in order: the control thread never waits for a device to
@@ -204,6 +205,11 @@ internal sealed class AudioHost : IDisposable
         while (TakeWork() is { } work)
         {
             Do(work);
+        }
+
+        lock (_gate)
+        {
+            ResumeHandoffDeferredGraph();
         }
     }
 
@@ -300,6 +306,29 @@ internal sealed class AudioHost : IDisposable
                 }
 
                 break;
+            case ResetLiveLatencyWindow:
+                RouteOwner?.Meter.ResetPercentileWindow();
+                break;
+            case BeginLiveModelCapture begin:
+                {
+                    var started = RouteOwner?.Meter.ModelCapture.Begin(begin.Id) == true;
+                    Post(new LiveModelCaptureStarted(begin.Id, started ? null : "A live model capture is already active or unavailable."));
+                    break;
+                }
+            case EndLiveModelCapture end:
+                {
+                    var capture = RouteOwner?.Meter.ModelCapture;
+                    if (capture is not null && capture.TryEnd(end.Id, out var samples, out var overflow))
+                    {
+                        Post(new LiveModelCaptureResult(end.Id, samples, overflow, null));
+                    }
+                    else
+                    {
+                        Post(new LiveModelCaptureResult(end.Id, [], 0, "No matching live model capture is active."));
+                    }
+
+                    break;
+                }
             case LoadAudioGraph load:
                 Load(load);
                 break;
@@ -464,7 +493,7 @@ internal sealed class AudioHost : IDisposable
         };
         var device = Math.Max(Math.Max(wanted.BufferFrames, output.Status.MaxBufferFrames), block);
         engine.Transport.Follow(_timeline, ToleranceFrames(rate, device, block));
-        var realizer = new AudioGraphRealizer(rate, block, ProcessorFor, BuiltInEventNode.Create);
+        var realizer = new AudioGraphRealizer(rate, block, ProcessorFor, EventNodeFor);
         realizer.SetMixerMeterSettings(_mixerMeterSettings);
         lock (_watchGate)
         {
@@ -667,6 +696,12 @@ internal sealed class AudioHost : IDisposable
             return;
         }
 
+        if (!realizer.StateHandoffsReady)
+        {
+            DeferForStateHandoff(load, description, request);
+            return;
+        }
+
         var prepare = _leaseTiming.Start();
         _attachProblems.Clear();
         var candidate = new Dictionary<Guid, PluginRegistry.Lease>();
@@ -768,6 +803,7 @@ internal sealed class AudioHost : IDisposable
             .ToDictionary(p => p.Value.Item1, p => release.Pending[p.Key]));
         engine.PreparePublication(realized.Graph);
         var committed = false;
+        AudioEngine.RenderFence readers = default;
         var install = RouteOwner?.PrepareInstruments(engine, realized.Graph, instruments, Publish, release.Pending, release.Jobs, load.GraphId,
             () => engine.IsPreparedPublicationCurrent(realized.Graph));
         _leaseTiming.Record(LeasePhase.GraphPrepare, prepare, load.GraphId);
@@ -820,8 +856,9 @@ internal sealed class AudioHost : IDisposable
             return;
         }
 
+        RouteOwner?.ConfigureLiveInputs(LiveInputLatencies(description, prepared, realized));
         engine.WakeDiskReader();
-        QueueReleases(release, engine.RetireReaders(), prepared.RetiredClips);
+        QueueReleases(release, readers, prepared.RetiredClips);
         _graphInstruments = instruments;
         _graphLeases = candidate;
         _lastGraph = (load, description);
@@ -836,8 +873,51 @@ internal sealed class AudioHost : IDisposable
         {
             prepared.Commit();
             engine.CommitPublication(realized.Graph);
+            readers = engine.RetireReaders();
+            prepared.ArmStateHandoffs(readers);
             committed = true;
         }
+    }
+
+    private void DeferForStateHandoff(LoadAudioGraph load, AudioGraphDescription description, GraphRequest request)
+    {
+        if (_handoffDeferredGraph is { } current)
+        {
+            if (current.Request == GraphRequest.External && request != GraphRequest.External)
+            {
+                return;
+            }
+
+            if (request == GraphRequest.Replay && current.Request != GraphRequest.Replay)
+            {
+                return;
+            }
+
+            if (current.Request == GraphRequest.External && request == GraphRequest.External)
+            {
+                if (load.GraphId < current.Load.GraphId)
+                {
+                    Post(new AudioGraphLoaded(load.GraphId, false, 0, []));
+                    return;
+                }
+
+                Post(new AudioGraphLoaded(current.Load.GraphId, false, 0, []));
+            }
+        }
+
+        _handoffDeferredGraph = (load, description, request);
+    }
+
+    private void ResumeHandoffDeferredGraph()
+    {
+        if (_handoffDeferredGraph is not { } deferred
+            || _realizer is not { StateHandoffsReady: true })
+        {
+            return;
+        }
+
+        _handoffDeferredGraph = null;
+        Realize(deferred.Load, deferred.Description, deferred.Request);
     }
 
     // The realizer's plugin bridge: the registry's instance for the device, attached to the exchange the description
@@ -1014,8 +1094,13 @@ internal sealed class AudioHost : IDisposable
                     if (note.Frame >= done && note.Frame < done + count)
                     {
                         var heard = Stopwatch.GetElapsedTime(0, driver.NextTimestamp);
-                        PostLive?.Invoke(note.Track, note.Status, note.Data1, note.Data2, heard - TimeSpan.FromTicks(note.Lead));
+                        if (PostLive?.Invoke(note.Track, note.Status, note.Data1, note.Data2,
+                                heard - TimeSpan.FromTicks(note.Lead)) != true)
+                        {
+                            return $"Live input track {note.Track} has no prepared graph source or its ingress is full.";
+                        }
                     }
+
                 }
 
                 driver.Render(samples.AsSpan(done * 2, count * 2), count);
@@ -1034,6 +1119,71 @@ internal sealed class AudioHost : IDisposable
             engine.Transport.Stop();
             engine.Transport.Follow(_timeline, ToleranceFrames(engine.SampleRate, Math.Max(wanted.BufferFrames, engine.BlockFrames), engine.BlockFrames));
         }
+    }
+
+    private EventNode? EventNodeFor(DescribedNode described) =>
+        described.Kind == DescribedNodeKind.LiveInput
+            ? RouteOwner?.LiveInputNode(described.Key)
+            : BuiltInEventNode.Create(described);
+
+    private static Dictionary<Guid, int> LiveInputLatencies(AudioGraphDescription description,
+        AudioGraphRealizer.PreparedGraph prepared, AudioGraphRealization realization)
+    {
+        var outgoing = new List<int>[description.Nodes.Length];
+        foreach (var step in description.Steps)
+        {
+            if (step.Kind == DescribedStepKind.WireEvents)
+            {
+                (outgoing[step.A] ??= []).Add(step.B);
+            }
+        }
+
+        var result = new Dictionary<Guid, int>();
+        for (var source = 0; source < description.Nodes.Length; source++)
+        {
+            if (description.Nodes[source].Kind != DescribedNodeKind.LiveInput)
+            {
+                continue;
+            }
+
+            var best = int.MaxValue;
+            var path = new HashSet<int> { source };
+            Visit(source, 0);
+            result[description.Nodes[source].Key] = best == int.MaxValue ? 0 : best;
+
+            void Visit(int current, long latency)
+            {
+                if (outgoing[current] is not { } targets)
+                {
+                    return;
+                }
+
+                foreach (var target in targets)
+                {
+                    if (!path.Add(target))
+                    {
+                        continue;
+                    }
+
+                    var described = description.Nodes[target];
+                    var nodeLatency = described.Kind == DescribedNodeKind.Plugin
+                        ? realization.LatencyFrames.GetValueOrDefault(described.Key)
+                        : 0;
+                    var total = latency + nodeLatency;
+                    if (described.Kind == DescribedNodeKind.Plugin
+                        && prepared.PluginNodes.TryGetValue(described.Key, out var plugin)
+                        && realization.Graph.DelayToMasterOf(plugin) is { } delay)
+                    {
+                        best = (int)Math.Min(best, Math.Min(int.MaxValue, total + delay));
+                    }
+
+                    Visit(target, total);
+                    path.Remove(target);
+                }
+            }
+        }
+
+        return result;
     }
 
     // Under _gate.

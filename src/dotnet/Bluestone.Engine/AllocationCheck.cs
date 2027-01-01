@@ -195,26 +195,29 @@ internal static partial class AllocationCheck
             using var host = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: false, startThread: false, plugins, meter)
             {
                 InstrumentsChanged = midi.UseInstruments,
+                RouteOwner = midi,
             };
             var synth = new Guid(4, 0, 0, [0, 0, 0, 0, 0, 0, 0, 4]);
             var track = new Guid(5, 0, 0, [0, 0, 0, 0, 0, 0, 0, 5]);
             var builder = new AudioGraphDescriptionBuilder();
+            var source = builder.AddNode(new DescribedNode(DescribedNodeKind.LiveInput, track, "Keyboard input"));
             var node = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, synth, "Synth")
             {
                 Link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(2), false, 0, new PluginDataPlane(exchange, 1, shape)),
             });
             builder.ConnectToMaster(node);
+            builder.WireEvents(source, node);
             var graph = Path.Combine(folder, "graph.bsgr");
             File.WriteAllBytes(graph, AudioGraphImage.ToArray(builder.Build(0, [synth])));
             host.Apply(new SetAudio(1, true, null, Rate, Block, 0, Block, false));
             host.Apply(new LoadAudioGraph(1, graph, Rate, Block));
             host.RunPending();
-            Apply(midi, new SetRoute(1, track, -1, 960 * 34, [], synth));
             var engine = host.Engine ?? throw new InvalidOperationException("The test device did not open.");
 
             var buffer = new float[Block * 2];
             var frame = 0L;
             var heard = 0;
+            var accepted = true;
             Render(Callbacks);
             var before = GC.GetAllocatedBytesForCurrentThread();
             Render(Callbacks);
@@ -222,7 +225,7 @@ internal static partial class AllocationCheck
             var live = meter.Read(plugins.DeadlineMisses);
             Console.WriteLine($"live: allocated {allocated} bytes in {Callbacks} callbacks; {heard} blocks heard, {live.Notes} notes measured, {live.DeadlineMisses} depth-1 deadlines missed");
             plugins.Dispose();
-            return allocated == 0 && heard > 0 && live.Notes > 0;
+            return allocated == 0 && accepted && heard > 0 && live.Notes > 0;
 
             void Render(int callbacks)
             {
@@ -231,7 +234,7 @@ internal static partial class AllocationCheck
                     // A key goes down every 40 callbacks and up 20 later, as from an input callback.
                     if (i % 40 is 0 or 20)
                     {
-                        midi.PostLive(track, i % 40 == 0 ? (byte)0x90 : (byte)0x80, 60, 100, Midi.Timing.SystemMonotonicClock.Instance.Now);
+                        accepted &= midi.PostLive(track, i % 40 == 0 ? (byte)0x90 : (byte)0x80, 60, 100, Midi.Timing.SystemMonotonicClock.Instance.Now);
                     }
 
                     buffer.AsSpan().Clear();
@@ -272,33 +275,21 @@ internal static partial class AllocationCheck
             var plugins = new PluginRegistry(restarted: false);
             var meter = new LiveMeter();
             using var midi = new MidiEngine(restarted: false, startThreads: false, plugins, meter);
-            using var host = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: false, startThread: false, plugins, meter);
+            using var host = new AudioHost(midi.Playback, new TestAudioBackend(), restarted: false, test: false, startThread: false, plugins, meter)
+            {
+                RouteOwner = midi,
+            };
             var synth = new Guid(6, 0, 0, [0, 0, 0, 0, 0, 0, 0, 6]);
             var source = new Guid(7, 0, 0, [0, 0, 0, 0, 0, 0, 0, 7]);
             var keys = new Guid(8, 0, 0, [0, 0, 0, 0, 0, 0, 0, 8]);
-
-            // The source's node is among the bound instruments though its audio goes nowhere, and binding comes first.
-            var boundBeforePublish = true;
-            var sourceBound = false;
-            host.InstrumentsChanged = instruments =>
-            {
-                if (instruments.TryGetValue(source, out var entry))
-                {
-                    sourceBound = true;
-                    boundBeforePublish &= host.Engine?.Graph.Nodes.Contains(entry.Node) != true;
-                }
-
-                midi.UseInstruments(instruments);
-            };
 
             host.Apply(new SetAudio(1, true, null, Rate, Block, 0, Block, false));
             host.Apply(new LoadAudioGraph(1, SourceGraph(folder, 1, shape, synth, null), Rate, Block));
             host.RunPending();
             Apply(midi, new OpenOutput(1, "test", "out", "Out", Forwarded: true, Scheduled: false));
             Apply(midi, new SetSlots([1]));
-            Apply(midi, new SetRoute(1, keys, -1, 960 * 34, [], source));
             Apply(midi, new SetRoute(3, Guid.NewGuid(), 1, 960 * 34, [], null, source));
-            host.Apply(new LoadAudioGraph(2, SourceGraph(folder, 2, shape, synth, source), Rate, Block));
+            host.Apply(new LoadAudioGraph(2, SourceGraph(folder, 2, shape, synth, source, keys), Rate, Block));
             host.RunPending();
             var engine = host.Engine ?? throw new InvalidOperationException("The test device did not open.");
 
@@ -306,6 +297,7 @@ internal static partial class AllocationCheck
             var frame = 0L;
             var heard = 0;
             var forwarded = 0;
+            var accepted = true;
             Render(Callbacks);
             Drain();
             forwarded = 0;
@@ -314,8 +306,9 @@ internal static partial class AllocationCheck
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Drain();
             plugins.Dispose();
-            Console.WriteLine($"source: allocated {allocated} bytes in {Callbacks} callbacks; {heard} blocks heard, {forwarded} notes forwarded; source bound {sourceBound}, before publish {boundBeforePublish}");
-            return allocated == 0 && heard > 0 && forwarded > 0 && sourceBound && boundBeforePublish;
+            var sourcePrepared = engine.Graph.Nodes.Contains(midi.LiveInputNode(keys));
+            Console.WriteLine($"source: allocated {allocated} bytes in {Callbacks} callbacks; {heard} blocks heard, {forwarded} notes forwarded; live source prepared {sourcePrepared}");
+            return allocated == 0 && accepted && heard > 0 && forwarded > 0 && sourcePrepared;
 
             void Render(int callbacks)
             {
@@ -323,7 +316,7 @@ internal static partial class AllocationCheck
                 {
                     if (i % 40 is 0 or 20)
                     {
-                        midi.PostLive(keys, i % 40 == 0 ? (byte)0x90 : (byte)0x80, 60, 100, Midi.Timing.SystemMonotonicClock.Instance.Now);
+                        accepted &= midi.PostLive(keys, i % 40 == 0 ? (byte)0x90 : (byte)0x80, 60, 100, Midi.Timing.SystemMonotonicClock.Instance.Now);
                     }
 
                     // Now and then the source's worker misses its blocks with a key down: what it sounded is released.
@@ -361,7 +354,7 @@ internal static partial class AllocationCheck
 
     // An instrument at depth 1 into the master, and (in the second graph) a plugin with an event output whose audio goes
     // nowhere and whose events reach the instrument through a built-in event node.
-    private static string SourceGraph(string folder, int id, ExchangeOptions shape, Guid synth, Guid? source)
+    private static string SourceGraph(string folder, int id, ExchangeOptions shape, Guid synth, Guid? source, Guid? track = null)
     {
         var builder = new AudioGraphDescriptionBuilder();
         var node = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, synth, "Synth")
@@ -372,6 +365,7 @@ internal static partial class AllocationCheck
         List<Guid> keys = [synth];
         if (source is { } key)
         {
+            var input = builder.AddNode(new DescribedNode(DescribedNodeKind.LiveInput, track ?? throw new ArgumentNullException(nameof(track)), "Keyboard input"));
             var from = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, key, "Source")
             {
                 Link = new DescribedPluginLink(shape, 1, TimeSpan.FromMilliseconds(2), false, 0, new PluginDataPlane(Path.Combine(folder, "source.bsx"), 1, shape)),
@@ -383,6 +377,7 @@ internal static partial class AllocationCheck
             {
                 Events = new DescribedEventDevice(Domain.Devices.BuiltInDevices.Transpose.Id.Value, 0, 960 * 34),
             });
+            builder.WireEvents(input, from);
             builder.WireEvents(from, transpose);
             builder.WireEvents(transpose, node);
         }

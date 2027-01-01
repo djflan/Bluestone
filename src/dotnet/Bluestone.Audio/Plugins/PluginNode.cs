@@ -30,6 +30,8 @@ public sealed class PluginNode : AudioNode
     private readonly float[] _sidechain;
     private readonly float[] _output;
     private readonly PluginEvent[] _events;
+    private readonly PluginEvent[] _deferredEvents;
+    private readonly PluginEvent[] _deferredScratch;
     private readonly PluginEvent[] _outputEvents;
     private readonly PluginEventOutput.Selection?[] _listenerHistory;
     private readonly long[] _listenerHistoryBlocks;
@@ -41,6 +43,8 @@ public sealed class PluginNode : AudioNode
     private readonly PluginEvent[] _published;
     private int _emittedCount;
     private int _owedCount;
+    private int _deferredEventCount;
+    private bool _deferredReleaseReset;
     private PluginSchedule _schedule = PluginSchedule.Empty;
     private PluginSchedule? _cursorSchedule;
     private ILiveEventSource? _liveSource;
@@ -73,6 +77,8 @@ public sealed class PluginNode : AudioNode
         _sidechain = new float[instance.SidechainChannels * instance.MaxBlockFrames];
         _output = new float[instance.OutputChannels * instance.MaxBlockFrames];
         _events = new PluginEvent[instance.EventCapacity];
+        _deferredEvents = new PluginEvent[2 * instance.EventCapacity];
+        _deferredScratch = new PluginEvent[instance.EventCapacity];
         _outputEvents = new PluginEvent[instance.EventCapacity];
         var historyLength = instance is AttachedPluginInstance attached ? Math.Max(1, attached.Shape.SlotCount) : 1;
         _listenerHistory = new PluginEventOutput.Selection?[historyLength];
@@ -127,6 +133,59 @@ public sealed class PluginNode : AudioNode
     // Events the last rendered block gave the plugin (probes and tests).
     internal int BlockInputEventCount { get; private set; }
 
+    /// <summary>Buffers this block's event-wire input while the instance cannot be driven.</summary>
+    internal void DeferEvents(in AudioGraph.EventInputs wired)
+    {
+        BlockEventCount = 0;
+        BlockInputEventCount = 0;
+        _renderedWires = wired.Wires;
+        _renderedRetiredWires = wired.Retired;
+
+        if (!_deferredReleaseReset && _deferredEvents.Length - _deferredEventCount < _deferredScratch.Length)
+        {
+            var kept = 0;
+            for (var i = 0; i < _deferredEventCount; i++)
+            {
+                var deferred = _deferredEvents[i];
+                if (EventWire.EndsSomething(deferred))
+                {
+                    _deferredEvents[kept++] = deferred;
+                }
+                else
+                {
+                    Interlocked.Increment(ref _droppedEvents);
+                }
+            }
+
+            _deferredEventCount = kept;
+            _deferredReleaseReset = true;
+            wired.LatchReleases();
+        }
+
+        if (_deferredEvents.Length - _deferredEventCount < _deferredScratch.Length)
+        {
+            return;
+        }
+
+        if (_deferredReleaseReset)
+        {
+            var count = wired.GatherReleases(_deferredScratch);
+            AppendDeferred(_deferredScratch.AsSpan(0, count));
+            if (wired.HasOwedReleases)
+            {
+                return;
+            }
+
+            _deferredReleaseReset = false;
+            count += wired.GatherEvents(_deferredScratch.AsSpan(count));
+            AppendDeferred(_deferredScratch.AsSpan(0, count));
+            return;
+        }
+
+        var gathered = wired.Gather(_deferredScratch);
+        AppendDeferred(_deferredScratch.AsSpan(0, gathered));
+    }
+
     /// <summary>
     /// Sources whose events must not reach this instrument: their route would close a loop in the graph (its audio reaches
     /// them), so they cannot render first (ADR 0056). Set by the graph's realizer before the graph plays; any thread.
@@ -175,8 +234,8 @@ public sealed class PluginNode : AudioNode
     {
         if (configuration?.CanDrive is { } canDrive && !canDrive())
         {
-            // The exchange's previous owner (a live route) has not let go of it yet: silence, nothing taken or put out.
-            BlockEventCount = 0;
+            // The exchange's previous owner has not let go yet: silence audio and defer graph events without waiting.
+            DeferEvents(wired);
             output.Clear();
             return;
         }
@@ -197,7 +256,26 @@ public sealed class PluginNode : AudioNode
         // What the event wires into the node owe goes first (ADR 0057), so an old release cannot end a new start.
         _renderedWires = wired.Wires;
         _renderedRetiredWires = wired.Retired;
-        var count = wired.GatherReleases(_events);
+        var count = DrainDeferred(_events);
+        var gatheredIntoDeferred = false;
+        if (_deferredEventCount > 0)
+        {
+            DeferEvents(wired);
+            gatheredIntoDeferred = true;
+        }
+        else if (_deferredReleaseReset)
+        {
+            count += wired.GatherReleases(_events.AsSpan(count));
+            if (!wired.HasOwedReleases)
+            {
+                _deferredReleaseReset = false;
+            }
+        }
+        else
+        {
+            count += wired.GatherReleases(_events.AsSpan(count));
+        }
+
         var schedule = configuration?.Schedule ?? Volatile.Read(ref _schedule);
         if (context.Jumped || context.SongFrame != _expectedFrame)
         {
@@ -233,7 +311,11 @@ public sealed class PluginNode : AudioNode
         count = routing is null ? CollectLive(context, count) : count + routing.Tracker.Render(routing.Sources, context, _events.AsSpan(count));
 
         // What the event wires into the node bring (ADR 0057), in this block at their own frames.
-        count += wired.GatherEvents(_events.AsSpan(count));
+        if (!gatheredIntoDeferred && !_deferredReleaseReset)
+        {
+            count += wired.GatherEvents(_events.AsSpan(count));
+        }
+
         var end = context.EndFrame;
         _expectedFrame = context.Playing ? end : context.SongFrame;
         var inputChannels = _instance.InputChannels;
@@ -454,6 +536,27 @@ public sealed class PluginNode : AudioNode
         _nextEvent = schedule.FirstEventAt(songFrame);
         _nextParameter = schedule.FirstParameterAt(songFrame);
         return count;
+    }
+
+    private int DrainDeferred(Span<PluginEvent> into)
+    {
+        var count = Math.Min(_deferredEventCount, into.Length);
+        _deferredEvents.AsSpan(0, count).CopyTo(into);
+        _deferredEventCount -= count;
+        if (_deferredEventCount > 0)
+        {
+            Array.Copy(_deferredEvents, count, _deferredEvents, 0, _deferredEventCount);
+        }
+
+        return count;
+    }
+
+    private void AppendDeferred(ReadOnlySpan<PluginEvent> events)
+    {
+        foreach (ref readonly var e in events)
+        {
+            _deferredEvents[_deferredEventCount++] = e.WithSampleOffset(0);
+        }
     }
 
     // Takes a new schedule at a continuous song position: notes it still holds there keep sounding (their note-offs come

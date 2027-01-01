@@ -168,6 +168,24 @@ public sealed class AudioGraphImageTests : IDisposable
     }
 
     [Fact]
+    public void TrackLiveInputNodeAndItsEventWire_RoundTrip()
+    {
+        var track = Guid.NewGuid();
+        var builder = new AudioGraphDescriptionBuilder();
+        var source = builder.AddNode(new DescribedNode(DescribedNodeKind.LiveInput, track, "Keyboard track"));
+        var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, Guid.NewGuid(), "Synth"));
+        builder.WireEvents(source, instrument);
+
+        var description = builder.Build(0, []);
+        var image = AudioGraphImage.ToArray(description);
+        var decoded = AudioGraphImage.Read(image);
+
+        Assert.Equal(AudioGraphImage.Version, BitConverter.ToInt32(image, 4));
+        Assert.Equal(description.Nodes, decoded.Nodes);
+        Assert.Equal(description.Steps, decoded.Steps);
+    }
+
+    [Fact]
     public void AnyCorruptedByte_IsEitherReadOrRefused_NeverAnotherFailure()
     {
         var image = AudioGraphImage.ToArray(RichDescription());

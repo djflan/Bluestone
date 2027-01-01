@@ -31,6 +31,8 @@ public sealed class AudioGraphRealizer : IDisposable
     private readonly Func<DescribedNode, IPluginProcessor?> _instances;
     private readonly Func<DescribedNode, EventNode?>? _eventNodes;
     private Dictionary<Guid, (DescribedEventDevice Description, EventNode Node)> _events = [];
+    private readonly List<EventNodeStateHandoff> _stateHandoffs = [];
+    private Dictionary<Guid, EventNode> _liveInputs = [];
     private WireBook _wires = WireBook.Empty;
     private ConcurrentDictionary<Guid, MixerStripState> _strips = new();
     private readonly ConcurrentDictionary<Guid, AudioMeter> _junctions = new();
@@ -67,6 +69,26 @@ public sealed class AudioGraphRealizer : IDisposable
     }
 
     public MixerStripState Master { get; }
+
+    internal bool StateHandoffsReady
+    {
+        get
+        {
+            for (var i = _stateHandoffs.Count - 1; i >= 0; i--)
+            {
+                if (_stateHandoffs[i].IsDrained)
+                {
+                    _stateHandoffs.RemoveAt(i);
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
 
     /// <summary>A plugin in the graph reported a new latency (any thread); realize the graph again to compensate for it.</summary>
     public event EventHandler? LatencyChanged;
@@ -131,6 +153,7 @@ public sealed class AudioGraphRealizer : IDisposable
         var prepared = new Preparation(new(basis), new(_schedules), new(_gains), new(_clips), new(_strips), _compensation.Fork(), configure)
         {
             Events = new(_events),
+            LiveInputs = new(_liveInputs),
             Wires = _wires,
         };
         AudioGraphRealization realization;
@@ -152,6 +175,13 @@ public sealed class AudioGraphRealizer : IDisposable
                 throw new InvalidOperationException("The graph catalog was superseded.");
             }
 
+            foreach (var handoff in prepared.Handoffs)
+            {
+                handoff.Publish();
+            }
+
+            _ = StateHandoffsReady;
+            _stateHandoffs.AddRange(prepared.Handoffs);
             _plugins = prepared.Nodes;
             _schedules = prepared.Schedules;
             _gains = prepared.Gains;
@@ -159,9 +189,27 @@ public sealed class AudioGraphRealizer : IDisposable
             Volatile.Write(ref _strips, prepared.Strips);
             _compensation = prepared.Compensation;
             _events = prepared.Events;
+            _liveInputs = prepared.LiveInputs;
             _wires = prepared.Wires;
             PluginNodes = nodes;
-        }, DisposeOpened);
+        }, () =>
+        {
+            foreach (var handoff in prepared.Handoffs)
+            {
+                handoff.Cancel();
+            }
+
+            DisposeOpened();
+        })
+        {
+            ArmStateHandoffs = readers =>
+            {
+                foreach (var handoff in prepared.Handoffs)
+                {
+                    handoff.Arm(readers);
+                }
+            },
+        };
 
         void DisposeOpened()
         {
@@ -177,7 +225,10 @@ public sealed class AudioGraphRealizer : IDisposable
         ImmutableDictionary<Guid, PluginNode> PluginNodes,
         IReadOnlyList<ClipPlayerNode> RetiredClips,
         Action Commit,
-        Action Abort);
+        Action Abort)
+    {
+        internal Action<AudioEngine.RenderFence> ArmStateHandoffs { get; init; } = static _ => { };
+    }
 
     private sealed record ClipEntry(ImmutableArray<AudioClipRegion> Regions, ClipPlayerNode Node, IReadOnlyList<string> Problems);
 
@@ -192,7 +243,9 @@ public sealed class AudioGraphRealizer : IDisposable
     {
         public List<ClipPlayerNode> Opened { get; } = [];
         public List<ClipPlayerNode> Retired { get; } = [];
+        public List<EventNodeStateHandoff> Handoffs { get; } = [];
         public Dictionary<Guid, (DescribedEventDevice Description, EventNode Node)> Events { get; init; } = [];
+        public Dictionary<Guid, EventNode> LiveInputs { get; init; } = [];
         public WireBook Wires { get; set; } = WireBook.Empty;
     }
 
@@ -342,6 +395,13 @@ public sealed class AudioGraphRealizer : IDisposable
             events.Remove(gone);
         }
 
+        var liveInputs = preparation?.LiveInputs ?? _liveInputs;
+        var describedLiveInputs = description.Nodes.Where(n => n.Kind == DescribedNodeKind.LiveInput).Select(n => n.Key).ToHashSet();
+        foreach (var gone in liveInputs.Keys.Where(key => !describedLiveInputs.Contains(key)).ToList())
+        {
+            liveInputs.Remove(gone);
+        }
+
         // An in-process source route that would close a loop is refused (ADR 0056): its events would arrive a block late.
         var looping = new Dictionary<PluginNode, List<PluginNode>>();
         foreach (var (from, to) in builder.LoopingEventEdges())
@@ -423,8 +483,27 @@ public sealed class AudioGraphRealizer : IDisposable
             DescribedNodeKind.Plugin => PluginFor(described, problems, latency, preparation),
             DescribedNodeKind.Gain => GainFor(described, preparation),
             DescribedNodeKind.EventDevice => EventNodeFor(described, problems, preparation),
+            DescribedNodeKind.LiveInput => LiveInputFor(described, problems, preparation),
             _ => throw new ArgumentException($"Unknown node kind {described.Kind}.", nameof(described)),
         };
+
+    private EventNode LiveInputFor(DescribedNode described, ImmutableArray<string>.Builder problems, Preparation? preparation)
+    {
+        var liveInputs = preparation?.LiveInputs ?? _liveInputs;
+        if (liveInputs.TryGetValue(described.Key, out var kept))
+        {
+            return kept;
+        }
+
+        if (_eventNodes?.Invoke(described) is not { } node)
+        {
+            problems.Add($"{described.Name} cannot run here, so nothing passes it.");
+            node = new SilentEventNode(described.Name);
+        }
+
+        liveInputs[described.Key] = node;
+        return node;
+    }
 
     // The event wires of this graph (ADR 0057). A wire keeps its delivery state while both its node objects stay; a wire
     // that went, or that would close a loop, is handed to its consumer to release what it still holds, for as long as it
@@ -474,6 +553,11 @@ public sealed class AudioGraphRealizer : IDisposable
         }
 
         var next = new WireBook(active, [.. retired]);
+        if (preparation is not null)
+        {
+            PrepareEventHandoffs(preparation, book, active);
+        }
+
         if (preparation is null)
         {
             _wires = next;
@@ -481,6 +565,44 @@ public sealed class AudioGraphRealizer : IDisposable
         else
         {
             preparation.Wires = next;
+        }
+    }
+
+    private void PrepareEventHandoffs(Preparation preparation, WireBook previous,
+        Dictionary<(AudioNode From, AudioNode To), EventWire> current)
+    {
+        foreach (var (key, old) in _events)
+        {
+            if (!preparation.Events.TryGetValue(key, out var next)
+                || ReferenceEquals(old.Node, next.Node)
+                || old.Node is not IEventNodeStateTransfer transfer
+                || !transfer.CanTransferStateTo(next.Node))
+            {
+                continue;
+            }
+
+            var oldWires = new List<EventWire>();
+            var newWires = new List<EventWire>();
+            foreach (var oldWire in previous.Active.Values)
+            {
+                var from = ReferenceEquals(oldWire.Source, old.Node) ? next.Node : oldWire.Source;
+                var to = ReferenceEquals(oldWire.Consumer, old.Node) ? next.Node : oldWire.Consumer;
+                if ((ReferenceEquals(oldWire.Source, old.Node) || ReferenceEquals(oldWire.Consumer, old.Node))
+                    && current.TryGetValue((from, to), out var newWire))
+                {
+                    oldWires.Add(oldWire);
+                    newWires.Add(newWire);
+                }
+            }
+
+            if (oldWires.Count == 0)
+            {
+                continue;
+            }
+
+            var handoff = new EventNodeStateHandoff(old.Node, next.Node, [.. oldWires], [.. newWires]);
+            next.Node.SetHandoff(handoff);
+            preparation.Handoffs.Add(handoff);
         }
     }
 

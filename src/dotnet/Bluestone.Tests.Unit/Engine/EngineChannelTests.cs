@@ -8,16 +8,12 @@ namespace Bluestone.Tests.Unit.Engine;
 public sealed class EngineChannelTests
 {
     [Fact]
-    public void Protocol18_RejectsProtocolsWithoutGraphEventWires()
+    public void CurrentProtocol_RejectsDifferentVersions()
     {
-        Assert.Equal(18, EngineLimits.Version);
-        Assert.True(EngineLimits.IsCompatible(18));
-        Assert.False(EngineLimits.IsCompatible(17));
-        Assert.False(EngineLimits.IsCompatible(16));
-        Assert.False(EngineLimits.IsCompatible(15));
-        Assert.False(EngineLimits.IsCompatible(14));
-        Assert.False(EngineLimits.IsCompatible(13));
-        Assert.False(EngineLimits.IsCompatible(12));
+        Assert.Equal(22, EngineLimits.Version);
+        Assert.True(EngineLimits.IsCompatible(EngineLimits.Version));
+        Assert.False(EngineLimits.IsCompatible(EngineLimits.Version - 1));
+        Assert.False(EngineLimits.IsCompatible(EngineLimits.Version + 1));
     }
 
     public static TheoryData<EngineMessage> Messages() =>
@@ -32,6 +28,9 @@ public sealed class EngineChannelTests
         new Fault("Plugin node threw: Ünïcode ♪"),
         new TestCommand(TestAction.Hang),
         new OutputClosed(12),
+        new BeginLiveModelCapture(3),
+        new LiveModelCaptureStarted(3, null),
+        new EndLiveModelCapture(3),
     ];
 
     [Theory]
@@ -129,4 +128,60 @@ public sealed class EngineChannelTests
     [Fact]
     public void AStringLongerThanTheLimit_IsRefusedWhenWritten() =>
         Assert.Throws<ArgumentException>(() => EngineChannel.Encode(new Fault(new string('x', EngineLimits.MaxStringBytes + 1)), new byte[EngineLimits.MaxFrameBytes]));
+
+    [Fact]
+    public void LiveModelCapture_RejectsNegativeTimestampsAndNonemptyFailedResults()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => EngineChannel.Encode(
+            new LiveModelCaptureResult(1, [new LiveModelSample(-1, 0)], 0, null),
+            new byte[EngineLimits.MaxFrameBytes]));
+        Assert.Throws<ArgumentException>(() => EngineChannel.Encode(
+            new LiveModelCaptureResult(1, [new LiveModelSample(1, 2)], 0, "failed"),
+            new byte[EngineLimits.MaxFrameBytes]));
+    }
+
+    [Fact]
+    public void LiveModelCaptureResult_RoundTripsEveryTimestampAndOverflow()
+    {
+        var message = new LiveModelCaptureResult(3, [new LiveModelSample(100, 200), new LiveModelSample(300, 400)], 2, null);
+        var body = new byte[EngineLimits.MaxFrameBytes];
+        var length = EngineChannel.Encode(message, body);
+
+        var result = Assert.IsType<LiveModelCaptureResult>(EngineChannel.Decode(body.AsSpan(0, length)));
+
+        Assert.Equal(message.Id, result.Id);
+        Assert.Equal(message.Samples, result.Samples);
+        Assert.Equal(message.Overflow, result.Overflow);
+        Assert.Equal(message.Problem, result.Problem);
+    }
+
+    [Fact]
+    public void LiveModelCapture_RejectsAFrameWhoseSampleCountExceedsItsBound()
+    {
+        var body = new byte[2 + 8 + 4];
+        BinaryPrimitives.WriteUInt16LittleEndian(body, (ushort)EngineMessageType.LiveModelCaptureResult);
+        BinaryPrimitives.WriteInt64LittleEndian(body.AsSpan(2), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(10), EngineLimits.MaxLiveModelSamples + 1);
+
+        Assert.Throws<EngineProtocolException>(() => EngineChannel.Decode(body));
+    }
+
+    [Fact]
+    public void LiveModelCapture_RejectsFailedResultThatContainsSamples()
+    {
+        var problem = System.Text.Encoding.UTF8.GetBytes("failed");
+        var body = new byte[2 + 8 + 4 + 16 + 8 + 1 + 4 + problem.Length];
+        BinaryPrimitives.WriteUInt16LittleEndian(body, (ushort)EngineMessageType.LiveModelCaptureResult);
+        BinaryPrimitives.WriteInt64LittleEndian(body.AsSpan(2), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(10), 1);
+        BinaryPrimitives.WriteInt64LittleEndian(body.AsSpan(14), 100);
+        BinaryPrimitives.WriteInt64LittleEndian(body.AsSpan(22), 200);
+        BinaryPrimitives.WriteInt64LittleEndian(body.AsSpan(30), 0);
+        body[38] = 1;
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(39), problem.Length);
+        problem.CopyTo(body, 43);
+
+        var error = Assert.Throws<EngineProtocolException>(() => EngineChannel.Decode(body));
+        Assert.Contains("cannot include samples", error.Message, StringComparison.Ordinal);
+    }
 }

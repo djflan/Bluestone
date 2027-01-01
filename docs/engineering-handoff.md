@@ -22,8 +22,8 @@ architecture (ADRs 0021 to 0029), then the audio engine and plugins (ADRs 0030 t
 | Group tracks: mute/solo reach members, joining routes into the group, folding saved (ADR 0030) | Done, tested; headless UI test |
 | Hardware parameter automation: profile parameter maps → CC, RPN, NRPN, SysEx with checksums, thinning, chase (ADR 0031) | Done, tested; not verified on hardware |
 | Audio engine: cpal output in Rust, render graph in C# behind a render-ahead ring, WAVE/AIFF clips with SRC and disk streaming, track-owned strips, Effect returns, Group buses, Master chain and meters (ADRs 0032, 0050), clip gain and fades, device-loss fallback, one transport | Existing Core Audio/WASAPI/ASIO evidence is recorded in ADRs 0032/0049; the professional mixer has no physical audio verification recorded here |
-| Live input through every device on the live route (built-in, plugin MIDI effects, plugin instruments), live render-ahead queue, plugin delay compensation across the graph (ADR 0035) | Tested sample-accurately for covered paths; low-latency monitoring has known alignment limitations ([#147](https://github.com/djflan/Bluestone/issues/147)). Latency measured on macOS and through Windows WinMM software loopback (Windows result misses target) |
-| Engine process: MIDI playback, endpoints, live input and thru, the audio device rendering in the callback, the graph, clips, meters, and the plugin data plane in a NativeAOT C# process with its own protocol and supervisor; depth 1 for the monitored plugin instrument; real-time plugin worker threads (ADRs 0043, 0044) | Done; default on macOS. Windows x64 WinMM live input and WASAPI were measured through software loopback; live added latency missed target. Linux NativeAOT allocation checks passed in a container, not on devices; the engine remains opt-in (`BLUESTONE_ENGINE=1`) on Windows and Linux |
+| Live input through every device on the live route (built-in, plugin MIDI effects, plugin instruments), live render-ahead queue, plugin delay compensation across the graph (ADR 0035) | Tested sample-accurately for covered paths; low-latency monitoring has known alignment limitations ([#147](https://github.com/djflan/Bluestone/issues/147)). P2b-2 adds graph-source ingress for plugin instruments; macOS software timing and loopback model agreement pass. Physical hardware remains an M1 check. Windows live added latency previously missed its target |
+| Engine process: MIDI playback, endpoints, live input and thru, the audio device rendering in the callback, the graph, clips, meters, and the plugin data plane in a NativeAOT C# process with its own protocol and supervisor; depth 1 for the monitored plugin instrument; real-time plugin worker threads (ADRs 0043, 0044) | Done; default on macOS. P2b-2's macOS live-input and BlackHole loopback matrices pass at 48 kHz/128 frames. Windows x64 WinMM live input and WASAPI previously missed the live added-latency target; Windows timing remains P3a. Linux NativeAOT allocation checks passed in a container, not on devices; the engine remains opt-in (`BLUESTONE_ENGINE=1`) on Windows and Linux |
 | Third-party plugins: VST 3 and CLAP through a Rust host in the worker; scanning, parameters, state, processing, editors, crash recovery (ADR 0033) | Done; CI runs Rust test plugins on all platforms; installed CLAP processing and Pro-Q 3/Surge XT editors tested on native Windows and macOS |
 | Plugin hosting modes: together, by manufacturer, by plugin (default), individually; per-plugin override; crash blast radius and counts (ADR 0034) | Done, tested with real workers |
 | Plugin event output: a plugin with an event output replaces the chain's events, in playback and live; instrument sidechains; fail silent (ADR 0056, [#185](https://github.com/djflan/Bluestone/issues/185)) | Done, tested with reference and test plugins on macOS; no third-party plugins, Windows, or Linux; gaps in backlog item 21 |
@@ -577,9 +577,9 @@ follow-ups.
       real device callbacks and heavy-DSP plugins (timing measured with reference plugins in worker processes, macOS).
 22. **Single engine graph ([ADR 0057](adr/0057-single-engine-graph.md)), deferred or unverified:**
     - Implementation is tracked in [#208](https://github.com/djflan/Bluestone/issues/208); P0 changes no runtime code.
-    - Cutover evidence still needs graph swap timing (#207), engine live latency distributions (#213), engine
-      MIDI arrival/thru (#214), and measured callback counts, render tails and audio-loopback model agreement
-      (#219). The current engine probe did not open BlackHole on the P0 host and cannot report model error.
+    - P2b-2 (#213) now measures both engine live-input paths and software-loopback model agreement on macOS.
+      Remaining cutover evidence includes graph swap timing (#207), engine MIDI arrival/thru (#214), and measured
+      callback counts and render tails (#219). Physical MIDI/audio loopback remains an M1 gate.
     - The in-process MIDI `edit` repetition was cut for the P0 probe budget; #214 owns the repeated
       `edit` loopback evidence and reconciliation of the dispatch and receipt counts before cutover.
     - Native Windows engine timing remains for #216/#217. No physical loopback was run in P0; Tier 2 Linux
@@ -592,11 +592,9 @@ follow-ups.
       explicit; hardware return and capture behavior is tracked in [#177](https://github.com/djflan/Bluestone/issues/177).
     - **P2b-1 ([#212](https://github.com/djflan/Bluestone/issues/212), with #225), deferred or not built:**
       - A source → external output route (still a route until P2b-3, [#214](https://github.com/djflan/Bluestone/issues/214))
-        or a track's live route that would drive a plugin MIDI effect the graph now runs for a source → instrument way
-        is left out and reported. Before P2b-1 the nearer way claimed the effect; now the graph always does. Reported
-        means `LiveInput.RouteProblems`: no UI shows it yet, so a track whose keyboard input is left out this way is
-        silent without an explanation until P2b-2 ([#213](https://github.com/djflan/Bluestone/issues/213)) makes live
-        input a graph source.
+        is left out and reported. Before P2b-1 the nearer way claimed a plugin MIDI effect; now the graph always runs
+        it for a source → instrument way. The P2b-2 graph ingress covers live input to plugin instruments; hardware
+        output remains P2b-3. Reported means `LiveInput.RouteProblems`; no UI shows it yet.
       - A plugin whose release the engine abandoned (stalled worker or release `PluginError`) stays silent until its
         worker is restarted; recovery is not automatic, and notes it held may still sound inside it (#225 boundary).
       - Event-only built-in nodes keep their own tick clock from the block tempo; they do not follow song position or
@@ -614,3 +612,8 @@ follow-ups.
       - Not verified: Linux (the probe and `--check-allocations` ran on macOS and Windows); third-party plugins with
         event outputs; real device callbacks
         (the serial probe paces blocks on a real-time thread with reference plugins in real worker processes).
+    - **P2b-2 ([#213](https://github.com/djflan/Bluestone/issues/213)), deferred or not verified:**
+      - Physical MIDI input and audio loopback, including unplug/reconnect and hardware-instrument behavior, remain
+        for the consolidated M1 hardware session. The software evidence uses BlackHole 2ch on macOS at 48 kHz and
+        128 frames; it does not establish physical-device behavior.
+      - Windows engine live timing remains P3a (#216); Linux timing and hardware remain unverified per G3.

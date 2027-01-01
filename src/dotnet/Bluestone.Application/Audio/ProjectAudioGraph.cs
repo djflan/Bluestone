@@ -692,6 +692,7 @@ public sealed class ProjectAudioGraph : IDisposable
             }
 
             var ppqn = LiveContext.PpqnOf(project).TicksPerQuarterNote;
+            WireTrackInputs(ppqn);
             foreach (var (device, source) in _pluginNodes.ToList())
             {
                 foreach (var plan in LiveRoutePlan.FindAllFrom(project, device, devices, (_, _) => null))
@@ -702,6 +703,35 @@ public sealed class ProjectAudioGraph : IDisposable
                     }
 
                     var from = source;
+                    foreach (var stage in plan.Stages)
+                    {
+                        if (StageNode(stage, from, ppqn) is { } node)
+                        {
+                            Wire(from, node);
+                            from = node;
+                        }
+                    }
+
+                    Wire(from, target);
+                }
+            }
+        }
+
+        private void WireTrackInputs(int ppqn)
+        {
+            foreach (var track in project.Sequence.Tracks)
+            {
+                int? source = null;
+                foreach (var plan in LiveRoutePlan.FindAll(project, track.Id, devices, (_, _) => null))
+                {
+                    if (plan.Target != LiveTargetKind.Software || plan.Instrument is not { } instrument
+                        || !_pluginNodes.TryGetValue(instrument, out var target))
+                    {
+                        continue;
+                    }
+
+                    source ??= _builder.AddNode(new DescribedNode(DescribedNodeKind.LiveInput, track.Id.Value, $"{track.Name} live input"));
+                    var from = source.Value;
                     foreach (var stage in plan.Stages)
                     {
                         if (StageNode(stage, from, ppqn) is { } node)

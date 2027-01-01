@@ -114,7 +114,7 @@ public sealed class EventWireEngineTests
     }
 
     [Fact]
-    public async Task ATracksLiveRouteIntoAnEffectTheGraphRuns_IsLeftOut_AndReported()
+    public async Task ATracksLiveRouteIntoAnEffectTheGraphRuns_ReachesTheSharedEffect()
     {
         await using var host = new PluginTestHost();
         string? effect = null;
@@ -132,20 +132,28 @@ public sealed class EventWireEngineTests
             s.Connect(SignalKind.Events, SignalNode.Track(keys), SignalNode.Track(harmony));
         });
 
-        // Made when the track is first played: the graph runs the effect, so the route is left out and says why.
         var live = rig.Controller.Live;
-        Assert.Equal(LiveTargetKind.None, Assert.Single(live.PlansOf(rig.Track("Keys"))).Target);
-        Assert.Contains(effect!, Assert.Single(live.RouteProblems), StringComparison.Ordinal);
+        Assert.Equal(LiveTargetKind.Software, Assert.Single(live.PlansOf(rig.Track("Keys"))).Target);
+        Assert.DoesNotContain(live.RouteProblems, problem => problem.Contains(effect!, StringComparison.Ordinal));
 
-        // And again when every route is planned afresh.
         await rig.RefreshAsync();
-        Assert.Equal(LiveTargetKind.None, Assert.Single(live.PlansOf(rig.Track("Keys"))).Target);
-        Assert.Contains(effect!, Assert.Single(live.RouteProblems), StringComparison.Ordinal);
+        Assert.Equal(LiveTargetKind.Software, Assert.Single(live.PlansOf(rig.Track("Keys"))).Target);
+        Assert.DoesNotContain(live.RouteProblems, problem => problem.Contains(effect!, StringComparison.Ordinal));
+
+        var take = new GoldenTake(rig, "live-source-through-shared-effect", GoldenClass.Exact, $"Lead -> [Echo]; Echo and Keys live input -> Harmony [{effect}, probe0]");
+        await take.RenderAsync(48,
+            rig.Key("Keys", 4 * Block, 0x90, 60, 100),
+            rig.Key("Keys", 12 * Block, 0x80, 60, 64));
+        var probe = Lines(take).Where(l => l.StartsWith("in probe0 ", StringComparison.Ordinal)).ToArray();
+
+        Assert.Contains(probe, line => line.EndsWith("904164", StringComparison.Ordinal));
+        Assert.Contains(probe, line => line.EndsWith("804140", StringComparison.Ordinal));
+        Assert.Empty(take.Hanging);
     }
 
     private static string[] Lines(GoldenTake take) => take.Finish().Split('\n');
 
-    // Ways from a source left out. A track's own live route into an effect the graph runs is left out until P2b-2 (#213).
+    // Ways from a source left out; a track's live input is routed through the graph.
     private static IEnumerable<string> SourceRouteProblems(GoldenRig rig) =>
         rig.Controller.Live.RouteProblems.Where(p => !p.StartsWith("Live input ", StringComparison.Ordinal));
 

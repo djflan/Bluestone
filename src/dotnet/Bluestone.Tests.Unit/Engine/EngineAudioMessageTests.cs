@@ -30,13 +30,15 @@ public sealed class EngineAudioMessageTests
         new TestRender(3, "/var/run/bluestone-engine-1/render.f32", 4096, 256, [new TestNote(Strip, 1024, TimeSpan.FromMilliseconds(5).Ticks, 0x90, 69, 127), new TestNote(Strip, 3000, 0, 0x80, 69, 64)]),
         new SetAudio(4, true, null, 48_000, 128, 1024, 256, false, LiveQueuedFrames: 256, Host: "ASIO"),
         new AudioDeviceStatus(5, AudioDeviceState.Running, null, 48_000, 2, 128, 0, null, DeviceBufferFrames: EngineLimits.MaxDeviceBufferFrames),
-        new AudioStatus(default, [], new AudioCounters(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 512, LiveQueue: true), new LiveLatencySpec(3, 50_000, 40_000, 60_000, 2)),
+        new AudioStatus(default, [], new AudioCounters(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 512, LiveQueue: true),
+            new LiveLatencySpec(3, 50_000, 40_000, 60_000, 2) { P999 = 70_000, P999Samples = 2048 }),
         new TestRendered(1, null),
         new TestRendered(2, "No audio device is open."),
         new EngineProblem(-1, "Studio is not available. Playing through the system default output until it returns.", EngineProblemArea.Audio),
         new AudioStatus(default, [], default) { Junctions = [new StripMeter(Strip, new MeterSpec(0.5f, 0.5f, 0.25f, 0.25f)), new StripMeter(Guid.Empty, default)] },
         new WatchJunctions([Strip, Guid.Empty]),
         new WatchJunctions([]),
+        new ResetLiveLatencyWindow(),
     ];
 
     public static TheoryData<EngineMessage> Messages() => new(All);
@@ -107,6 +109,8 @@ public sealed class EngineAudioMessageTests
         { new TestRender(1, "/r", 128, 128, [new TestNote(Strip, 0, 0, 0xF8, 60, 100)]), "status" },
         { new TestRender(1, "/r", 128, 128, [new TestNote(Strip, 0, -1, 0x90, 60, 100)]), "cannot be negative" },
         { new AudioStatus(default, [], default, new LiveLatencySpec(-1, 0, 0, 0, 0)), "cannot be negative" },
+        { new AudioStatus(default, [], default, new LiveLatencySpec(1, 0, 0, 0, 0) { P999 = -1 }), "cannot be negative" },
+        { new AudioStatus(default, [], default, new LiveLatencySpec(1, 0, 0, 0, 0) { P999Samples = EngineLimits.MaxLiveLatencySamples + 1 }), "outside 0" },
     };
 
     [Theory]

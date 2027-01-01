@@ -38,7 +38,7 @@ public sealed record EnginePlaybackOptions
 /// Plans cross as <see cref="PlanImage"/> files, which the engine maps read-only; a file is deleted once the engine has
 /// moved past it. Both processes time MIDI with the system's monotonic clock, so timestamps compare directly.
 /// </remarks>
-public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRemote, IDisposable
+public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRemote, ILiveGraphInput, IDisposable
 {
     private const int KeptTempos = 16;
 
@@ -567,6 +567,12 @@ public sealed class EnginePlayback : IPlaybackTransport, IEngineClient, ILiveRem
         Send(new RouteInput(route, Math.Max(0, timestamp.Ticks), message.Status, message.Data1, message.Data2));
 
     bool ILiveRemote.IsEngineInput(EndpointDescriptor input) => _options.IsEngineEndpoint(input);
+
+    bool ILiveGraphInput.CanRunGraphInput(LiveRoutePlan plan) =>
+        plan.Target == LiveTargetKind.Software && plan.Instrument is not null;
+
+    void ILiveGraphInput.PostGraphInput(Guid track, ChannelMessage message, TimeSpan timestamp) =>
+        Send(new TrackInput(track, Math.Max(0, timestamp.Ticks), message.Status, message.Data1, message.Data2));
 
     internal SendResult SendToOutput(int handle, ReadOnlySpan<byte> message)
     {

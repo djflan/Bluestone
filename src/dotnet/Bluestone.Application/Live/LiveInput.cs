@@ -223,6 +223,7 @@ public sealed class LiveInput : IDisposable
 
         var software = false;
         var played = false;
+        var graphInputPosted = false;
         lock (_gate)
         {
             // Held keys count what arrives, whether or not the route can play it (callers always send the release). They
@@ -237,6 +238,18 @@ public sealed class LiveInput : IDisposable
                 }
 
                 played = true;
+                if (runner.IsGraphInput)
+                {
+                    software = true;
+                    if (!graphInputPosted && !(source is not null && _remote!.IsEngineInput(source)))
+                    {
+                        ((ILiveGraphInput)_remote!).PostGraphInput(track.Value, message, timestamp);
+                    }
+
+                    graphInputPosted = true;
+                    continue;
+                }
+
                 if (runner.IsRemote)
                 {
                     // The engine already played input from its own inputs on its thru routes; the rest is sent there.
@@ -498,13 +511,17 @@ public sealed class LiveInput : IDisposable
 
         foreach (var plan in plans)
         {
-            if (problems is not null && plan.PluginStages.FirstOrDefault(_graphClaims.Contains) is var effect && effect != default)
+            if (problems is not null
+                && !(_remote is ILiveGraphInput graphInput && graphInput.CanRunGraphInput(plan))
+                && plan.PluginStages.FirstOrDefault(_graphClaims.Contains) is var effect && effect != default)
             {
                 problems.Add(LiveRoutePlan.Unshared(project, plan, effect));
             }
         }
 
-        ImmutableArray<LiveRoutePlan> kept = [.. plans.Where(p => !p.PluginStages.Any(elsewhere.Contains))];
+        ImmutableArray<LiveRoutePlan> kept = [.. plans.Where(p =>
+            (_remote is ILiveGraphInput graphInput && graphInput.CanRunGraphInput(p))
+            || !p.PluginStages.Any(elsewhere.Contains))];
         return kept.IsEmpty ? [new LiveRoutePlan(track, [], LiveTargetKind.None, null, null)] : kept;
     }
 
@@ -566,6 +583,15 @@ public sealed class LiveInput : IDisposable
             {
                 graphClaims.UnionWith(LiveRoutePlan.FindAllFrom(project, source, _devices, _endpoints)
                     .Where(p => p.Target == LiveTargetKind.Software && p.Instrument is { } i && instances.ContainsKey(i)).SelectMany(p => p.PluginStages));
+            }
+
+            if (_remote is ILiveGraphInput graphInput)
+            {
+                foreach (var track in project.Sequence.Tracks)
+                {
+                    graphClaims.UnionWith(LiveRoutePlan.FindAll(project, track.Id, _devices, _endpoints)
+                        .Where(graphInput.CanRunGraphInput).SelectMany(p => p.PluginStages));
+                }
             }
         }
 
@@ -684,6 +710,7 @@ public sealed class LiveInput : IDisposable
         ReferenceEquals(a.Node, b.Node)
         && ReferenceEquals(a.SourceNode, b.SourceNode)
         && a.IsRemote == b.IsRemote
+        && a.IsGraphInput == b.IsGraphInput
         && (!a.IsRemote || ReferenceEquals(a.External, b.External))
         && a.ExternalEndpoint?.Id == b.ExternalEndpoint?.Id
         && a.CanPlay == b.CanPlay
@@ -711,7 +738,7 @@ public sealed class LiveInput : IDisposable
     // Every runner that plays a node is in the node's live source set, so several tracks can play one instrument.
     private void Attach(LiveRunner runner)
     {
-        if (runner.IsRemote && runner.RemoteRoute < 0)
+        if (runner.IsRemote && !runner.IsGraphInput && runner.RemoteRoute < 0)
         {
             runner.RemoteRoute = _remote!.Add(runner.Plan, runner.External, new LiveContext(_project!, _devices, _outputs, _ => null, null, _engine).Ppqn, id => _instances.GetValueOrDefault(id), device => _devices.Find(device.Definition.Id)?.Handles ?? EventClass.Transmitted);
         }

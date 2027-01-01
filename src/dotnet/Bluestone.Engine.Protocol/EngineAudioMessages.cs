@@ -127,10 +127,46 @@ public readonly record struct AudioCounters(long Callbacks, long Xruns, long Dis
 
 /// <summary>
 /// Live notes into plugin instruments, from their input timestamp until heard (ADR 0035), measured in the engine: how
-/// many, and their average, shortest, and longest latency in clock ticks. <paramref name="DeadlineMisses"/> counts
+/// many, and their average, shortest, longest, and p99.9 latency in clock ticks. The percentile is nearest-rank p99.9 of
+/// the most recent bounded sample window (equal to the maximum for small nonempty windows); it is zero when
+/// <see cref="P999Samples"/> is zero. <paramref name="DeadlineMisses"/> counts
 /// live-played instruments' blocks that missed their depth-1 deadline (ADR 0043 decision 6).
 /// </summary>
-public readonly record struct LiveLatencySpec(long Notes, long Average, long Min, long Max, long DeadlineMisses);
+public readonly record struct LiveLatencySpec(long Notes, long Average, long Min, long Max, long DeadlineMisses)
+{
+    public long P999 { get; init; }
+
+    public int P999Samples { get; init; }
+}
+
+/// <summary>A live note's input and exact modeled-heard timestamps in Stopwatch ticks of the shared monotonic clock.</summary>
+/// <param name="InputTimestamp">The live event's monotonic TimeSpan-tick input timestamp converted to Stopwatch ticks.</param>
+/// <param name="ModeledHeardTimestamp">The render callback's modeled-heard timestamp plus any live-route frame delay.</param>
+public readonly record struct LiveModelSample(long InputTimestamp, long ModeledHeardTimestamp);
+
+/// <summary>Bluestone → engine: reset and begin a bounded live model timestamp capture window.</summary>
+public sealed record BeginLiveModelCapture(long Id) : EngineMessage
+{
+    public override EngineMessageType Type => EngineMessageType.BeginLiveModelCapture;
+}
+
+/// <summary>Engine → Bluestone: the capture window was reset and is active, or why it could not start.</summary>
+public sealed record LiveModelCaptureStarted(long Id, string? Problem) : EngineMessage
+{
+    public override EngineMessageType Type => EngineMessageType.LiveModelCaptureStarted;
+}
+
+/// <summary>Bluestone → engine: stop and return one bounded live model capture window.</summary>
+public sealed record EndLiveModelCapture(long Id) : EngineMessage
+{
+    public override EngineMessageType Type => EngineMessageType.EndLiveModelCapture;
+}
+
+/// <summary>Engine → Bluestone: event-level timestamps, with every note beyond capacity counted as overflow.</summary>
+public sealed record LiveModelCaptureResult(long Id, ImmutableArray<LiveModelSample> Samples, long Overflow, string? Problem) : EngineMessage
+{
+    public override EngineMessageType Type => EngineMessageType.LiveModelCaptureResult;
+}
 
 /// <summary>Engine → Bluestone, about 30 times a second while a device is open: the meters and the stream's figures.</summary>
 public sealed record AudioStatus(MeterSpec Master, ImmutableArray<StripMeter> Strips, AudioCounters Counters, LiveLatencySpec Live = default) : EngineMessage
@@ -139,6 +175,12 @@ public sealed record AudioStatus(MeterSpec Master, ImmutableArray<StripMeter> St
 
     /// <summary>The watched chain junctions' meters (ADR 0037), by junction key, for those the playing graph has.</summary>
     public ImmutableArray<StripMeter> Junctions { get; init; } = [];
+}
+
+/// <summary>Bluestone → engine: start a fresh live-latency percentile window, leaving cumulative statistics unchanged.</summary>
+public sealed record ResetLiveLatencyWindow : EngineMessage
+{
+    public override EngineMessageType Type => EngineMessageType.ResetLiveLatencyWindow;
 }
 
 /// <summary>

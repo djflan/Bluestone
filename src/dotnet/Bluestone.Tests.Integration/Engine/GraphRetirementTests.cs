@@ -38,19 +38,17 @@ public sealed class GraphRetirementTests
             using var next = WorkerBlockExchange.Create(nextPath, shape, 1);
             var track = Guid.NewGuid();
             var device = Guid.NewGuid();
-            Assert.Empty(midi.Apply(new SetRoute(1, track, -1, 960, [], device)));
             host.Apply(new SetAudio(1, true, null, Rate, Frames, 0, Frames, false));
             Load(1, firstPath);
             var engine = Assert.IsType<AudioEngine>(host.Engine);
             var driver = new OfflineAudioDriver(engine);
-            Assert.True(midi.PostLive(track, 0x90, 60, 100, SystemMonotonicClock.Instance.Now));
+            Post(track, 0x90, 60, 100);
             Render();
             Assert.True(first.TryBeginBlock(out var sounded));
             first.CompleteBlock(ref sounded, BlockStatus.Ok);
 
             // The instrument moves to another worker: the old node must release note 60 first.
             Load(2, nextPath);
-            Assert.True(midi.PostLive(track, 0x90, 61, 100, SystemMonotonicClock.Instance.Now));
             Render();
             Assert.True(first.TryBeginBlock(out var release));
             if (pluginError)
@@ -61,8 +59,7 @@ public sealed class GraphRetirementTests
             // Stalled: the worker never completes the release block, though nothing tells the engine it died. The bound is
             // wall-clock time, however often the job is advanced.
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            WorkerBlock replacement;
-            while (!next.TryBeginBlock(out replacement))
+            while (!first.IsStopped)
             {
                 Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(started) < AudioHost.ReleaseTimeout * 6,
                     "The successor was still held back long after the release bound.");
@@ -71,6 +68,17 @@ public sealed class GraphRetirementTests
             }
 
             var waited = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            Post(track, 0x90, 61, 100);
+            Render();
+            WorkerBlock replacement;
+            while (!next.TryBeginBlock(out replacement))
+            {
+                Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(started) < AudioHost.ReleaseTimeout * 6,
+                    "The successor was still held back after release completed.");
+                Render();
+                Thread.Sleep(5);
+            }
+
             AssertNote(replacement, 61);
             next.CompleteBlock(ref replacement, BlockStatus.Ok);
             Assert.True(first.IsStopped, "The failed exchange is marked faulted, so nothing plays on it again.");
@@ -84,11 +92,17 @@ public sealed class GraphRetirementTests
 
             void Render() => driver.Render(new float[2 * Frames], Frames);
 
+            void Post(Guid source, byte status, byte note, byte velocity) =>
+                midi.Apply(new TrackInput(source, SystemMonotonicClock.Instance.Now.Ticks, status, note, velocity));
+
             void Load(long id, string file)
             {
                 var builder = new AudioGraphDescriptionBuilder();
                 var link = new DescribedPluginLink(shape, 2, TimeSpan.Zero, false, Frames, new PluginDataPlane(file, 1, shape));
-                builder.ConnectToMaster(builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, device, "Instrument") { Link = link }));
+                var source = builder.AddNode(new DescribedNode(DescribedNodeKind.LiveInput, track, "Input"));
+                var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, device, "Instrument") { Link = link });
+                builder.ConnectToMaster(instrument);
+                builder.WireEvents(source, instrument);
                 var path = Path.Combine(folder.FullName, $"{id}.bsgr");
                 File.WriteAllBytes(path, AudioGraphImage.ToArray(builder.Build(0, [device])));
                 host.Apply(new LoadAudioGraph(id, path, Rate, Frames));

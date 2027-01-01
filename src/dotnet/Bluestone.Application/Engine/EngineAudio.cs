@@ -46,6 +46,8 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     private readonly List<(long Id, string Path)> _graphFiles = [];
     private readonly HashSet<PluginInstance> _watched = [];
     private readonly Dictionary<long, TaskCompletionSource<string?>> _renders = [];
+    private readonly Dictionary<long, TaskCompletionSource<LiveModelCaptureStarted>> _modelCaptureStarts = [];
+    private readonly Dictionary<long, TaskCompletionSource<LiveModelCaptureResult>> _modelCaptureResults = [];
     private IEngineLink? _link;
     private IEngineLink? _graphLink;
     private AudioSettings? _wanted;
@@ -64,6 +66,8 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     private ProjectAudioGraph? _describer;
     private long _nextGraph;
     private long _nextRender;
+    private long _nextModelCapture;
+    private long _activeModelCapture;
     private int _latencyFrames;
     private ImmutableArray<string> _describeProblems = [];
     private ImmutableArray<string> _engineProblems = [];
@@ -234,6 +238,126 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     public LiveLatency LiveLatency => Volatile.Read(ref _meters).Live is { Notes: > 0 } live
         ? new LiveLatency(live.Notes, TimeSpan.FromTicks(live.Average), TimeSpan.FromTicks(live.Min), TimeSpan.FromTicks(live.Max))
         : new LiveLatency(0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
+
+    /// <summary>The bounded engine-side nearest-rank p99.9 sample window, for measurement tools; null means no samples.</summary>
+    internal (TimeSpan? P999, int Samples) LiveLatencyP999
+    {
+        get
+        {
+            var live = Volatile.Read(ref _meters).Live;
+            return (live.P999Samples == 0 ? null : TimeSpan.FromTicks(live.P999), live.P999Samples);
+        }
+    }
+
+    /// <summary>Begins a new p99.9 sample window without resetting cumulative latency figures.</summary>
+    internal bool BeginLiveLatencyMeasurement()
+    {
+        lock (_gate)
+        {
+            return _link?.Send(new ResetLiveLatencyWindow()) == true;
+        }
+    }
+
+    /// <summary>Starts a bounded event-level live input/model capture after the engine acknowledges its reset boundary.</summary>
+    internal async Task<long> BeginLiveModelCaptureAsync(CancellationToken cancellationToken)
+    {
+        TaskCompletionSource<LiveModelCaptureStarted> done;
+        IEngineLink link;
+        long id;
+        lock (_gate)
+        {
+            if (_activeModelCapture != 0)
+            {
+                throw new InvalidOperationException("A live model capture is already active.");
+            }
+
+            link = _link ?? throw new InvalidOperationException("No engine is running.");
+            id = ++_nextModelCapture;
+            _activeModelCapture = id;
+            done = new TaskCompletionSource<LiveModelCaptureStarted>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _modelCaptureStarts.Add(id, done);
+            if (!link.Send(new BeginLiveModelCapture(id)))
+            {
+                _modelCaptureStarts.Remove(id);
+                _activeModelCapture = 0;
+                throw new InvalidOperationException("The engine did not accept a live model capture request.");
+            }
+        }
+
+        LiveModelCaptureStarted started;
+        try
+        {
+            started = await done.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            AbandonLiveModelCapture(link, id);
+            throw;
+        }
+
+        if (started.Problem is not null)
+        {
+            throw new InvalidOperationException(started.Problem);
+        }
+
+        lock (_gate)
+        {
+            if (!ReferenceEquals(link, _link) || _activeModelCapture != id)
+            {
+                throw new InvalidOperationException("The engine stopped during live model capture setup.");
+            }
+        }
+
+        return id;
+    }
+
+    /// <summary>Stops a capture and returns its bounded event-level timestamp pairs and overflow count.</summary>
+    internal async Task<LiveModelCaptureResult> EndLiveModelCaptureAsync(long id, CancellationToken cancellationToken)
+    {
+        TaskCompletionSource<LiveModelCaptureResult> done;
+        lock (_gate)
+        {
+            if (id <= 0 || _activeModelCapture != id)
+            {
+                throw new InvalidOperationException("No matching live model capture is active.");
+            }
+
+            var link = _link ?? throw new InvalidOperationException("The engine stopped during live model capture.");
+            done = new TaskCompletionSource<LiveModelCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _modelCaptureResults.Add(id, done);
+            if (!link.Send(new EndLiveModelCapture(id)))
+            {
+                _modelCaptureResults.Remove(id);
+                _activeModelCapture = 0;
+                throw new InvalidOperationException("The engine did not accept the live model capture end request.");
+            }
+        }
+
+        var result = await done.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (result.Problem is not null)
+        {
+            throw new InvalidOperationException(result.Problem);
+        }
+
+        return result;
+    }
+
+    private void AbandonLiveModelCapture(IEngineLink link, long id)
+    {
+        lock (_gate)
+        {
+            _modelCaptureStarts.Remove(id);
+            if (!ReferenceEquals(link, _link) || _activeModelCapture != id)
+            {
+                return;
+            }
+
+            if (!link.Send(new EndLiveModelCapture(id)))
+            {
+                _activeModelCapture = 0;
+            }
+        }
+    }
 
     public bool IsLiveQueue => IsRunning && Volatile.Read(ref _meters).Counters is { LiveQueue: true };
 
@@ -413,15 +537,32 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
     /// <summary>Deletes the graph files.</summary>
     public void Dispose()
     {
+        List<TaskCompletionSource<LiveModelCaptureStarted>> starts;
+        List<TaskCompletionSource<LiveModelCaptureResult>> results;
         lock (_gate)
         {
             _wanted = null;
+            _activeModelCapture = 0;
+            starts = [.. _modelCaptureStarts.Values];
+            results = [.. _modelCaptureResults.Values];
+            _modelCaptureStarts.Clear();
+            _modelCaptureResults.Clear();
             foreach (var (_, path) in _graphFiles)
             {
                 TryDelete(path);
             }
 
             _graphFiles.Clear();
+        }
+
+        foreach (var start in starts)
+        {
+            start.TrySetException(new ObjectDisposedException(nameof(EngineAudio)));
+        }
+
+        foreach (var result in results)
+        {
+            result.TrySetException(new ObjectDisposedException(nameof(EngineAudio)));
         }
 
         lock (_rebuild)
@@ -546,12 +687,50 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
 
                 done?.TrySetResult(rendered.Problem);
                 break;
+            case LiveModelCaptureStarted started:
+                TaskCompletionSource<LiveModelCaptureStarted>? start;
+                lock (_gate)
+                {
+                    if (!ReferenceEquals(link, _link))
+                    {
+                        return;
+                    }
+
+                    _modelCaptureStarts.Remove(started.Id, out start);
+                    if (started.Problem is not null && _activeModelCapture == started.Id)
+                    {
+                        _activeModelCapture = 0;
+                    }
+                }
+
+                start?.TrySetResult(started);
+                break;
+            case LiveModelCaptureResult result:
+                TaskCompletionSource<LiveModelCaptureResult>? capture;
+                lock (_gate)
+                {
+                    if (!ReferenceEquals(link, _link))
+                    {
+                        return;
+                    }
+
+                    _modelCaptureResults.Remove(result.Id, out capture);
+                    if (_activeModelCapture == result.Id)
+                    {
+                        _activeModelCapture = 0;
+                    }
+                }
+
+                capture?.TrySetResult(result);
+                break;
         }
     }
 
     void IEngineClient.Disconnected(IEngineLink link)
     {
         List<TaskCompletionSource<string?>> renders;
+        List<TaskCompletionSource<LiveModelCaptureStarted>> starts;
+        List<TaskCompletionSource<LiveModelCaptureResult>> results;
         lock (_gate)
         {
             if (!ReferenceEquals(link, _link))
@@ -566,11 +745,26 @@ public sealed class EngineAudio : IAudioPlayback, IEngineClient
             Volatile.Write(ref _meters, Meters.None);
             renders = [.. _renders.Values];
             _renders.Clear();
+            starts = [.. _modelCaptureStarts.Values];
+            _modelCaptureStarts.Clear();
+            results = [.. _modelCaptureResults.Values];
+            _modelCaptureResults.Clear();
+            _activeModelCapture = 0;
         }
 
         foreach (var render in renders)
         {
             render.TrySetResult("The engine stopped.");
+        }
+
+        foreach (var start in starts)
+        {
+            start.TrySetException(new InvalidOperationException("The engine stopped during live model capture."));
+        }
+
+        foreach (var result in results)
+        {
+            result.TrySetException(new InvalidOperationException("The engine stopped during live model capture."));
         }
 
         Changed?.Invoke(this, EventArgs.Empty);

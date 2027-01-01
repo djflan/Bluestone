@@ -122,6 +122,9 @@ internal sealed class LiveRunner : ILiveEventSource
     /// <summary>Whether the engine process runs this route (<see cref="ILiveRemote"/>); it is then only a placeholder here.</summary>
     public bool IsRemote { get; private init; }
 
+    /// <summary>Whether the engine graph receives this track's input directly, without a route id.</summary>
+    public bool IsGraphInput { get; private init; }
+
     /// <summary>The engine's id for this route once it runs there, or -1.</summary>
     public int RemoteRoute { get; set; } = -1;
 
@@ -153,6 +156,15 @@ internal sealed class LiveRunner : ILiveEventSource
             && context.Outputs.GetValueOrDefault(target.Id) is { } remoteOutput && remote.CanRun(plan, remoteOutput))
         {
             return new LiveRunner(plan, new LiveChain([], 1), context.Ppqn, remoteOutput, context.Engine, null, null, 0, 48_000) { IsRemote = true };
+        }
+
+        if (context.Remote is ILiveGraphInput graph && graph.CanRunGraphInput(plan))
+        {
+            return new LiveRunner(plan, new LiveChain([], 1), context.Ppqn, null, context.Engine, null, null, 0, 48_000)
+            {
+                IsRemote = true,
+                IsGraphInput = true,
+            };
         }
 
         // Into a plugin instrument, the engine renders it in its device callback (step 7).
@@ -601,15 +613,28 @@ internal sealed class LiveRunner : ILiveEventSource
 /// <summary>Live input's latency from the input's timestamp to when its first frame is heard, measured as it is played.</summary>
 public sealed class LiveLatencyMeter
 {
+    internal const int PercentileCapacity = 8192;
+    private readonly long[] _sampleTicks = new long[PercentileCapacity];
+    private readonly long[] _sampleVersions = new long[PercentileCapacity];
+    private readonly long[] _sortScratch = new long[PercentileCapacity];
+    private readonly Lock _readGate = new();
     private long _count;
     private long _sumTicks;
     private long _minTicks = long.MaxValue;
     private long _maxTicks;
+    private long _sampleSequence;
+    private long _sampleResetSequence;
 
     /// <summary>A note-on measured on the audio thread. Lock-free.</summary>
     internal void Record(TimeSpan latency)
     {
         var ticks = latency.Ticks;
+        var sequence = Interlocked.Increment(ref _sampleSequence);
+        var index = (int)((sequence - 1) % PercentileCapacity);
+        var version = sequence << 1;
+        Volatile.Write(ref _sampleVersions[index], version | 1);
+        Volatile.Write(ref _sampleTicks[index], ticks);
+        Volatile.Write(ref _sampleVersions[index], version);
         Interlocked.Increment(ref _count);
         Interlocked.Add(ref _sumTicks, ticks);
         long seen;
@@ -622,13 +647,44 @@ public sealed class LiveLatencyMeter
         }
     }
 
-    /// <summary>Note-ons measured, and their average, shortest, and longest latency.</summary>
-    public LiveLatency Read()
+    /// <summary>Note-ons measured, and their average, shortest, longest, and p99.9 latency.</summary>
+    public LiveLatency Read() => ReadMeasurement().Latency;
+
+    internal LiveLatencyMeasurement ReadMeasurement()
     {
         var count = Interlocked.Read(ref _count);
-        return count == 0
-            ? new LiveLatency(0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero)
-            : new LiveLatency(count, TimeSpan.FromTicks(Interlocked.Read(ref _sumTicks) / count), TimeSpan.FromTicks(Interlocked.Read(ref _minTicks)), TimeSpan.FromTicks(Interlocked.Read(ref _maxTicks)));
+        lock (_readGate)
+        {
+            var end = Interlocked.Read(ref _sampleSequence);
+            var reset = Volatile.Read(ref _sampleResetSequence);
+            var expected = (int)Math.Min(Math.Max(0, end - reset), PercentileCapacity);
+            var first = end - expected + 1;
+            var samples = 0;
+            for (var sequence = first; sequence <= end; sequence++)
+            {
+                var index = (int)((sequence - 1) % PercentileCapacity);
+                var version = sequence << 1;
+                var before = Volatile.Read(ref _sampleVersions[index]);
+                if (before != version)
+                {
+                    continue;
+                }
+
+                var ticks = Volatile.Read(ref _sampleTicks[index]);
+                if (Volatile.Read(ref _sampleVersions[index]) == before)
+                {
+                    _sortScratch[samples++] = ticks;
+                }
+            }
+
+            Array.Sort(_sortScratch, 0, samples);
+            var percentile = samples == 0 ? 0 : _sortScratch[(int)(((long)samples * 999 + 999) / 1000) - 1];
+            var result = count == 0
+                ? new LiveLatency(0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero)
+                : new LiveLatency(count, TimeSpan.FromTicks(Interlocked.Read(ref _sumTicks) / count),
+                    TimeSpan.FromTicks(Interlocked.Read(ref _minTicks)), TimeSpan.FromTicks(Interlocked.Read(ref _maxTicks)));
+            return new LiveLatencyMeasurement(result, samples == 0 ? null : TimeSpan.FromTicks(percentile), samples);
+        }
     }
 
     public void Reset()
@@ -637,8 +693,13 @@ public sealed class LiveLatencyMeter
         Interlocked.Exchange(ref _sumTicks, 0);
         Interlocked.Exchange(ref _minTicks, long.MaxValue);
         Interlocked.Exchange(ref _maxTicks, 0);
+        Volatile.Write(ref _sampleResetSequence, Interlocked.Read(ref _sampleSequence));
     }
 }
 
 /// <summary>Measured live-input latency: from a note's input timestamp until it is heard (device-reported output latency included).</summary>
-public readonly record struct LiveLatency(long Count, TimeSpan Average, TimeSpan Min, TimeSpan Max);
+public readonly record struct LiveLatency(long Count, TimeSpan Average, TimeSpan Min, TimeSpan Max)
+{
+}
+
+internal readonly record struct LiveLatencyMeasurement(LiveLatency Latency, TimeSpan? P999, int P999Samples);

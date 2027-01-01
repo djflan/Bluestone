@@ -8,7 +8,7 @@ namespace Bluestone.Engine.Protocol;
 public static class EngineLimits
 {
     /// <summary>Bumped on any incompatible change; both sides must speak the same version.</summary>
-    public const int Version = 18;
+    public const int Version = 22;
 
     public static bool IsCompatible(int version) => version == Version;
 
@@ -43,6 +43,12 @@ public static class EngineLimits
 
     /// <summary>The most buckets in a timing histogram.</summary>
     public const int MaxHistogramBuckets = 4096;
+
+    /// <summary>The most recent live-latency samples used to calculate p99.9.</summary>
+    public const int MaxLiveLatencySamples = 8192;
+
+    /// <summary>The most event-level live model samples returned in one bounded measurement frame.</summary>
+    public const int MaxLiveModelSamples = 4096;
 
     /// <summary>The most mixer strips in one <see cref="AudioStatus"/>.</summary>
     public const int MaxMeters = 1024;

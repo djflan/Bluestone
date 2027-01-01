@@ -859,7 +859,7 @@ public sealed class PluginLeaseTests
         Assert.Empty(midi.Apply(new SetSlots([1])));
         var route = new SetRoute(1, track, 1, 960, []);
         Assert.Empty(midi.Apply(route));
-        Assert.True(midi.PostLive(track, 0x90, 60, 100, SystemMonotonicClock.Instance.Now));
+        Assert.Empty(midi.Apply(new RouteInput(1, SystemMonotonicClock.Instance.Now.Ticks, 0x90, 60, 100)));
         midi.Playback.Pump();
         var sounded = Assert.IsType<MidiBatch>(midi.Outbound.Drain());
         Assert.Equal(new byte[] { 0x90, 60, 100 }, Assert.Single(sounded.Events).Bytes.ToArray());
@@ -871,7 +871,7 @@ public sealed class PluginLeaseTests
         }
 
         Assert.Empty(midi.Apply(route));
-        Assert.True(midi.PostLive(track, 0x90, 61, 100, SystemMonotonicClock.Instance.Now));
+        Assert.Empty(midi.Apply(new RouteInput(1, SystemMonotonicClock.Instance.Now.Ticks, 0x90, 61, 100)));
         midi.PumpRoutes();
         midi.Playback.Pump();
 
@@ -1464,25 +1464,21 @@ public sealed class PluginLeaseTests
         using var next = WorkerBlockExchange.Create(nextPath, shape, 1);
         var track = Guid.NewGuid();
         var device = Guid.NewGuid();
-        Assert.Empty(midi.Apply(new SetRoute(1, track, -1, 960, [], device)));
         host.Apply(new SetAudio(1, true, null, 48_000, 64, 0, 64, false));
         Load(1, firstPath);
         var engine = Assert.IsType<AudioEngine>(host.Engine);
-        var oldProcessor = Assert.IsType<AttachedPluginInstance>(Assert.IsType<PluginNode>(Assert.Single(engine.Graph.Nodes)).Processor);
+        var oldProcessor = Assert.IsType<AttachedPluginInstance>(Assert.IsType<PluginNode>(Assert.Single(engine.Graph.Nodes.OfType<PluginNode>())).Processor);
         var driver = new OfflineAudioDriver(engine);
-        Assert.True(midi.PostLive(track, 0xB0, 64, 127, SystemMonotonicClock.Instance.Now));
-        Assert.True(midi.PostLive(track, 0x90, 60, 100, SystemMonotonicClock.Instance.Now));
+        Post(0xB0, 64, 127);
+        Post(0x90, 60, 100);
         Render();
         Assert.True(first.TryBeginBlock(out var sounded));
         Assert.Equal(2, sounded.InputEventCount);
         first.CompleteBlock(ref sounded, BlockStatus.Ok);
 
-        // There is no render between route removal and destination replacement. The old selection's release
-        // watermark would never advance on its own; its retirement job must acknowledge this exact tracker.
-        Assert.Empty(midi.Apply(new SetRoute(2, Guid.NewGuid(), -1, 960, [], device)));
-        Assert.Empty(midi.Apply(new RemoveRoute(2)));
+        // There is no render between graph replacement and the next note. The old graph must acknowledge its exact
+        // event-wire release before the new worker can receive the replacement note.
         Load(2, nextPath);
-        Assert.True(midi.PostLive(track, 0x90, 61, 100, SystemMonotonicClock.Instance.Now));
         Render();
         Assert.True(first.TryBeginBlock(out var release));
         var e = default(PluginEvent);
@@ -1494,8 +1490,6 @@ public sealed class PluginLeaseTests
         Render();
         Assert.False(next.TryBeginBlock(out _));
         Assert.True(oldProcessor.IsAttached);
-        midi.ReclaimRoutes();
-        Assert.DoesNotContain(samples, s => s.Phase == LeasePhase.RouteReclaim);
         Assert.DoesNotContain(samples, s => s.Phase is LeasePhase.GraphReclaim or LeasePhase.MappedDetach);
         // A route may queue for the old graph's exchange but not drive it before the graph lets go of it.
         using (var queued = registry.Acquire(device, new PluginRegistry.Driver(2, null), "Conflicting", Link(firstPath), []))
@@ -1513,6 +1507,8 @@ public sealed class PluginLeaseTests
         {
             first.CompleteBlock(ref release, BlockStatus.Ok);
         }
+
+        Post(0x90, 61, 100);
         Render();
         Assert.True(next.TryBeginBlock(out var replacement));
         Assert.True(replacement.TryReadInputEvent(0, ref e));
@@ -1520,8 +1516,6 @@ public sealed class PluginLeaseTests
         next.CompleteBlock(ref replacement, BlockStatus.Ok);
         Load(3, nextPath);
         Assert.False(oldProcessor.IsAttached);
-        midi.ReclaimRoutes();
-        Assert.Single(samples, s => s.Phase == LeasePhase.RouteReclaim && s.Key == 2 && s.Count == 0);
         var prepare = Assert.Single(samples, s => s.Phase == LeasePhase.GraphPrepare && s.Key == 2);
         var commit = Assert.Single(samples, s => s.Phase == LeasePhase.GraphCommit && s.Key == 2);
         var residence = Assert.Single(samples, s => s.Phase == LeasePhase.GraphRetireResidence && s.Key == 1);
@@ -1530,13 +1524,14 @@ public sealed class PluginLeaseTests
         Assert.True(0 < prepare.Start && prepare.End <= commit.Start && commit.End <= residence.Start);
         Assert.True(residence.End <= reclaim.Start && reclaim.End <= detach.Start && detach.Start <= detach.End);
         Assert.Equal(1, reclaim.Count);
-        Assert.Single(samples, s => s.Phase == LeasePhase.RoutePrepare && s.Key == 1);
-        Assert.Single(samples, s => s.Phase == LeasePhase.RouteCommit && s.Key == 1);
         var reports = new List<EngineMessage>();
         host.Report(reports.Add);
         Assert.Equal(workerDied, reports.OfType<EngineProblem>().Any(p => p.Message.Contains("did not complete its note releases", StringComparison.Ordinal)));
         using var reclaimed = registry.Acquire(device, new PluginRegistry.Driver(2, null), "Reclaimed", Link(firstPath), []);
         Assert.True(reclaimed.Instance.IsAttached);
+
+        void Post(byte status, byte data1, byte data2) =>
+            midi.Apply(new TrackInput(track, SystemMonotonicClock.Instance.Now.Ticks, status, data1, data2));
 
         void Render() => driver.Render(new float[128], 64);
 
@@ -1545,7 +1540,10 @@ public sealed class PluginLeaseTests
         void Load(long id, string file)
         {
             var builder = new AudioGraphDescriptionBuilder();
-            builder.ConnectToMaster(builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, device, "Instrument") { Link = Link(file) }));
+            var source = builder.AddNode(new DescribedNode(DescribedNodeKind.LiveInput, track, "Input"));
+            var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, device, "Instrument") { Link = Link(file) });
+            builder.ConnectToMaster(instrument);
+            builder.WireEvents(source, instrument);
             var path = Path.Combine(folder.Path, $"{id}.bsgr");
             File.WriteAllBytes(path, AudioGraphImage.ToArray(builder.Build(0, [device])));
             host.Apply(new LoadAudioGraph(id, path, 48_000, 64));
@@ -1560,7 +1558,7 @@ public sealed class PluginLeaseTests
         var track = Guid.NewGuid();
         Assert.Empty(midi.Apply(new OpenOutput(1, "test", "output", "Output", Forwarded: true, Scheduled: false)));
         Assert.Empty(midi.Apply(new SetRoute(1, track, 1, 960, [])));
-        Assert.True(midi.PostLive(track, 0x90, 60, 100, SystemMonotonicClock.Instance.Now));
+        Assert.Empty(midi.Apply(new RouteInput(1, SystemMonotonicClock.Instance.Now.Ticks, 0x90, 60, 100)));
         midi.PumpRoutes();
         midi.Playback.Pump();
         Assert.Contains(Assert.IsType<MidiBatch>(midi.Outbound.Drain()).Events,
@@ -1568,7 +1566,7 @@ public sealed class PluginLeaseTests
 
         Assert.Empty(midi.Apply(new RemoveRoute(1)));
         Assert.Empty(midi.Apply(new SetRoute(2, track, 1, 960, [])));
-        Assert.True(midi.PostLive(track, 0x90, 62, 100, SystemMonotonicClock.Instance.Now));
+        Assert.Empty(midi.Apply(new RouteInput(2, SystemMonotonicClock.Instance.Now.Ticks, 0x90, 62, 100)));
         midi.PumpRoutes();
         midi.Playback.Pump();
         Assert.Null(midi.Outbound.Drain());
@@ -1589,14 +1587,14 @@ public sealed class PluginLeaseTests
         var track = Guid.NewGuid();
         Assert.Empty(midi.Apply(new OpenOutput(1, "test", "output", "Output", Forwarded: true, Scheduled: false)));
         Assert.Empty(midi.Apply(new SetRoute(1, track, 1, 960, [])));
-        Assert.True(midi.PostLive(track, 0x90, 60, 100, SystemMonotonicClock.Instance.Now));
+        Assert.Empty(midi.Apply(new RouteInput(1, SystemMonotonicClock.Instance.Now.Ticks, 0x90, 60, 100)));
         midi.PumpRoutes();
         midi.Playback.Pump();
         Assert.Contains(Assert.IsType<MidiBatch>(midi.Outbound.Drain()).Events,
             e => e.Bytes.Span.SequenceEqual(new byte[] { 0x90, 60, 100 }));
 
         Assert.Empty(midi.Apply(new CloseOutput(1)));
-        Assert.False(midi.PostLive(track, 0x90, 61, 100, SystemMonotonicClock.Instance.Now));
+        Assert.Empty(midi.Apply(new RouteInput(1, SystemMonotonicClock.Instance.Now.Ticks, 0x90, 61, 100)));
         midi.ReclaimRoutes();
         midi.Playback.Pump();
 

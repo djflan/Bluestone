@@ -79,6 +79,20 @@ public sealed class EngineAudioTests
     }
 
     [Fact]
+    public async Task LiveModelCaptureAcknowledgements_AreDeliveredWithoutRestartingTheEngine()
+    {
+        await using var host = new PluginTestHost();
+        await using var rig = await Rig.StartAsync(host);
+
+        var captureId = await rig.Audio.BeginLiveModelCaptureAsync(Ct);
+        var capture = await rig.Audio.EndLiveModelCaptureAsync(captureId, Ct);
+
+        Assert.Empty(capture.Samples);
+        Assert.Equal(EngineState.Ready, rig.Supervisor.State);
+        Assert.Empty(rig.Supervisor.Stops);
+    }
+
+    [Fact]
     public async Task AClipAndAPlugin_RenderInTheEngine_ExactlyAsInBluestone_AndAPluginThatStops_IsSilentUntilItRestarts()
     {
         await using var host = new PluginTestHost();

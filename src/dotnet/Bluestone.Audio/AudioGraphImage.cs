@@ -16,7 +16,7 @@ namespace Bluestone.Audio;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Layout (version 8), native-endian, which is little-endian on every supported platform, every section 8-aligned:
+/// Layout (version 9), native-endian, which is little-endian on every supported platform, every section 8-aligned:
 /// a 160-byte header (magic "BSGR", version, each section's count and offset, and the master settings), then nodes, clip
 /// regions, plugin events, plugin parameter changes, strips, steps, retained keys, strings, bytes (UTF-8 names and
 /// paths, and SysEx), plugin links (each plugin instance's block exchange file, generation, and shape, for the
@@ -34,7 +34,7 @@ namespace Bluestone.Audio;
 /// </remarks>
 public static class AudioGraphImage
 {
-    public const int Version = 8;
+    public const int Version = 9;
 
     private const uint Magic = 0x52475342; // "BSGR"
     private const int HeaderSize = 160;
@@ -342,6 +342,8 @@ public static class AudioGraphImage
                         Map = [.. Range(maps, node.FirstMap, node.MapCount)],
                     },
                 };
+            case DescribedNodeKind.LiveInput:
+                return new DescribedNode(DescribedNodeKind.LiveInput, node.Key, name);
             default:
                 throw new InvalidDataException($"The audio graph image is damaged: unknown node kind {node.Kind}.");
         }

@@ -3,11 +3,14 @@ using Bluestone.Application.Live;
 using Bluestone.Application.Sessions;
 using Bluestone.Domain.Devices;
 using Bluestone.Domain.Midi;
+using Bluestone.Domain.Projects;
 using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
 using Bluestone.Midi.Endpoints;
 using Bluestone.Midi.Timing;
+using Bluestone.Midi.Wire;
+using Bluestone.Plugins;
 using Bluestone.Profiles;
 using Bluestone.Signal;
 
@@ -108,6 +111,31 @@ public sealed class LiveInputTests : IAsyncDisposable
         _controller.Engine.Pump();
 
         Assert.Equal(["90307F", "803040"], _synth.Sent.Select(m => Convert.ToHexString(m.Bytes)));
+    }
+
+    [Fact]
+    public void EngineGraphInput_PostsOncePerTrackWithoutCreatingSoftwareRoutes()
+    {
+        var firstDefinition = GraphInstrument("plugin:test.graph-first", "First");
+        var secondDefinition = GraphInstrument("plugin:test.graph-second", "Second");
+        var first = DeviceInstance.Create(firstDefinition.ToReference());
+        var second = DeviceInstance.Create(secondDefinition.ToReference());
+        var track = Track.Create("Keys");
+        var project = Project.CreateNew() with { Sequence = Sequence.CreateEmpty(Ppqn.Default).WithTrack(track) };
+        project = project.WithChain(DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [first, second] });
+        var devices = DeviceCatalog.BuiltIn.With(firstDefinition).With(secondDefinition);
+        var remote = new GraphInputRemote();
+        using var live = new LiveInput(_controller.Engine, _clock, remote);
+        live.Update(project, devices, (_, _) => null, new Dictionary<EndpointId, IMidiOutput>());
+        Assert.True(ChannelMessage.TryCreate(0x90, 60, 100, out var noteOn));
+        Assert.True(ChannelMessage.TryCreate(0x80, 60, 0, out var noteOff));
+
+        Assert.True(live.Post(track.Id, noteOn, Origin));
+        Assert.True(live.Post(track.Id, noteOff, Origin + TimeSpan.FromMilliseconds(10)));
+
+        Assert.Equal(0, remote.AddedRoutes);
+        Assert.Equal([(track.Id.Value, (byte)0x90, (byte)60, (byte)100), (track.Id.Value, (byte)0x80, (byte)60, (byte)0)],
+            remote.Posted);
     }
 
     [Fact]
@@ -369,6 +397,46 @@ public sealed class LiveInputTests : IAsyncDisposable
 
         await _controller.RefreshAsync(Ct);
         return track;
+    }
+
+    private static DeviceDefinition GraphInstrument(string id, string name) => new()
+    {
+        Id = new DeviceDefinitionId(id),
+        Name = name,
+        Origin = DeviceOrigin.Plugin,
+        Consumes = SignalKinds.Events,
+        Produces = SignalKinds.Audio,
+        Handles = EventClass.Notes,
+    };
+
+    private sealed class GraphInputRemote : ILiveRemote, ILiveGraphInput
+    {
+        public int AddedRoutes { get; private set; }
+
+        public List<(Guid Track, byte Status, byte Data1, byte Data2)> Posted { get; } = [];
+
+        public bool CanRun(LiveRoutePlan plan, IMidiOutput? output) => false;
+
+        public int Add(LiveRoutePlan plan, IMidiOutput? output, Ppqn ppqn, Func<DeviceId, PluginInstance?> plugins, Func<DeviceInstance, EventClass>? handles = null)
+        {
+            AddedRoutes++;
+            return AddedRoutes;
+        }
+
+        public void Remove(int route)
+        {
+        }
+
+        public void Post(int route, ChannelMessage message, TimeSpan timestamp)
+        {
+        }
+
+        public bool IsEngineInput(EndpointDescriptor input) => false;
+
+        public bool CanRunGraphInput(LiveRoutePlan plan) => plan.Target == LiveTargetKind.Software && plan.Instrument is not null;
+
+        public void PostGraphInput(Guid track, ChannelMessage message, TimeSpan timestamp) =>
+            Posted.Add((track, message.Status, message.Data1, message.Data2));
     }
 
     private TrackId AddTrack(LoopbackPort output)

@@ -8,6 +8,8 @@ using Bluestone.Domain.Projects;
 using Bluestone.Domain.Routing;
 using Bluestone.Domain.Sequencing;
 using Bluestone.Domain.Time;
+using Bluestone.Plugins;
+using Bluestone.Plugins.Protocol;
 using Bluestone.Signal;
 using PluginEventKind = Bluestone.Plugins.Protocol.Exchange.PluginEventKind;
 
@@ -105,6 +107,44 @@ public sealed class ProjectAudioGraphTests : IDisposable
         var direct = project with { Connections = [SignalConnection.Create(SignalKind.Audio, SignalNode.Track(track.Id), SignalNode.Master)] };
 
         Assert.Equal(_tone[100], Left(Render(direct, Rate / 4, out _))[100], 4);
+    }
+
+    [Fact]
+    public async Task EngineGraph_WiresTrackLiveInputThroughItsEventStagesToEachSoftwareInstrument()
+    {
+        var definition = new DeviceDefinition
+        {
+            Id = new DeviceDefinitionId("plugin:test.live-input-synth"),
+            Name = "Live synth",
+            Origin = DeviceOrigin.Plugin,
+            Consumes = SignalKinds.Events,
+            Produces = SignalKinds.Audio,
+            Handles = EventClass.Notes,
+        };
+        var instrument = DeviceInstance.Create(definition.ToReference());
+        var transpose = BuiltInDevices.CreateTranspose(12);
+        var (project, track) = ProjectWithClip(start: 0, length: 480, offset: 0);
+        project = project.WithChain(DeviceChain.Create(ChainOwner.ForTrack(track.Id)) with { Devices = [transpose, instrument] });
+        var devices = DeviceCatalog.BuiltIn.With(definition);
+        await using var manager = new PluginHostManager(new PluginHostOptions { DataDirectory = _directory });
+        var identity = new PluginIdentity("test", "live", "input-synth", "Live synth", "Tests", PluginKind.Instrument, "1");
+        var instance = new PluginInstance(manager, new PluginInstanceRequest(identity, Rate, Block, 0, 2), 1, TimeSpan.Zero, 4);
+        using var graph = new ProjectAudioGraph(Rate, Block, id => id == instrument.Id ? instance : null, eventWires: true);
+
+        var (description, problems) = graph.Describe(project, SignalGraph.Evaluate(project, devices), devices, _directory);
+
+        Assert.Empty(problems);
+        var source = Assert.Single(description.Nodes.Select((node, index) => (node, index)),
+            entry => entry.node.Kind == DescribedNodeKind.LiveInput);
+        var stage = Assert.Single(description.Nodes.Select((node, index) => (node, index)),
+            entry => entry.node.Kind == DescribedNodeKind.EventDevice && entry.node.Key == transpose.Id.Value);
+        var target = Assert.Single(description.Nodes.Select((node, index) => (node, index)),
+            entry => entry.node.Kind == DescribedNodeKind.Plugin && entry.node.Key == instrument.Id.Value);
+        Assert.Equal(track.Id.Value, source.node.Key);
+        Assert.Contains(description.Steps, step => step.Kind == DescribedStepKind.WireEvents
+            && step.A == source.index && step.B == stage.index);
+        Assert.Contains(description.Steps, step => step.Kind == DescribedStepKind.WireEvents
+            && step.A == stage.index && step.B == target.index);
     }
 
     [Fact]

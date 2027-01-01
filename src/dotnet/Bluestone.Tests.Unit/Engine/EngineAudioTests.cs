@@ -1,5 +1,7 @@
+using System.Collections.Immutable;
 using Bluestone.Application.Audio;
 using Bluestone.Application.Engine;
+using Bluestone.Application.Live;
 using Bluestone.Application.Sessions;
 using Bluestone.Application.Status;
 using Bluestone.Audio;
@@ -35,6 +37,120 @@ public sealed class EngineAudioTests : IAsyncDisposable
     }
 
     private IEngineClient Client => _audio;
+
+    [Fact]
+    public void AudioStatus_ExposesNearestRankP999InternallyForAnyNonemptyWindow()
+    {
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        var status = new AudioStatus(default, [], default,
+            new LiveLatencySpec(1500, 500, 1, 1000, 0) { P999 = 999, P999Samples = 3 });
+
+        Client.Received(link, status);
+
+        Assert.Equal((TimeSpan.FromTicks(999), 3), _audio.LiveLatencyP999);
+        Assert.Equal(new LiveLatency(1500, TimeSpan.FromTicks(500), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1000)), _audio.LiveLatency);
+
+        Client.Received(link, status with { Live = status.Live with { P999Samples = 0 } });
+        Assert.Equal(((TimeSpan?)null, 0), _audio.LiveLatencyP999);
+    }
+
+    [Fact]
+    public void BeginLiveLatencyMeasurement_SendsWindowResetWithoutChangingPublicLiveLatency()
+    {
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        Client.Received(link, new AudioStatus(default, [], default, new LiveLatencySpec(2, 20, 10, 30, 0)
+        {
+            P999 = 30,
+            P999Samples = 2,
+        }));
+
+        Assert.True(_audio.BeginLiveLatencyMeasurement());
+        Assert.IsType<ResetLiveLatencyWindow>(Assert.Single(link.Sent));
+        Assert.Equal(new LiveLatency(2, TimeSpan.FromTicks(20), TimeSpan.FromTicks(10), TimeSpan.FromTicks(30)), _audio.LiveLatency);
+    }
+
+    [Fact]
+    public async Task LiveModelCapture_WaitsForAcknowledgedBoundaryAndReturnsTheExactBoundedResult()
+    {
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        var starting = _audio.BeginLiveModelCaptureAsync(TestContext.Current.CancellationToken);
+        var begin = Assert.IsType<BeginLiveModelCapture>(Assert.Single(link.Sent));
+
+        Client.Received(link, new LiveModelCaptureStarted(begin.Id, null));
+        var id = await starting;
+        Assert.Equal(begin.Id, id);
+
+        var ending = _audio.EndLiveModelCaptureAsync(id, TestContext.Current.CancellationToken);
+        var end = Assert.IsType<EndLiveModelCapture>(link.Sent[^1]);
+        Assert.Equal(id, end.Id);
+        var samples = ImmutableArray.Create(new LiveModelSample(101, 202), new LiveModelSample(303, 404));
+        Client.Received(link, new LiveModelCaptureResult(id, samples, 5, null));
+
+        var result = await ending;
+        Assert.Equal(samples, result.Samples);
+        Assert.Equal(5, result.Overflow);
+    }
+
+    [Fact]
+    public async Task LiveModelCapture_RejectsOverlapAndRecoversAfterAnEngineProblem()
+    {
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        var starting = _audio.BeginLiveModelCaptureAsync(TestContext.Current.CancellationToken);
+        var begin = Assert.IsType<BeginLiveModelCapture>(Assert.Single(link.Sent));
+        Client.Received(link, new LiveModelCaptureStarted(begin.Id, null));
+        var id = await starting;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _audio.BeginLiveModelCaptureAsync(TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _audio.EndLiveModelCaptureAsync(id + 1, TestContext.Current.CancellationToken));
+
+        var ending = _audio.EndLiveModelCaptureAsync(id, TestContext.Current.CancellationToken);
+        Client.Received(link, new LiveModelCaptureResult(id, [], 0, "capture stopped"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ending);
+
+        var retry = _audio.BeginLiveModelCaptureAsync(TestContext.Current.CancellationToken);
+        var retryMessage = Assert.IsType<BeginLiveModelCapture>(link.Sent[^1]);
+        Client.Received(link, new LiveModelCaptureStarted(retryMessage.Id, null));
+        Assert.Equal(retryMessage.Id, await retry);
+    }
+
+    [Fact]
+    public async Task LiveModelCapture_FailsPendingRequestsWhenTheEngineDisconnects()
+    {
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        var starting = _audio.BeginLiveModelCaptureAsync(TestContext.Current.CancellationToken);
+
+        Client.Disconnected(link);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => starting);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _audio.BeginLiveModelCaptureAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task LiveModelCapture_CancellationQueuesCleanupBeforeTheNextWindow()
+    {
+        var link = new RecordingLink();
+        Client.Connected(link, restarted: false);
+        using var cancellation = new CancellationTokenSource();
+        var starting = _audio.BeginLiveModelCaptureAsync(cancellation.Token);
+        var begin = Assert.IsType<BeginLiveModelCapture>(Assert.Single(link.Sent));
+
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starting);
+        var end = Assert.IsType<EndLiveModelCapture>(link.Sent[^1]);
+        Assert.Equal(begin.Id, end.Id);
+        Client.Received(link, new LiveModelCaptureStarted(begin.Id, null));
+        Client.Received(link, new LiveModelCaptureResult(begin.Id, [], 0, null));
+
+        var retry = _audio.BeginLiveModelCaptureAsync(TestContext.Current.CancellationToken);
+        var retryMessage = Assert.IsType<BeginLiveModelCapture>(link.Sent[^1]);
+        Client.Received(link, new LiveModelCaptureStarted(retryMessage.Id, null));
+        Assert.Equal(retryMessage.Id, await retry);
+    }
 
     public async ValueTask DisposeAsync()
     {

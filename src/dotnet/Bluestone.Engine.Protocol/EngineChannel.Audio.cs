@@ -86,6 +86,8 @@ public sealed partial class EngineChannel
                 writer.Int64(status.Live.Min);
                 writer.Int64(status.Live.Max);
                 writer.Int64(status.Live.DeadlineMisses);
+                writer.Int64(status.Live.P999);
+                writer.Int32(status.Live.P999Samples);
                 var junctions = status.Junctions.IsDefault ? [] : status.Junctions;
                 WriteCount(ref writer, junctions.Length, EngineLimits.MaxWatchedJunctions);
                 foreach (var junction in junctions)
@@ -103,6 +105,36 @@ public sealed partial class EngineChannel
                     writer.Guid(key);
                 }
 
+                break;
+            case ResetLiveLatencyWindow:
+                break;
+            case BeginLiveModelCapture begin:
+                WriteNonNegative(ref writer, begin.Id);
+                break;
+            case LiveModelCaptureStarted started:
+                WriteNonNegative(ref writer, started.Id);
+                WriteLiveModelProblem(ref writer, started.Problem, samples: 0, overflow: 0);
+                break;
+            case EndLiveModelCapture end:
+                WriteNonNegative(ref writer, end.Id);
+                break;
+            case LiveModelCaptureResult result:
+                WriteNonNegative(ref writer, result.Id);
+                var samples = result.Samples.IsDefault ? [] : result.Samples;
+                WriteCount(ref writer, samples.Length, EngineLimits.MaxLiveModelSamples);
+                foreach (var sample in samples)
+                {
+                    if (sample.InputTimestamp < 0 || sample.ModeledHeardTimestamp < 0)
+                    {
+                        throw new ArgumentOutOfRangeException(nameof(message), "Live model timestamps cannot be negative.");
+                    }
+
+                    writer.Int64(sample.InputTimestamp);
+                    writer.Int64(sample.ModeledHeardTimestamp);
+                }
+
+                WriteNonNegative(ref writer, result.Overflow);
+                WriteLiveModelProblem(ref writer, result.Problem, samples.Length, result.Overflow);
                 break;
             case TestRender render:
                 writer.Int64(render.Id);
@@ -213,7 +245,11 @@ public sealed partial class EngineChannel
                         reader.Int32In(0, EngineLimits.MaxQueuedFrames),
                         reader.Bool(),
                         reader.Int32In(0, EngineLimits.MaxCallbackThreadPolicy));
-                    var live = new LiveLatencySpec(reader.NonNegative(), reader.Int64(), reader.Int64(), reader.Int64(), reader.NonNegative());
+                    var live = new LiveLatencySpec(reader.NonNegative(), reader.Int64(), reader.Int64(), reader.Int64(), reader.NonNegative())
+                    {
+                        P999 = reader.NonNegative(),
+                        P999Samples = reader.Count(EngineLimits.MaxLiveLatencySamples),
+                    };
                     var junctions = ImmutableArray.CreateBuilder<StripMeter>(reader.Count(EngineLimits.MaxWatchedJunctions));
                     for (var i = 0; i < junctions.Capacity; i++)
                     {
@@ -232,6 +268,36 @@ public sealed partial class EngineChannel
                     }
 
                     return new WatchJunctions(keys.MoveToImmutable());
+                }
+            case EngineMessageType.ResetLiveLatencyWindow:
+                return new ResetLiveLatencyWindow();
+            case EngineMessageType.BeginLiveModelCapture:
+                return new BeginLiveModelCapture(reader.NonNegative());
+            case EngineMessageType.LiveModelCaptureStarted:
+                {
+                    var id = reader.NonNegative();
+                    var problem = ReadOptionalName(ref reader);
+                    return new LiveModelCaptureStarted(id, problem);
+                }
+            case EngineMessageType.EndLiveModelCapture:
+                return new EndLiveModelCapture(reader.NonNegative());
+            case EngineMessageType.LiveModelCaptureResult:
+                {
+                    var id = reader.NonNegative();
+                    var samples = ImmutableArray.CreateBuilder<LiveModelSample>(reader.Count(EngineLimits.MaxLiveModelSamples));
+                    for (var i = 0; i < samples.Capacity; i++)
+                    {
+                        samples.Add(new LiveModelSample(reader.NonNegative(), reader.NonNegative()));
+                    }
+
+                    var overflow = reader.NonNegative();
+                    var problem = ReadOptionalName(ref reader);
+                    if (problem is not null && (samples.Count != 0 || overflow != 0))
+                    {
+                        throw new EngineProtocolException("A failed live model capture cannot include samples or overflow.");
+                    }
+
+                    return new LiveModelCaptureResult(id, samples.MoveToImmutable(), overflow, problem);
                 }
 
             case EngineMessageType.TestRender:
@@ -271,6 +337,24 @@ public sealed partial class EngineChannel
         {
             writer.String(value);
         }
+    }
+
+    private static void WriteLiveModelProblem(ref Writer writer, string? problem, int samples, long overflow)
+    {
+        if (problem is not null && (problem.Length == 0 || samples != 0 || overflow != 0))
+        {
+            throw new ArgumentException("A live model capture problem must be nonempty and cannot include samples or overflow.", nameof(problem));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(overflow);
+
+        WriteOptional(ref writer, problem);
+    }
+
+    private static void WriteNonNegative(ref Writer writer, long value)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(value);
+        writer.Int64(value);
     }
 
     private static string? ReadOptionalName(ref Reader reader) => reader.Bool() ? Name(ref reader) : null;

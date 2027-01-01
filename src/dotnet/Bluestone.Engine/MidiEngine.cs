@@ -49,6 +49,8 @@ internal sealed class MidiEngine : IDisposable
     private readonly ConcurrentDictionary<int, OutputEntry> _outputs = new();
     private readonly ConcurrentDictionary<int, OutputEntry> _closingOutputs = new();
     private readonly ConcurrentDictionary<OutputEntry, byte> _pendingOutputDisposals = new();
+    private readonly ConcurrentDictionary<Guid, LiveIngressMailbox> _liveIngress = new();
+    private readonly ConcurrentDictionary<Guid, LiveInputNode> _liveInputNodes = new();
     private int[] _slotHandles = [];
     private IMidiOutput?[]? _playbackOutputs;
     private readonly Dictionary<int, InputEntry> _inputs = [];
@@ -173,6 +175,11 @@ internal sealed class MidiEngine : IDisposable
                     break;
                 case Panic:
                     Playback.Panic();
+                    foreach (var mailbox in _liveIngress.Values)
+                    {
+                        mailbox.Panic();
+                    }
+
                     break;
                 case Nudge nudge:
                     Playback.Nudge(TimeSpan.FromTicks(nudge.Amount));
@@ -198,6 +205,9 @@ internal sealed class MidiEngine : IDisposable
                         }
                     }
 
+                    break;
+                case TrackInput input:
+                    PostLive(input.Track, input.Status, input.Data1, input.Data2, TimeSpan.FromTicks(input.Timestamp));
                     break;
                 case SetThru thru:
                     lock (_routes)
@@ -536,34 +546,37 @@ internal sealed class MidiEngine : IDisposable
     }
 
     /// <summary>
-    /// Plays a channel message on <paramref name="track"/>'s route as input received at <paramref name="timestamp"/>
-    /// would be. Tests (<see cref="TestRender"/>) and the allocation check. Allocation-free.
+    /// Enqueues a channel message for <paramref name="track"/>'s prepared graph source as input received at
+    /// <paramref name="timestamp"/> would be. Tests (<see cref="TestRender"/>). Allocation-free.
     /// </summary>
     internal bool PostLive(Guid track, byte status, byte data1, byte data2, TimeSpan timestamp)
     {
-        if (!LiveEvent.TryFromMidi(0, status, data1, data2, out var e))
+        if (!_liveIngress.TryGetValue(track, out var mailbox) || !mailbox.TryWrite(status, data1, data2, timestamp))
         {
             return false;
         }
 
-        lock (_routes)
+        Meter.MarkInput(timestamp);
+        return true;
+    }
+
+    internal LiveInputNode LiveInputNode(Guid track) =>
+        _liveInputNodes.GetOrAdd(track, source =>
+            new LiveInputNode(_liveIngress.GetOrAdd(source, static key => new LiveIngressMailbox(key)), Meter));
+
+    internal void ConfigureLiveInputs(IReadOnlyDictionary<Guid, int> configured)
+    {
+        foreach (var (track, node) in _liveInputNodes)
         {
-            if (!_routeTable.ByTrack.TryGetValue(track, out var routes))
+            if (configured.TryGetValue(track, out var latency))
             {
-                return false;
+                node.AdditionalLatencyFrames = latency;
+                node.Activate();
             }
-
-            var played = false;
-            foreach (var route in routes)
+            else
             {
-                if (!route.Released)
-                {
-                    Play(route, e, timestamp);
-                    played = true;
-                }
+                node.Retire();
             }
-
-            return played;
         }
     }
 
@@ -1341,6 +1354,12 @@ internal sealed class MidiEngine : IDisposable
         if (message.IsNoteOff)
         {
             // A release goes wherever its note went, even if the thru track changed in between.
+            if (input.HeldLiveTrack[slot] is { } heldTrack)
+            {
+                input.HeldLiveTrack[slot] = null;
+                PostLive(heldTrack, message.Status, message.Data1, message.Data2, timestamp);
+            }
+
             if (input.Held[slot] is { } holding)
             {
                 input.Held[slot] = null;
@@ -1356,21 +1375,38 @@ internal sealed class MidiEngine : IDisposable
             return;
         }
 
-        if (!_hasThru || !_routeTable.ByTrack.TryGetValue(_thruTrack, out var routes))
+        if (!_hasThru)
         {
             return;
         }
 
-        foreach (var route in routes)
+        var track = _thruTrack;
+        var channel = message.Channel.Index;
+        var graphTrack = message.Kind == ChannelMessageKind.ControlChange && message.Data1 == 64 && message.Data2 < 64
+            ? input.HeldLiveSustainTrack[channel] ?? track
+            : track;
+        var graphAccepted = PostLive(graphTrack, message.Status, message.Data1, message.Data2, timestamp);
+        if (message.Kind == ChannelMessageKind.ControlChange && message.Data1 == 64)
         {
-            if (!route.Released && !IsFeedback(input, route))
+            input.HeldLiveSustainTrack[channel] = message.Data2 >= 64 && graphAccepted ? graphTrack : null;
+        }
+
+        var routes = _routeTable.ByTrack.GetValueOrDefault(track);
+        if (routes is not null)
+        {
+            foreach (var route in routes)
             {
-                Play(route, e, timestamp);
+                // Software instruments are owned and processed by the audio graph, never by the legacy route pump.
+                if (route.Instrument is null && !route.Released && !IsFeedback(input, route))
+                {
+                    Play(route, e, timestamp);
+                }
             }
         }
 
         if (message.IsNoteOn)
         {
+            input.HeldLiveTrack[slot] = graphAccepted ? track : null;
             input.Held[slot] = routes;
         }
     }
@@ -1381,6 +1417,12 @@ internal sealed class MidiEngine : IDisposable
         {
             for (var slot = 0; slot < input.Held.Length; slot++)
             {
+                if (input.HeldLiveTrack[slot] is { } track)
+                {
+                    input.HeldLiveTrack[slot] = null;
+                    PostLive(track, (byte)(0x80 | (slot >> 7)), (byte)(slot & 127), 0, _clock.Now);
+                }
+
                 if (input.Held[slot] is { } routes)
                 {
                     input.Held[slot] = null;
@@ -1392,6 +1434,15 @@ internal sealed class MidiEngine : IDisposable
                             Play(route, LiveEvent.NoteOff(0, slot >> 7, slot & 127), _clock.Now);
                         }
                     }
+                }
+            }
+
+            for (var channel = 0; channel < input.HeldLiveSustainTrack.Length; channel++)
+            {
+                if (input.HeldLiveSustainTrack[channel] is { } sustainTrack)
+                {
+                    input.HeldLiveSustainTrack[channel] = null;
+                    PostLive(sustainTrack, (byte)(0xB0 | channel), 64, 0, _clock.Now);
                 }
             }
         }
@@ -1672,5 +1723,11 @@ internal sealed class MidiEngine : IDisposable
 
         /// <summary>For each held key, the routes its note went to: the release goes there too.</summary>
         public EngineRoute[]?[] Held { get; } = new EngineRoute[]?[LiveEvent.NoteSlots];
+
+        /// <summary>The graph track each held note went to, independent of later thru-target changes.</summary>
+        public Guid?[] HeldLiveTrack { get; } = new Guid?[LiveEvent.NoteSlots];
+
+        /// <summary>The graph track each held sustain pedal went to, independent of later thru-target changes.</summary>
+        public Guid?[] HeldLiveSustainTrack { get; } = new Guid?[16];
     }
 }

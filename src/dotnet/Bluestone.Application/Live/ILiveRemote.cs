@@ -32,3 +32,11 @@ internal interface ILiveRemote
     /// <summary>Whether input from <paramref name="input"/> reaches Bluestone through the engine, which has already played it on the thru route.</summary>
     bool IsEngineInput(EndpointDescriptor input);
 }
+
+/// <summary>The engine accepts live MIDI by track and routes it through the prepared audio graph.</summary>
+internal interface ILiveGraphInput
+{
+    bool CanRunGraphInput(LiveRoutePlan plan);
+
+    void PostGraphInput(Guid track, ChannelMessage message, TimeSpan timestamp);
+}

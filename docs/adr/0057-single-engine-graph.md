@@ -548,11 +548,12 @@ stop at that gate and re-estimate, not broaden the PR.
   not physical verification, and a missed baseline is not a new target.
 - P0's evidence is limited to native macOS no-gear runs. The
   [baseline record](https://github.com/djflan/Bluestone/issues/209#issuecomment-7469949915)
-  has the machine, commands, granted buffer and measured misses. Engine audio loopback
-  did not open BlackHole and lacks the model-error metric; graph swap time is not
-  instrumented. Before cutover, P2b-2 needs engine live median/p99.9 with both input paths
-  and engine audio loopback; P2b-3 needs engine MIDI loopback/due-time and audio on/off
-  evidence (`--midi-loopback` has no `--engine` at base). P3a needs native Windows live tails
+  has the machine, commands, granted buffer and measured misses. P0 did not open BlackHole
+  and lacked the model-error metric; graph swap time is not instrumented. P2b-2 (#213)
+  now measures both engine live-input paths and software-loopback model agreement on
+  macOS; its issue records the 48 kHz/128-frame matrix and M1 physical-hardware deferral.
+  P2b-3 needs engine MIDI loopback/due-time and audio on/off evidence
+  (`--midi-loopback` has no `--engine` at base). P3a needs native Windows live tails
   with physical MIDI and audio loopback; P3b repeats those and requires native engine audio,
   MIDI handoff, arrival and thru evidence (`--jitter --engine` is forwarded off macOS).
   Recheck applicable gates for dense playback in P2e. P1a needs independent prepare,
@@ -611,9 +612,8 @@ are the three P2e landings listed above.
   reordering what is delivered. This covers input-capacity overflow only: a release carried by a
   block the consumer's worker withdraws is lost like any other input of that block until
   [#236](https://github.com/djflan/Bluestone/issues/236) (an M1 gate). Wires are identified by
-  their two node objects, not by route handles. A plugin MIDI effect can pass between a track's
-  live route and the graph until P2b-2: registry leases queue for its exchange in turns, and a
-  graph node renders silent until its turn comes.
+  their two node objects, not by route handles. P2b-2 moves live input through plugin MIDI
+  effects into the graph; a live route to an external MIDI output remains until P2b-3.
 - **Evidence policy.** The full 0043 matrix runs in P2a (the single pre-cutover baseline), in
   stories whose deliverable is a timing path (P2b-2, P2b-3, P2e.2, P2e.3) and at milestone
   gates. Other stories run the allocation check (**0 bytes**) and the targeted probe for the

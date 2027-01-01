@@ -16,21 +16,26 @@ namespace Bluestone.Engine;
 /// inputs before it runs, and its output feeds every wire after it. Time runs in ticks at the block's tempo, as the
 /// live processors count it; events keep their frames. Processing allocates nothing.
 /// </summary>
-internal sealed class BuiltInEventNode : EventNode
+internal sealed class BuiltInEventNode : EventNode, IEventNodeStateTransfer
 {
     private const int Capacity = 512;
-    private readonly LiveChain _chain;
+    private LiveChain _chain;
+    private readonly DescribedEventDevice _description;
     private readonly LiveEventBuffer _input = new(Capacity);
+    private readonly LiveEventBuffer _associatedInput = new(Capacity);
     private readonly LiveEventBuffer _output = new(Capacity);
     private readonly LiveSystemExclusiveStore _systemExclusive = new();
     private readonly Ppqn _ppqn;
+    private readonly int[] _heldNotes = new int[LiveEvent.NoteSlots];
+    private readonly bool[] _heldSustain = new bool[16];
     private double _tick;
 
-    private BuiltInEventNode(string name, LiveChain chain, Ppqn ppqn)
+    private BuiltInEventNode(string name, LiveChain chain, Ppqn ppqn, DescribedEventDevice description)
         : base(name, Capacity)
     {
         _chain = chain;
         _ppqn = ppqn;
+        _description = description;
     }
 
     /// <summary>Events the node could not hold in a block.</summary>
@@ -75,7 +80,37 @@ internal sealed class BuiltInEventNode : EventNode
             stage = (processor, definition.Handles);
         }
 
-        return new BuiltInEventNode(described.Name, new LiveChain([stage], Capacity), ppqn);
+        return new BuiltInEventNode(described.Name, new LiveChain([stage], Capacity), ppqn, events);
+    }
+
+    bool IEventNodeStateTransfer.CanTransferStateTo(EventNode successor) =>
+        successor is BuiltInEventNode next
+        && _description.Definition == next._description.Definition
+        && _description.Handles == next._description.Handles
+        && _description.Ppqn == next._description.Ppqn
+        && _description.Map.SequenceEqual(next._description.Map);
+
+    void IEventNodeStateTransfer.TransferStateTo(EventNode successor)
+    {
+        var next = (BuiltInEventNode)successor;
+        _heldNotes.CopyTo(next._heldNotes, 0);
+        _heldSustain.CopyTo(next._heldSustain, 0);
+        next._tick = _tick;
+        next._chain = _chain;
+        if (string.IsNullOrWhiteSpace(next._description.Definition)
+            || DeviceCatalog.BuiltIn.Find(new DeviceDefinitionId(next._description.Definition)) is not { } definition)
+        {
+            return;
+        }
+
+        foreach (var parameter in definition.Parameters)
+        {
+            var stored = next._description.Parameters.FirstOrDefault(p => p.Id == parameter.Id.Value);
+            var value = next._description.Parameters.Any(p => p.Id == parameter.Id.Value)
+                ? new ControlValue(stored.Value)
+                : parameter.DefaultValue;
+            next._chain[0].SetParameter(parameter.Id, value);
+        }
     }
 
     protected override int Process(in AudioRenderContext context, ReadOnlySpan<PluginEvent> input, Span<PluginEvent> output)
@@ -97,8 +132,49 @@ internal sealed class BuiltInEventNode : EventNode
             }
         }
 
+        _associatedInput.Clear();
+        foreach (var e in _input.Events)
+        {
+            if (e.IsNoteOn)
+            {
+                if (_heldNotes[e.NoteSlot] < int.MaxValue)
+                {
+                    _heldNotes[e.NoteSlot]++;
+                }
+
+                _associatedInput.Add(e);
+            }
+            else if (e.IsNoteOff)
+            {
+                if (_heldNotes[e.NoteSlot] == 0)
+                {
+                    continue;
+                }
+
+                _heldNotes[e.NoteSlot]--;
+                _associatedInput.Add(e);
+            }
+            else if (e.Kind == LiveEventKind.ControlChange && e.Data1 == 64)
+            {
+                if (e.Data2 >= 64)
+                {
+                    _heldSustain[e.Channel] = true;
+                    _associatedInput.Add(e);
+                }
+                else if (_heldSustain[e.Channel])
+                {
+                    _heldSustain[e.Channel] = false;
+                    _associatedInput.Add(e);
+                }
+            }
+            else
+            {
+                _associatedInput.Add(e);
+            }
+        }
+
         _output.Clear();
-        _chain.Process(block, _input.Events, _output);
+        _chain.Process(block, _associatedInput.Events, _output);
         var count = 0;
         foreach (ref readonly var e in _output.Events)
         {

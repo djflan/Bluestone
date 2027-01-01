@@ -128,15 +128,19 @@ internal sealed class TimingReport
 /// </summary>
 internal sealed record Metric(string Name, string Unit, double? Value = null, Distribution? Distribution = null, double? Target = null)
 {
+    internal bool RequiresSamples { get; init; }
+
     public bool? Pass => Target is not { } target
         ? null
-        : Distribution is { } d ? d.P999 <= target && d.Max <= target : Value <= target;
+        : Distribution is { } d ? (!RequiresSamples || d.Count > 0) && d.P999 <= target && d.Max <= target : Value <= target;
 
     public string Describe()
     {
         var verdict = Pass switch { true => " [pass]", false => " [MISS]", null => string.Empty };
         var target = Target is { } t ? $" (target ≤ {t:0.###})" : string.Empty;
-        return Distribution is { } d
+        return RequiresSamples && Distribution is { Count: 0 }
+            ? $"{Name}: n=0 <no samples> {Unit}{target}{verdict}"
+            : Distribution is { } d
             ? $"{Name}: n={d.Count} p50={d.P50:0.###} p95={d.P95:0.###} p99={d.P99:0.###} p99.9={d.P999:0.###} max={d.Max:0.###} {Unit}{target}{verdict}"
             : $"{Name}: {Value:0.###} {Unit}{target}{verdict}";
     }

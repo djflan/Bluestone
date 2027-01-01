@@ -53,8 +53,7 @@ internal static partial class AllocationCheck
             var engine = host.Engine ?? throw new InvalidOperationException("The lease probe test device did not open.");
             engine.CollectBudgetShare = 0;
             var originalGraph = engine.Graph;
-            var original = (AttachedPluginInstance)((PluginNode)originalGraph.Nodes.Single()).Processor;
-            Apply(midi, new SetRoute(1, track, -1, 960, [], device));
+            var original = (AttachedPluginInstance)originalGraph.Nodes.OfType<PluginNode>().Single().Processor;
             Apply(midi, new SetThru(track));
             var input = midi.AddTestInput(1, "test", "Lease keys");
             using var start = new AutoResetEvent(false);
@@ -191,10 +190,13 @@ internal static partial class AllocationCheck
             string Image(string exchange)
             {
                 var builder = new AudioGraphDescriptionBuilder();
-                builder.ConnectToMaster(builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, device, "Lease probe")
+                var source = builder.AddNode(new DescribedNode(DescribedNodeKind.LiveInput, track, "Lease input"));
+                var instrument = builder.AddNode(new DescribedNode(DescribedNodeKind.Plugin, device, "Lease probe")
                 {
                     Link = new DescribedPluginLink(shape, 1, TimeSpan.FromSeconds(1), false, 0, new PluginDataPlane(exchange, 1, shape)),
-                }));
+                });
+                builder.ConnectToMaster(instrument);
+                builder.WireEvents(source, instrument);
                 var image = exchange + ".bsgr";
                 File.WriteAllBytes(image, AudioGraphImage.ToArray(builder.Build(0, [device])));
                 return image;

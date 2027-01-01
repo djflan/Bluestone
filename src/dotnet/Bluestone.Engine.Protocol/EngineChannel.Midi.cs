@@ -154,6 +154,13 @@ public sealed partial class EngineChannel
                 writer.Byte(input.Data1);
                 writer.Byte(input.Data2);
                 break;
+            case TrackInput input:
+                writer.Guid(input.Track);
+                writer.Int64(input.Timestamp);
+                writer.Byte(input.Status);
+                writer.Byte(input.Data1);
+                writer.Byte(input.Data2);
+                break;
             case SetThru thru:
                 writer.Bool(thru.Track is not null);
                 if (thru.Track is { } track)
@@ -369,6 +376,18 @@ public sealed partial class EngineChannel
                     }
 
                     return new RouteInput(route, timestamp, status, reader.ByteUpTo(127), reader.ByteUpTo(127));
+                }
+            case EngineMessageType.TrackInput:
+                {
+                    var track = reader.Guid();
+                    var timestamp = reader.NonNegative();
+                    var status = reader.Byte();
+                    if (status is < 0x80 or > 0xEF)
+                    {
+                        throw new EngineProtocolException($"{status:X2} is not a channel message's status.");
+                    }
+
+                    return new TrackInput(track, timestamp, status, reader.ByteUpTo(127), reader.ByteUpTo(127));
                 }
 
             case EngineMessageType.SetThru:

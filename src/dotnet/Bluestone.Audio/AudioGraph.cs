@@ -268,6 +268,12 @@ public sealed class AudioGraph
                 if (entry.ReleaseBarrier is { IsComplete: false })
                 {
                     rendered.Clear();
+                    if (entry.Node is PluginNode blocked)
+                    {
+                        blocked.DeferEvents(new EventInputs(this, entry));
+                        entry.EventBuffer = blocked.BlockEvents;
+                        entry.EventCount = 0;
+                    }
                 }
                 else if (entry.Node is PluginNode plugin)
                 {
@@ -384,7 +390,10 @@ public sealed class AudioGraph
         foreach (var wire in entry.RetiredWires)
         {
             wire.Seal();
-            count += wire.Release(into[count..]);
+            if (!wire.TransferPending)
+            {
+                count += wire.Release(into[count..]);
+            }
         }
 
         foreach (var input in entry.EventInputs)
@@ -402,6 +411,9 @@ public sealed class AudioGraph
     // does not all fit, new notes are shed first, keeping the order of what is delivered; a note-off or pedal-up that
     // still does not fit makes its wire release everything it holds next (and deliver nothing new until then).
     private int GatherEvents(NodeEntry entry, Span<PluginEvent> into)
+        => GatherEvents(entry, into, null, track: true);
+
+    private int GatherEvents(NodeEntry entry, Span<PluginEvent> into, EventWire?[]? origins, bool track)
     {
         var inputs = entry.EventInputs;
         var total = 0;
@@ -439,15 +451,27 @@ public sealed class AudioGraph
                 // A start goes in only if the releases and other events still to come keep their places.
                 if (start ? count + 1 + (overflow ? reserved : 0) <= into.Length : count < into.Length)
                 {
-                    wire.Track(e);
+                    if (track)
+                    {
+                        wire.Track(e);
+                    }
+
+                    if (origins is not null)
+                    {
+                        origins[count] = wire;
+                    }
+
                     into[count++] = e;
                     continue;
                 }
 
-                wire.Drop();
-                if (EventWire.EndsSomething(e))
+                if (track)
                 {
-                    wire.LatchRelease();
+                    wire.Drop();
+                    if (EventWire.EndsSomething(e))
+                    {
+                        wire.LatchRelease();
+                    }
                 }
             }
         }
@@ -476,6 +500,60 @@ public sealed class AudioGraph
 
         /// <summary>Writes this block's wired events into <paramref name="into"/>; returns how many.</summary>
         public int GatherEvents(Span<PluginEvent> into) => _graph is null || _entry is null ? 0 : _graph.GatherEvents(_entry, into);
+
+        /// <summary>Writes wired events without tracking them, retaining their source wires for a fenced state handoff.</summary>
+        public int GatherForHandoff(Span<PluginEvent> into, EventWire?[] origins) =>
+            _graph is null || _entry is null ? 0 : _graph.GatherEvents(_entry, into, origins, track: false);
+
+        /// <summary>Marks every current or retired wire for release before a bounded deferral queue sheds starts.</summary>
+        public void LatchReleases()
+        {
+            if (_entry is null)
+            {
+                return;
+            }
+
+            foreach (var wire in _entry.RetiredWires)
+            {
+                wire.Seal();
+                wire.LatchRelease();
+            }
+
+            foreach (var input in _entry.EventInputs)
+            {
+                input.Wire.LatchRelease();
+            }
+        }
+
+        /// <summary>Whether a current or retired wire still owes a release.</summary>
+        public bool HasOwedReleases
+        {
+            get
+            {
+                if (_entry is null)
+                {
+                    return false;
+                }
+
+                foreach (var wire in _entry.RetiredWires)
+                {
+                    if (wire.ReleaseOwed)
+                    {
+                        return true;
+                    }
+                }
+
+                foreach (var input in _entry.EventInputs)
+                {
+                    if (input.Wire.ReleaseOwed)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
 
         /// <summary>The releases owed, then this block's wired events; returns how many.</summary>
         public int Gather(Span<PluginEvent> into)

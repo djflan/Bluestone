@@ -44,6 +44,12 @@ public enum EngineMessageType : ushort
     WatchJunctions = 39,
     SetMixerMeterSettings = 40,
     OutputClosed = 41,
+    ResetLiveLatencyWindow = 42,
+    TrackInput = 43,
+    BeginLiveModelCapture = 44,
+    LiveModelCaptureStarted = 45,
+    EndLiveModelCapture = 46,
+    LiveModelCaptureResult = 47,
 }
 
 /// <summary>A control-channel message (ADR 0044). Nothing here is real-time: commands, state, and telemetry.</summary>

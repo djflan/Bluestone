@@ -137,6 +137,28 @@ public sealed class AudioGraphEventWireTests : IDisposable
     }
 
     [Fact]
+    public void ATransferredWire_KeepsItsHeldNoteAndPedalForTheOriginalRelease()
+    {
+        var oldSource = new PluginNode(new Probe("Old source"), "Old source", Block);
+        var newSource = new PluginNode(new Probe("New source"), "New source", Block);
+        var instrument = new PluginNode(new Probe("Instrument"), "Instrument", Block);
+        var oldWire = new EventWire(oldSource, instrument);
+        var newWire = new EventWire(newSource, instrument);
+        oldWire.Track(PluginEvent.ControlChange(0, 0, 64, 127));
+        oldWire.Track(PluginEvent.NoteOn(0, 0, 64, 100));
+        oldWire.Seal();
+
+        oldWire.TransferHeldStateTo(newWire);
+
+        Span<PluginEvent> releases = stackalloc PluginEvent[2];
+        Assert.Equal(0, oldWire.Release(releases));
+        newWire.Track(PluginEvent.ControlChange(0, 0, 64, 0));
+        newWire.Track(PluginEvent.NoteOff(0, 0, 64, 64));
+        Assert.Equal(0, newWire.Release(releases));
+        Assert.True(oldWire.IsQuiet);
+    }
+
+    [Fact]
     public void ASourceReboundToAnotherInstance_ReleasesTheOldWiresNotes_BeforeTheNewSourcesFirstNote()
     {
         var old = new Probe("Old source") { Emit = block => block == 0 ? [PluginEvent.NoteOn(4, 0, 60, 100)] : [] };
@@ -159,6 +181,111 @@ public sealed class AudioGraphEventWireTests : IDisposable
         Render(realizer.Realize(Graph()).Graph, Block);
 
         Assert.Equal([PluginEvent.NoteOff(0, 0, 60), PluginEvent.NoteOn(8, 0, 61, 100)], instrument.Inputs[1]);
+    }
+
+    [Fact]
+    public void APluginThatCannotDrive_DefersWiredEvents_ThenDeliversThemInOrder()
+    {
+        var source = new Probe("Source")
+        {
+            Emit = block => block switch
+            {
+                0 => [PluginEvent.NoteOn(17, 0, 60, 100)],
+                1 => [PluginEvent.NoteOff(90, 0, 60, 0)],
+                _ => [],
+            },
+        };
+        var instrument = new Probe("Instrument");
+        var canDrive = false;
+        var builder = new AudioGraphBuilder();
+        var sourceIndex = builder.AddNode(new PluginNode(source, "Source", Block));
+        var instrumentNode = new PluginNode(instrument, "Instrument", Block);
+        var instrumentIndex = builder.AddNode(instrumentNode);
+        builder.ConfigurePlugin(instrumentIndex, new PluginNode.BlockConfiguration(PluginSchedule.Empty, [], 0, null, () => canDrive));
+        builder.ConnectToMaster(instrumentIndex);
+        builder.WireEvents(sourceIndex, instrumentIndex);
+        var graph = builder.Build(Block, new MixerStripState());
+
+        Render(graph, 0);
+        Render(graph, Block);
+        canDrive = true;
+        Render(graph, 2 * Block);
+
+        Assert.Equal(
+            [PluginEvent.NoteOn(0, 0, 60, 100), PluginEvent.NoteOff(0, 0, 60, 0)],
+            Assert.Single(instrument.Inputs));
+    }
+
+    [Fact]
+    public void APluginBehindAReleaseBarrier_DefersWiredEvents_UntilTheBarrierCompletes()
+    {
+        var source = new Probe("Source")
+        {
+            Emit = block => block switch
+            {
+                0 => [PluginEvent.NoteOn(17, 0, 60, 100)],
+                1 => [PluginEvent.NoteOff(90, 0, 60, 0)],
+                _ => [],
+            },
+        };
+        var instrument = new Probe("Instrument");
+        var builder = new AudioGraphBuilder();
+        var sourceIndex = builder.AddNode(new PluginNode(source, "Source", Block));
+        var instrumentNode = new PluginNode(instrument, "Instrument", Block);
+        var instrumentIndex = builder.AddNode(instrumentNode);
+        builder.ConnectToMaster(instrumentIndex);
+        builder.WireEvents(sourceIndex, instrumentIndex);
+        var graph = builder.Build(Block, new MixerStripState());
+        var barrier = new PluginNode.Retirement(instrumentNode, Block, null);
+        graph.PrepareReleaseBarriers(new Dictionary<PluginNode, PluginNode.Retirement> { [instrumentNode] = barrier });
+
+        Render(graph, 0);
+        Render(graph, Block);
+        barrier.Advance();
+        Render(graph, 2 * Block);
+
+        Assert.Equal(
+            [PluginEvent.NoteOn(0, 0, 60, 100), PluginEvent.NoteOff(0, 0, 60, 0)],
+            Assert.Single(instrument.Inputs));
+    }
+
+    [Fact]
+    public void AFullDeferredEventBuffer_DropsNewStartsAndReleasesHeldNotesAfterRecovery()
+    {
+        var source = new Probe("Source")
+        {
+            Capacity = 4,
+            Emit = block => block switch
+            {
+                0 => [PluginEvent.NoteOn(0, 0, 60, 100), PluginEvent.NoteOn(0, 0, 61, 100)],
+                1 => [PluginEvent.NoteOn(0, 0, 62, 100), PluginEvent.NoteOn(0, 0, 63, 100)],
+                2 => [PluginEvent.NoteOn(0, 0, 64, 100), PluginEvent.NoteOn(0, 0, 65, 100)],
+                _ => [],
+            },
+        };
+        var instrument = new Probe("Instrument") { Capacity = 2 };
+        var canDrive = false;
+        var builder = new AudioGraphBuilder();
+        var sourceIndex = builder.AddNode(new PluginNode(source, "Source", Block));
+        var instrumentIndex = builder.AddNode(new PluginNode(instrument, "Instrument", Block));
+        builder.ConfigurePlugin(instrumentIndex, new PluginNode.BlockConfiguration(PluginSchedule.Empty, [], 0, null, () => canDrive));
+        builder.ConnectToMaster(instrumentIndex);
+        builder.WireEvents(sourceIndex, instrumentIndex);
+        var graph = builder.Build(Block, new MixerStripState());
+
+        Render(graph, 0);
+        Render(graph, Block);
+        Render(graph, 2 * Block);
+        canDrive = true;
+        Render(graph, 3 * Block);
+        Render(graph, 4 * Block);
+
+        Assert.Equal(
+            [PluginEvent.NoteOff(0, 0, 60), PluginEvent.NoteOff(0, 0, 61)],
+            instrument.Inputs[0]);
+        Assert.Equal(
+            [PluginEvent.NoteOff(0, 0, 62), PluginEvent.NoteOff(0, 0, 63)],
+            instrument.Inputs[1]);
     }
 
     [Fact]

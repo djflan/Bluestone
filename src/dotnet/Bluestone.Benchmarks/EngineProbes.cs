@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using Bluestone.Application.Audio;
@@ -406,6 +406,7 @@ internal static class EngineProbes
         Thread.Sleep(threads.Count > 0 ? 1000 : 200);
         LiveLatency startLive;
         LiveLatency live;
+        (TimeSpan? P999, int Samples) liveP999;
         AudioTelemetry before;
         AudioTelemetry telemetry;
         List<long> played;
@@ -413,6 +414,7 @@ internal static class EngineProbes
         using var gc = new EngineGcWatch(rig.Supervisor);
         try
         {
+            BeginLiveLatencyMeasurement(project.Audio, () => keys.Play(project, 1));
             startLive = project.Audio.LiveLatency;
             before = project.Audio.Telemetry ?? throw new ArgumentException("The engine did not report audio counters.");
             var started = Stopwatch.GetTimestamp();
@@ -421,6 +423,7 @@ internal static class EngineProbes
             gc.Stop();
             Thread.Sleep(500);
             live = project.Audio.LiveLatency;
+            liveP999 = project.Audio.LiveLatencyP999;
             telemetry = project.Audio.Telemetry ?? throw new ArgumentException("The engine stopped reporting audio counters.");
             elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
         }
@@ -452,6 +455,7 @@ internal static class EngineProbes
         var periodFrames = actualBuffer > 0 ? actualBuffer : buffer;
         var period = (double)periodFrames / sampleRate * 1000;
         var outputLatency = telemetry.OutputLatency.TotalMilliseconds;
+        var liveP999Metrics = LiveP999Metrics(liveP999, outputLatency, period, actualBuffer);
         report.Settings["device-state"] = "no fallback reported during monitoring";
         report.Add(new Metric("audio.device-rate", "Hz", sampleRate));
         report.Add(new Metric("audio.device-buffer", "frames", actualBuffer));
@@ -477,9 +481,13 @@ internal static class EngineProbes
         report.Add(new Metric("live.total.max", "ms", live.Max.TotalMilliseconds));
         report.Add(new Metric("live.added.average", "ms", average - outputLatency - period));
         report.Add(new Metric("live.added.max", "ms", live.Max.TotalMilliseconds - outputLatency - period, Target: actualBuffer > 0 ? Targets.LiveAddedMs : null));
+        report.Add(liveP999Metrics.Total);
+        report.Add(liveP999Metrics.Added);
+        report.Add(liveP999Metrics.Samples);
         report.Add(new Metric("live.depth1-misses", "blocks", telemetry.LiveDeadlineMisses - before.LiveDeadlineMisses, Target: 0));
         report.Add(new Metric("audio.xruns", "xruns", telemetry.Xruns - before.Xruns, Target: 0));
         report.Notes.Add("Callback counters cover the keys and 500 ms delivery tail; snapshots arrive asynchronously, so the missing-callback estimate is not an exact count or a target verdict. render-max is since stream open, including warm-up. Master peak is from engine status messages during the measurement; the reference sine is the only audio source.");
+        report.Notes.Add($"Live p99.9 uses the engine's nearest-rank percentile window after warm-up reset; total and added use the same {liveP999.Samples} samples.");
         if (audioProblems > 0)
         {
             report.Notes.Add($"The engine reported an audio problem: {reason}");
@@ -492,6 +500,76 @@ internal static class EngineProbes
         report.Notes.Add(AddedNote);
         gc.AddTo(report);
         options.Finish(report);
+    }
+
+    internal static (Metric Total, Metric Added, Metric Samples) LiveP999Metrics(
+        (TimeSpan? P999, int Samples) measurement, double outputLatencyMs, double periodMs, int actualBuffer)
+    {
+        if (measurement.Samples <= 0 || measurement.P999 is not { } p999)
+        {
+            throw new ArgumentException("The engine did not report any live p99.9 samples.", nameof(measurement));
+        }
+
+        var total = p999.TotalMilliseconds;
+        return (
+            new Metric("live.total.p999", "ms", total),
+            new Metric("live.added.p999", "ms", total - outputLatencyMs - periodMs, Target: actualBuffer > 0 ? Targets.LiveAddedMs : null),
+            new Metric("live.p999.samples", "samples", measurement.Samples));
+    }
+
+    private static void BeginLiveLatencyMeasurement(EngineAudio audio, Action warmUp)
+    {
+        _ = WarmLiveP999Samples(
+            () => audio.LiveLatencyP999,
+            warmUp,
+            TimeSpan.FromSeconds(5));
+        if (!audio.BeginLiveLatencyMeasurement())
+        {
+            throw new ArgumentException("The engine did not accept the live p99.9 measurement reset.");
+        }
+
+        var deadline = Stopwatch.GetTimestamp() + (5L * Stopwatch.Frequency);
+        while (Stopwatch.GetTimestamp() < deadline)
+        {
+            var current = audio.LiveLatencyP999;
+            if (current.Samples == 0 && current.P999 is null)
+            {
+                return;
+            }
+
+            Thread.Sleep(10);
+        }
+
+        throw new ArgumentException("The engine did not report the live p99.9 warm-up reset before measurement.");
+    }
+
+    internal static (TimeSpan? P999, int Samples) WarmLiveP999Samples(
+        Func<(TimeSpan? P999, int Samples)> readSamples,
+        Action warmUp,
+        TimeSpan timeout)
+    {
+        var warmup = readSamples();
+        if (warmup.Samples <= 0 || warmup.P999 is null)
+        {
+            warmUp();
+            var warmupDeadline = Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency);
+            while (Stopwatch.GetTimestamp() < warmupDeadline)
+            {
+                warmup = readSamples();
+                if (warmup.Samples > 0 && warmup.P999 is not null)
+                {
+                    break;
+                }
+
+                Thread.Sleep(10);
+            }
+
+            if (warmup.Samples <= 0 || warmup.P999 is null)
+            {
+                throw new ArgumentException("The engine did not report live p99.9 samples after key warm-up.");
+            }
+        }
+        return warmup;
     }
 
     /// <summary>Keys into the monitored reference sine, heard through a looped-back device (BlackHole) and captured here.</summary>
@@ -540,22 +618,9 @@ internal static class EngineProbes
             throw new ArgumentException("The reference sine is not played at depth 1, or the keys do not reach it.");
         }
 
-        var onsets = new ConcurrentQueue<long>();
-        var above = false;
+        var onsets = new BoundedOnsets(EngineLimits.MaxLiveModelSamples);
         using var capture = AudioInput.Open(
-            (ReadOnlySpan<float> samples, int frames, int channels, in AudioCaptureBlock block) =>
-            {
-                for (var i = 0; i < frames; i++)
-                {
-                    var loud = Math.Abs(samples[i * channels]) >= 0.02f;
-                    if (loud && !above)
-                    {
-                        onsets.Enqueue(block.CapturedTimestamp + (i * Stopwatch.Frequency / block.SampleRate));
-                    }
-
-                    above = loud;
-                }
-            },
+            onsets.Capture,
             input.Id,
             SampleRate,
             buffer,
@@ -567,29 +632,35 @@ internal static class EngineProbes
         var threads = options.StartPressure(stop.Token);
         Thread.Sleep(threads.Count > 0 ? 1000 : 200);
         using var gc = new EngineGcWatch(rig.Supervisor);
+        using var beginTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var stopsBeforeCapture = rig.Supervisor.Stops.Length;
+        long captureId;
+        try
+        {
+            captureId = project.Audio.BeginLiveModelCaptureAsync(beginTimeout.Token).GetAwaiter().GetResult();
+        }
+        catch (InvalidOperationException ex) when (rig.Supervisor.Stops is var stops && stops.Length > stopsBeforeCapture)
+        {
+            var engineStop = stops[^1];
+            throw new InvalidOperationException(
+                $"{ex.Message} Engine stop: {engineStop.Reason}: {engineStop.Detail} (pid {engineStop.ProcessId?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}).",
+                ex);
+        }
+
         var played = keys.Play(project, options.Seconds);
         gc.Stop();
         Thread.Sleep(300);
         capture.Stop();
         StopPressure(stop, threads);
+        using var endTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var modelCapture = project.Audio.EndLiveModelCaptureAsync(captureId, endTimeout.Token).GetAwaiter().GetResult();
 
-        // Each key with the first onset captured after it and before the next key (keys are 100 ms or more apart).
-        var captured = onsets.ToArray();
-        var totals = new List<double>();
-        var unmatched = 0;
-        for (var k = 0; k < played.Count; k++)
-        {
-            var next = k + 1 < played.Count ? played[k + 1] : long.MaxValue;
-            var onset = captured.FirstOrDefault(c => c > played[k] && c < next);
-            if (onset == 0)
-            {
-                unmatched++;
-            }
-            else
-            {
-                totals.Add((onset - played[k]) * 1000.0 / Stopwatch.Frequency);
-            }
-        }
+        var captured = onsets.Snapshot();
+        var pairing = PairLoopbackOnsets(modelCapture.Samples, captured.Timestamps, Stopwatch.Frequency / 20);
+        var errors = pairing.Matches.Select(match => Ms(match.CapturedTimestamp - match.ModeledHeardTimestamp)).ToArray();
+        var totals = pairing.Matches.Select(match => Ms(match.CapturedTimestamp - match.InputTimestamp)).ToArray();
+        var modelError = LoopbackModelErrorMetric(errors);
+        var signedModelError = Distribution.Of(errors);
 
         var telemetry = project.Telemetry();
         var stream = project.Audio.Stream;
@@ -607,13 +678,137 @@ internal static class EngineProbes
         report.Add(new Metric("audio.input-overruns", "overruns", inputStatus.Overruns, Target: 0));
         report.Add(new Metric("audio.input-oversized-blocks", "blocks", inputStatus.OversizedBlocks, Target: 0));
         report.Add(new Metric("loopback.keys", "keys", played.Count));
-        report.Add(new Metric("loopback.unmatched", "keys", unmatched, Target: 0));
+        report.Add(new Metric("loopback.model-events", "events", modelCapture.Samples.Length));
+        report.Add(new Metric("loopback.model-record-overflow", "events", modelCapture.Overflow, Target: 0));
+        report.Add(new Metric("loopback.capture-onset-overflow", "onsets", captured.Overflow, Target: 0));
+        report.Add(new Metric("loopback.unmatched-modeled", "events", pairing.UnmatchedModeled, Target: 0));
+        report.Add(new Metric("loopback.unmatched-captured", "onsets", pairing.UnmatchedCaptured, Target: 0));
+        report.Add(modelError);
         report.Add(new Metric("loopback.total", "ms", Distribution: Distribution.Of(totals)));
         report.Add(new Metric("loopback.added", "ms", Distribution: Distribution.Of(totals.Select(t => t - outputLatency - period)), Target: actualBuffer > 0 ? Targets.LiveAddedMs : null));
+        if (errors.Length > 0)
+        {
+            report.Add(new Metric("loopback.model-error-spread", "ms", errors.Max() - errors.Min(), Target: 0.5));
+            report.Add(new Metric("loopback.model-error-offset", "ms", Math.Abs(signedModelError.P50), Target: 0.5));
+        }
+
         report.Notes.Add(AddedNote);
-        report.Notes.Add("total is from the key's timestamp (taken where it was sent) to when the onset entered the loopback input (the input's reported latency is already taken off the capture time); added also takes off the device's reported output latency and one buffer period, so it is negative when a key waits less than a whole period for its callback. The onset is the sine's first sample above 0.02, a few samples into its attack.");
+        report.Notes.Add("model-error is the absolute difference between the captured onset timestamp and the exact modeled-heard Stopwatch timestamp recorded at the live input node; it does not subtract input latency again. The capture timestamp has already removed the input's reported latency. Each onset and model event is paired at most once within 50 ms. total is captured onset time less the input timestamp recorded with the same model event.");
         gc.AddTo(report);
         options.Finish(report);
+    }
+
+    internal static LoopbackPairing PairLoopbackOnsets(
+        ImmutableArray<LiveModelSample> modeled,
+        IReadOnlyList<long> capturedTimestamps,
+        long toleranceTicks)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(toleranceTicks);
+        var models = (modeled.IsDefault ? [] : modeled).OrderBy(sample => sample.ModeledHeardTimestamp).ToArray();
+        var captured = capturedTimestamps.Order().ToArray();
+        var matches = ImmutableArray.CreateBuilder<LoopbackMatch>(Math.Min(models.Length, captured.Length));
+        var unmatchedCaptured = 0;
+        var next = 0;
+        foreach (var model in models)
+        {
+            var lower = model.ModeledHeardTimestamp - toleranceTicks;
+            var upper = model.ModeledHeardTimestamp + toleranceTicks;
+            while (next < captured.Length && captured[next] < lower)
+            {
+                unmatchedCaptured++;
+                next++;
+            }
+
+            if (next == captured.Length || captured[next] >= upper)
+            {
+                continue;
+            }
+
+            var selected = next;
+            var bestDistance = Distance(captured[selected], model.ModeledHeardTimestamp);
+            for (var candidate = next + 1; candidate < captured.Length && captured[candidate] < upper; candidate++)
+            {
+                var distance = Distance(captured[candidate], model.ModeledHeardTimestamp);
+                if (distance < bestDistance)
+                {
+                    selected = candidate;
+                    bestDistance = distance;
+                }
+            }
+
+            unmatchedCaptured += selected - next;
+            matches.Add(new LoopbackMatch(model.InputTimestamp, model.ModeledHeardTimestamp, captured[selected]));
+            next = selected + 1;
+        }
+
+        unmatchedCaptured += captured.Length - next;
+        var matched = matches.Count;
+        return new LoopbackPairing(matches.ToImmutable(), models.Length - matched, unmatchedCaptured);
+
+        static long Distance(long left, long right) => left >= right ? left - right : right - left;
+    }
+
+    internal static Metric LoopbackModelErrorMetric(IEnumerable<double> signedErrors) =>
+        new("loopback.model-error", "ms", Distribution: Distribution.Of(signedErrors.Select(Math.Abs)), Target: 0.5) { RequiresSamples = true };
+
+    private static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
+
+    internal readonly record struct LoopbackMatch(long InputTimestamp, long ModeledHeardTimestamp, long CapturedTimestamp);
+
+    internal readonly record struct LoopbackPairing(ImmutableArray<LoopbackMatch> Matches, int UnmatchedModeled, int UnmatchedCaptured);
+
+    internal sealed class BoundedOnsets(int capacity)
+    {
+        private const float OnsetThreshold = 0.02f;
+        private const float QuietThreshold = 0.005f;
+        private readonly long[] _timestamps = new long[capacity];
+        private int _count;
+        private long _overflow;
+        private bool _above;
+        private int _quietFrames;
+
+        internal long Overflow => Interlocked.Read(ref _overflow);
+
+        internal void Capture(ReadOnlySpan<float> samples, int frames, int channels, in AudioCaptureBlock block)
+        {
+            for (var i = 0; i < frames; i++)
+            {
+                var amplitude = Math.Abs(samples[i * channels]);
+                if (!_above && amplitude >= OnsetThreshold)
+                {
+                    var index = _count;
+                    if (index < _timestamps.Length)
+                    {
+                        _timestamps[index] = block.CapturedTimestamp + (i * Stopwatch.Frequency / block.SampleRate);
+                        Volatile.Write(ref _count, index + 1);
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref _overflow);
+                    }
+
+                    _above = true;
+                    _quietFrames = 0;
+                }
+                else if (_above)
+                {
+                    _quietFrames = amplitude < QuietThreshold ? _quietFrames + 1 : 0;
+                    if (_quietFrames >= block.SampleRate / 200)
+                    {
+                        _above = false;
+                        _quietFrames = 0;
+                    }
+                }
+            }
+        }
+
+        internal (long[] Timestamps, long Overflow) Snapshot()
+        {
+            var count = Volatile.Read(ref _count);
+            var timestamps = new long[count];
+            Array.Copy(_timestamps, timestamps, count);
+            return (timestamps, Overflow);
+        }
     }
 
     // What the added figures mean, for every live report.

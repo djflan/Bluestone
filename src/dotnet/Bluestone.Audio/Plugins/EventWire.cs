@@ -18,6 +18,7 @@ public sealed class EventWire
     private int _held;
     private int _releaseOwed;
     private int _sealed;
+    private int _transferPending;
     private long _dropped;
 
     /// <param name="source">The node whose output events the wire carries.</param>
@@ -43,6 +44,29 @@ public sealed class EventWire
 
     /// <summary>A graph that retired the wire renders its consumer: nothing delivers on it after this. Executor thread.</summary>
     internal void Seal() => Volatile.Write(ref _sealed, 1);
+
+    /// <summary>Whether a prepared successor graph will take this wire's state after its readers have retired.</summary>
+    internal bool TransferPending => Volatile.Read(ref _transferPending) != 0;
+
+    internal void MarkTransferPending() => Volatile.Write(ref _transferPending, 1);
+
+    internal void CancelTransfer() => Volatile.Write(ref _transferPending, 0);
+
+    /// <summary>Moves held state to the successor wire after the predecessor's render fence completes.</summary>
+    internal void TransferHeldStateTo(EventWire successor)
+    {
+        _notes.CopyTo(successor._notes, 0);
+        _pedals.CopyTo(successor._pedals, 0);
+        Volatile.Write(ref successor._held, Volatile.Read(ref _held));
+        Volatile.Write(ref successor._releaseOwed,
+            Volatile.Read(ref _releaseOwed) | Volatile.Read(ref successor._releaseOwed));
+        Array.Clear(_notes);
+        Array.Clear(_pedals);
+        Volatile.Write(ref _held, 0);
+        Volatile.Write(ref _releaseOwed, 0);
+        Volatile.Write(ref _sealed, 1);
+        Volatile.Write(ref _transferPending, 0);
+    }
 
     /// <summary>Whether a release is owed: the wire delivers nothing new until it has released what it holds.</summary>
     internal bool ReleaseOwed => _releaseOwed != 0;

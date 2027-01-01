@@ -146,7 +146,6 @@ internal sealed class GoldenRig : IAsyncDisposable
         Audio.Start(new AudioSettings(true, null, Rate, Block));
         await WaitUntilAsync(() => Audio.IsRunning, Patience, "the engine to open the audio device");
         await WaitForANewGraphAsync();
-        PrepareLive();
     }
 
     /// <summary>The track named <paramref name="name"/>.</summary>
@@ -169,7 +168,6 @@ internal sealed class GoldenRig : IAsyncDisposable
     {
         await Controller.RefreshAsync(Ct);
         await WaitForANewGraphAsync();
-        PrepareLive();
     }
 
     /// <summary>Renders <paramref name="blocks"/> blocks from the song's start through the device callback's path; interleaved stereo.</summary>
@@ -198,16 +196,6 @@ internal sealed class GoldenRig : IAsyncDisposable
         }
 
         Assert.Fail("The ports did not settle.");
-    }
-
-    // A route-era warm-up (LiveInput.Prepare makes each track's live runners, so the first live message plays at once);
-    // delete it when P2b-2/P2c remove the runners.
-    private void PrepareLive()
-    {
-        foreach (var track in Setup.Tracks)
-        {
-            Controller.Live.Prepare(track.Track.Id);
-        }
     }
 
     public async ValueTask DisposeAsync()
